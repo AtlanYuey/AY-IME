@@ -1,0 +1,224 @@
+import CRime
+import Foundation
+
+/// A candidate shown in the candidate bar.
+struct RimeCandidateItem: Hashable, Sendable {
+    let index: Int      // global index in the candidate list
+    let text: String
+    let comment: String
+}
+
+/// Snapshot of the current composition.
+struct RimeSnapshot: Equatable, Sendable {
+    var preedit = ""
+    var input = ""
+    var candidates: [RimeCandidateItem] = []
+    var highlighted = 0
+    var isComposing: Bool { !input.isEmpty }
+    var asciiMode = false
+}
+
+/// Thin Swift wrapper around the librime C API.
+///
+/// librime keeps global state, so there is one engine per process and every
+/// call must happen on the thread that owns it (main thread in the keyboard,
+/// a background queue in the app while deploying).
+final class RimeEngine: @unchecked Sendable {
+    static let shared = RimeEngine()
+
+    private let api: UnsafeMutablePointer<RimeApi>
+    private var cStrings: [UnsafeMutablePointer<CChar>] = []
+    private(set) var isSetUp = false
+    private(set) var isInitialized = false
+
+    private init() {
+        api = rime_get_api()
+    }
+
+    deinit { cStrings.forEach { free($0) } }
+
+    private func keep(_ s: String) -> UnsafePointer<CChar> {
+        let p = strdup(s)!
+        cStrings.append(p)
+        return UnsafePointer(p)
+    }
+
+    private func makeTraits(appName: String, logLevel: Int32) -> RimeTraits {
+        var traits = RimeTraits()
+        traits.data_size = Int32(MemoryLayout<RimeTraits>.size - MemoryLayout<Int32>.size)
+        traits.shared_data_dir = keep(AppGroup.rimeSharedDir.path)
+        traits.user_data_dir = keep(AppGroup.rimeUserDir.path)
+        traits.prebuilt_data_dir = keep(AppGroup.rimeSharedDir.appendingPathComponent("build").path)
+        traits.staging_dir = keep(AppGroup.rimeUserDir.appendingPathComponent("build").path)
+        traits.log_dir = keep(AppGroup.logsDir.path)
+        traits.distribution_name = keep("AY-IME")
+        traits.distribution_code_name = keep("ayime")
+        traits.distribution_version = keep(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")
+        traits.app_name = keep("rime.ayime.\(appName)")
+        traits.min_log_level = logLevel
+        return traits
+    }
+
+    /// Prepares librime. Safe to call more than once.
+    func setUp(appName: String, logLevel: Int32 = 2) {
+        guard !isSetUp else { return }
+        AppGroup.ensureDirectories()
+        var traits = makeTraits(appName: appName, logLevel: logLevel)
+        api.pointee.setup(&traits)
+        isSetUp = true
+    }
+
+    /// Loads compiled data without deploying (keyboard).
+    func initialize() {
+        guard isSetUp, !isInitialized else { return }
+        api.pointee.initialize(nil)
+        isInitialized = true
+    }
+
+    /// Compiles schemes and dictionaries (app only). Blocks until done.
+    @discardableResult
+    func deploy(fullCheck: Bool) -> Bool {
+        guard isSetUp else { return false }
+        if !isInitialized {
+            api.pointee.initialize(nil)
+            isInitialized = true
+        }
+        let started = api.pointee.start_maintenance(fullCheck ? 1 : 0)
+        if started != 0 {
+            api.pointee.join_maintenance_thread()
+        }
+        return true
+    }
+
+    func syncUserData() -> Bool {
+        api.pointee.sync_user_data() != 0
+    }
+
+    func shutDown() {
+        guard isInitialized else { return }
+        api.pointee.finalize()
+        isInitialized = false
+    }
+
+    // MARK: sessions
+
+    func createSession() -> RimeSessionId {
+        api.pointee.create_session()
+    }
+
+    func destroySession(_ session: RimeSessionId) {
+        _ = api.pointee.destroy_session(session)
+    }
+
+    func sessionExists(_ session: RimeSessionId) -> Bool {
+        session != 0 && api.pointee.find_session(session) != 0
+    }
+
+    func selectSchema(_ session: RimeSessionId, _ schemaId: String) {
+        _ = schemaId.withCString { api.pointee.select_schema(session, $0) }
+    }
+
+    func currentSchema(_ session: RimeSessionId) -> String {
+        var buffer = [CChar](repeating: 0, count: 128)
+        guard api.pointee.get_current_schema(session, &buffer, buffer.count) != 0 else { return "" }
+        return String(cString: buffer)
+    }
+
+    @discardableResult
+    func processKey(_ session: RimeSessionId, keycode: Int32, mask: Int32 = 0) -> Bool {
+        api.pointee.process_key(session, keycode, mask) != 0
+    }
+
+    func commitText(_ session: RimeSessionId) -> String? {
+        var commit = RimeCommit()
+        commit.data_size = Int32(MemoryLayout<RimeCommit>.size - MemoryLayout<Int32>.size)
+        guard api.pointee.get_commit(session, &commit) != 0 else { return nil }
+        defer { _ = api.pointee.free_commit(&commit) }
+        guard let text = commit.text else { return nil }
+        return String(cString: text)
+    }
+
+    func clearComposition(_ session: RimeSessionId) {
+        api.pointee.clear_composition(session)
+    }
+
+    func input(_ session: RimeSessionId) -> String {
+        guard let p = api.pointee.get_input(session) else { return "" }
+        return String(cString: p)
+    }
+
+    func setInput(_ session: RimeSessionId, _ text: String) {
+        _ = text.withCString { api.pointee.set_input(session, $0) }
+    }
+
+    func setOption(_ session: RimeSessionId, _ name: String, _ value: Bool) {
+        name.withCString { api.pointee.set_option(session, $0, value ? 1 : 0) }
+    }
+
+    func option(_ session: RimeSessionId, _ name: String) -> Bool {
+        name.withCString { api.pointee.get_option(session, $0) != 0 }
+    }
+
+    /// Selects a candidate by its global index.
+    @discardableResult
+    func selectCandidate(_ session: RimeSessionId, index: Int) -> Bool {
+        api.pointee.select_candidate(session, index) != 0
+    }
+
+    /// Preedit text and up to `limit` candidates.
+    func snapshot(_ session: RimeSessionId, limit: Int = 120) -> RimeSnapshot {
+        var snap = RimeSnapshot()
+        snap.input = input(session)
+
+        var context = RimeContext()
+        context.data_size = Int32(MemoryLayout<RimeContext>.size - MemoryLayout<Int32>.size)
+        if api.pointee.get_context(session, &context) != 0 {
+            if let preedit = context.composition.preedit {
+                snap.preedit = String(cString: preedit)
+            }
+            snap.highlighted = Int(context.menu.highlighted_candidate_index)
+                + Int(context.menu.page_no) * Int(max(context.menu.page_size, 1))
+            _ = api.pointee.free_context(&context)
+        }
+
+        var iterator = RimeCandidateListIterator()
+        if api.pointee.candidate_list_begin(session, &iterator) != 0 {
+            while snap.candidates.count < limit, api.pointee.candidate_list_next(&iterator) != 0 {
+                let text = iterator.candidate.text.map { String(cString: $0) } ?? ""
+                let comment = iterator.candidate.comment.map { String(cString: $0) } ?? ""
+                snap.candidates.append(RimeCandidateItem(index: Int(iterator.index), text: text, comment: comment))
+            }
+            api.pointee.candidate_list_end(&iterator)
+        }
+
+        var status = RimeStatus()
+        status.data_size = Int32(MemoryLayout<RimeStatus>.size - MemoryLayout<Int32>.size)
+        if api.pointee.get_status(session, &status) != 0 {
+            snap.asciiMode = status.is_ascii_mode != 0
+            _ = api.pointee.free_status(&status)
+        }
+        return snap
+    }
+}
+
+/// X11 keysyms used by librime.
+enum RimeKey {
+    static let backSpace: Int32 = 0xff08
+    static let tab: Int32 = 0xff09
+    static let returnKey: Int32 = 0xff0d
+    static let escape: Int32 = 0xff1b
+    static let left: Int32 = 0xff51
+    static let right: Int32 = 0xff53
+    static let pageUp: Int32 = 0xff55
+    static let pageDown: Int32 = 0xff56
+    static let space: Int32 = 0x20
+    static let shiftMask: Int32 = 1 << 0
+    static let controlMask: Int32 = 1 << 2
+    static let releaseMask: Int32 = 1 << 30
+
+    /// Keysym for a printable ASCII character (keysyms equal ASCII codes there).
+    static func code(for character: Character) -> Int32? {
+        guard let ascii = character.asciiValue, ascii >= 0x20, ascii < 0x7f else { return nil }
+        return Int32(ascii)
+    }
+}

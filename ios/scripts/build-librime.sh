@@ -73,7 +73,8 @@ build_platform() {
     -DBUILD_SHARED_LIBS=OFF
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON
     -DCMAKE_MACOSX_BUNDLE=OFF
-    -DCMAKE_C_FLAGS="-DLUA_USE_IOS"
+    -DCMAKE_C_FLAGS="-DLUA_USE_IOS -I$prefix/include"
+    -DCMAKE_CXX_FLAGS="-I$prefix/include"
   )
 
   log "[$sdk] leveldb"

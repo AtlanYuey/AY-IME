@@ -1,0 +1,94 @@
+import Foundation
+
+/// User settings. The JSON layout matches the Windows edition (docs/SETTINGS.md)
+/// so a future sync can move the shared parts between devices.
+struct AYSettings: Codable, Equatable, Sendable {
+    var version = 1
+    var appearance = Appearance()
+    var input = Input()
+    var keyboard = Keyboard()
+    var hotwords = Hotwords()
+
+    struct Appearance: Codable, Equatable, Sendable {
+        var theme: Theme = .system
+        /// "system" or the PostScript family name of an imported font.
+        var fontFamily: String = "system"
+        var fontSize: Double = 20          // candidate text size (pt)
+        var fontWeight: Int = 400          // 100…900
+        var candidateCount: Int = 6        // page size used by the engine
+        var showPinyin: Bool = true        // show the pinyin being composed above candidates
+        var accent: String = "system"      // "system" or #RRGGBB
+    }
+
+    struct Input: Codable, Equatable, Sendable {
+        var fuzzy = Fuzzy()
+        var defaultLayout: Layout = .qwerty
+        var spaceSelectsFirst = true
+    }
+
+    struct Fuzzy: Codable, Equatable, Sendable {
+        var zh_z = false
+        var ch_c = false
+        var sh_s = false
+        var n_l = false
+        var f_h = false
+        var r_l = false
+        var an_ang = false
+        var en_eng = false
+        var in_ing = false
+
+        var anyEnabled: Bool { self != Fuzzy() }
+    }
+
+    struct Keyboard: Codable, Equatable, Sendable {
+        var heightScale: Double = 1.0      // 0.85…1.25
+        var haptics = true
+        var hapticStrength: HapticStrength = .light
+        var sound = true
+        var keyPopup = true
+    }
+
+    struct Hotwords: Codable, Equatable, Sendable {
+        var autoUpdate = true
+    }
+
+    enum Theme: String, Codable, CaseIterable, Sendable { case system, light, dark }
+    enum Layout: String, Codable, CaseIterable, Sendable { case qwerty, t9 }
+    enum HapticStrength: String, Codable, CaseIterable, Sendable { case light, medium, rigid }
+
+    // Tolerate missing keys so older files keep working after updates.
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = (try? c.decode(Int.self, forKey: .version)) ?? 1
+        appearance = (try? c.decode(Appearance.self, forKey: .appearance)) ?? Appearance()
+        input = (try? c.decode(Input.self, forKey: .input)) ?? Input()
+        keyboard = (try? c.decode(Keyboard.self, forKey: .keyboard)) ?? Keyboard()
+        hotwords = (try? c.decode(Hotwords.self, forKey: .hotwords)) ?? Hotwords()
+    }
+
+    static func load() -> AYSettings {
+        guard let data = try? Data(contentsOf: AppGroup.settingsURL),
+              let s = try? JSONDecoder().decode(AYSettings.self, from: data) else { return AYSettings() }
+        return s.sanitized()
+    }
+
+    func save() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(sanitized()) {
+            try? data.write(to: AppGroup.settingsURL, options: .atomic)
+            CrossProcessNotification.settingsChanged.post()
+        }
+    }
+
+    func sanitized() -> AYSettings {
+        var s = self
+        s.appearance.fontSize = min(max(s.appearance.fontSize, 14), 30)
+        s.appearance.fontWeight = min(max(s.appearance.fontWeight / 100 * 100, 100), 900)
+        // 万象 reserves the digits 7–0 for tones, so at most 6 numbered candidates.
+        s.appearance.candidateCount = min(max(s.appearance.candidateCount, 3), 6)
+        s.keyboard.heightScale = min(max(s.keyboard.heightScale, 0.85), 1.25)
+        return s
+    }
+}

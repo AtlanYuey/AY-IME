@@ -21,11 +21,11 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Restore cached xcframework
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ios/Vendor/CRime.xcframework
@@ -46,7 +46,7 @@ jobs:
           ditto -c -k --keepParent CRime.xcframework CRime.xcframework.zip
           cat CRime.version.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CRime.xcframework
           path: |

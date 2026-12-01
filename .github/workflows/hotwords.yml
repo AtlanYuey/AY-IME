@@ -1,0 +1,64 @@
+name: Hotwords
+
+on:
+  schedule:
+    - cron: '17 21 * * *'   # 05:17 Beijing time, every day
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/hotwords/**'
+      - '.github/workflows/hotwords.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hotwords
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch previous hotword release
+        run: |
+          mkdir -p prev
+          gh release download hotwords -R "$GITHUB_REPOSITORY" -D prev \
+            -p manifest.json -p state.json || echo "No previous release yet"
+
+      - name: Fetch main dictionary for de-duplication
+        run: |
+          mkdir -p wanxiang
+          gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang
+          unzip -q wanxiang/rime-wanxiang-base.zip -d wanxiang/base
+
+      - name: Build dictionary
+        run: |
+          args=(--out-dir out --exclude-dir wanxiang/base)
+          [[ -f prev/state.json ]] && args+=(--state prev/state.json)
+          [[ -f prev/manifest.json ]] && args+=(--previous-manifest prev/manifest.json)
+          python3 tools/hotwords/build_hotwords.py "${args[@]}"
+
+      - name: Publish
+        run: |
+          new=$(jq -r .version out/manifest.json)
+          old=$(jq -r .version prev/manifest.json 2>/dev/null || echo none)
+          if ! gh release view hotwords -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create hotwords -R "$GITHUB_REPOSITORY" --latest=false \
+              --title "每日热词 Daily hotwords" \
+              --notes "AY-IME 每日热词数据，由 GitHub Actions 自动更新。客户端读取 manifest.json 判断是否需要更新。"
+          elif [[ "$new" == "$old" ]]; then
+            echo "Version $new unchanged; refreshing state only"
+            gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/state.json
+            exit 0
+          fi
+          # Dictionary first, manifest last: clients verify sha256 from the manifest.
+          gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/ay_hotwords.dict.yaml
+          gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/state.json
+          gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/manifest.json
+          echo "Published $new ($(jq .count out/manifest.json) words)"

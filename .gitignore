@@ -1,0 +1,50 @@
+# ---- secrets: never commit signing material or keys ----
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.pem
+*.key
+*.cer
+.env
+*.secret
+
+# ---- build outputs ----
+build/
+out/
+dist/
+artifacts/
+DerivedData/
+*.xcarchive
+*.ipa
+*.exe
+*.dll
+*.lib
+*.pdb
+*.obj
+*.o
+*.a
+bin/
+obj/
+.vs/
+*.user
+*.suo
+x64/
+x86/
+ARM64/
+
+# ---- third-party data fetched at build time ----
+third_party/downloads/
+ios/Vendor/
+windows/vendor/
+data/rime/vendor/
+
+# ---- editors / OS ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
+__pycache__/
+*.pyc
+node_modules/

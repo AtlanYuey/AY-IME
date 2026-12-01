@@ -1,0 +1,55 @@
+name: iOS
+
+on:
+  push:
+    paths:
+      - 'ios/**'
+      - 'data/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LIBRIME_VERSION: '1.18.0'
+
+jobs:
+  librime:
+    name: librime xcframework
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cached xcframework
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Vendor/CRime.xcframework
+            ios/Vendor/CRime.version.txt
+          key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
+
+      - name: Install build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: brew install ninja || true
+
+      - name: Build librime for iOS
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash ios/scripts/build-librime.sh
+
+      - name: Package
+        run: |
+          cd ios/Vendor
+          ditto -c -k --keepParent CRime.xcframework CRime.xcframework.zip
+          cat CRime.version.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CRime.xcframework
+          path: |
+            ios/Vendor/CRime.xcframework.zip
+            ios/Vendor/CRime.version.txt
+          retention-days: 14

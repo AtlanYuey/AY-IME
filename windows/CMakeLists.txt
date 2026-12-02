@@ -1,6 +1,7 @@
 # AY-IME for Windows.
 #
-#   AYIME.<arch>.dll   TSF text service (x86, x64, arm64: one configure per arch)
+#   AYIME.<arch>.dll   TSF text service (x86, x64, arm64, arm64ec: one configure per arch;
+#                      CI links arm64 + arm64ec into one ARM64X DLL, see windows.yml)
 #   AYIMEServer.exe    librime host + candidate window (x64; runs emulated on arm64)
 #   AYIMESettings.exe  settings window (x64; needs -DWEBVIEW2_DIR)
 #
@@ -25,6 +26,8 @@ if(_platform STREQUAL "win32")
   set(AYIME_ARCH x86)
 elseif(_platform STREQUAL "arm64")
   set(AYIME_ARCH arm64)
+elseif(_platform STREQUAL "arm64ec")
+  set(AYIME_ARCH arm64ec)
 else()
   set(AYIME_ARCH x64)
 endif()
@@ -33,7 +36,7 @@ add_compile_definitions(UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMIN
 add_compile_options(/utf-8 /W4 /permissive- /Zc:__cplusplus /EHsc /sdl /guard:cf /MP
                     /wd4100 /wd4201)
 add_link_options(/guard:cf /DYNAMICBASE /NXCOMPAT)
-if(NOT AYIME_ARCH STREQUAL "arm64")
+if(NOT AYIME_ARCH MATCHES "^arm64")
   add_link_options(/CETCOMPAT)
 endif()
 
@@ -49,6 +52,19 @@ add_library(AYIME SHARED
   tsf/AYIME.rc)
 set_target_properties(AYIME PROPERTIES OUTPUT_NAME "AYIME.${AYIME_ARCH}")
 target_link_libraries(AYIME PRIVATE uuid ole32 oleaut32 advapi32 user32 gdi32)
+if(AYIME_ARCH MATCHES "^arm64")
+  # x64 programs on Windows on ARM read the same registration as native ones,
+  # so the DLL registered there must be ARM64X (ARM64 + ARM64EC code). Both
+  # builds list their exact link inputs here for the combined link in CI.
+  target_link_options(AYIME PRIVATE "/LINKREPROFULLPATHRSP:${CMAKE_BINARY_DIR}/AYIME.link.rsp")
+endif()
+
+# Loads the text service like an application does (run by CI on Windows on ARM).
+if(NOT AYIME_ARCH STREQUAL "arm64ec")
+  add_executable(AYIMELoadTest tests/LoadTest.cpp)
+  set_target_properties(AYIMELoadTest PROPERTIES OUTPUT_NAME "AYIMELoadTest.${AYIME_ARCH}")
+  target_link_libraries(AYIMELoadTest PRIVATE uuid ole32)
+endif()
 
 # ---------------------------------------------------------------- server
 if(AYIME_BUILD_SERVER)

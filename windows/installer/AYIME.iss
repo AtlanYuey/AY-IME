@@ -63,10 +63,11 @@ Source: "{#Stage}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesu
 Source: "{#Stage}\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#Stage}\legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion
 
-; Text service. x86 everywhere (32-bit apps); x64 or arm64 for 64-bit apps.
+; Text service. x86 everywhere (32-bit apps); x64, or on Windows on ARM one ARM64X DLL
+; that both native ARM64 apps and emulated x64 apps load.
 Source: "{#Stage}\AYIME.x86.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 32bit noregerror restartreplace uninsrestartdelete
 Source: "{#Stage}\AYIME.x64.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit noregerror restartreplace uninsrestartdelete; Check: IsX64Machine
-Source: "{#Stage}\AYIME.arm64.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit noregerror restartreplace uninsrestartdelete; Check: IsArm64Machine
+Source: "{#Stage}\AYIME.arm64x.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit noregerror restartreplace uninsrestartdelete; Check: IsArm64Machine
 
 [Registry]
 Root: HKLM; Subkey: "Software\AY-IME"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekey

@@ -65,11 +65,30 @@ jobs:
           cmake -S windows -B build/x86 -A Win32 -DAYIME_BUILD_SERVER=OFF
           cmake --build build/x86 --config Release
 
-      - name: Build arm64 text service
+      - name: Build ARM64X text service (ARM64 + ARM64EC)
         shell: pwsh
         run: |
           cmake -S windows -B build/arm64 -A ARM64 -DAYIME_BUILD_SERVER=OFF
           cmake --build build/arm64 --config Release
+          cmake -S windows -B build/arm64ec -A ARM64EC -DAYIME_BUILD_SERVER=OFF
+          cmake --build build/arm64ec --config Release
+          foreach ($d in 'arm64', 'arm64ec') {
+            Write-Host "== $d link inputs"; Get-Content "build/$d/AYIME.link.rsp"
+          }
+          # Both builds' objects and libraries in one ARM64X image; one copy of the resources.
+          $keep = { param($lines, $res) $lines | Where-Object { $_ -notmatch '\.def"?\s*$' -and ($res -or $_ -notmatch '\.res"?\s*$') } }
+          & $keep (Get-Content build/arm64/AYIME.link.rsp) $true | Set-Content build/arm64/AYIME.x.rsp
+          & $keep (Get-Content build/arm64ec/AYIME.link.rsp) $false | Set-Content build/arm64ec/AYIME.x.rsp
+          $linker = (Select-String build/arm64/CMakeCache.txt -Pattern '^CMAKE_LINKER:FILEPATH=(.+)$').Matches[0].Groups[1].Value
+          Write-Host "linker: $linker"
+          New-Item -ItemType Directory -Force build/arm64x | Out-Null
+          & $linker /NOLOGO /DLL /MACHINE:ARM64X /DEF:windows/tsf/AYIME.def /DEFARM64NATIVE:windows/tsf/AYIME.def `
+            /SUBSYSTEM:WINDOWS /GUARD:CF /DYNAMICBASE /NXCOMPAT /OPT:REF /OPT:ICF /INCREMENTAL:NO /RELEASE `
+            "@build/arm64/AYIME.x.rsp" "@build/arm64ec/AYIME.x.rsp" /OUT:build/arm64x/AYIME.arm64x.dll
+          if ($LASTEXITCODE) { throw "ARM64X link failed ($LASTEXITCODE)" }
+          $dumpbin = Join-Path (Split-Path $linker) dumpbin.exe
+          & $dumpbin /nologo /headers build/arm64x/AYIME.arm64x.dll | Select-String 'machine'
+          & $dumpbin /nologo /exports build/arm64x/AYIME.arm64x.dll | Select-String 'Dll'
 
       - name: Rime data, fonts and licenses
         shell: bash
@@ -84,7 +103,7 @@ jobs:
           Copy-Item build/x64/Release/AYIMESettings.exe stage/
           Copy-Item build/x64/Release/AYIME.x64.dll stage/
           Copy-Item build/x86/Release/AYIME.x86.dll stage/
-          Copy-Item build/arm64/Release/AYIME.arm64.dll stage/
+          Copy-Item build/arm64x/AYIME.arm64x.dll stage/
           Copy-Item "$env:RIME_BIN_DIR/*.dll" stage/
           Copy-Item windows/resources/ayime.ico stage/
           New-Item -ItemType Directory -Force stage/settings | Out-Null
@@ -128,4 +147,59 @@ jobs:
         with:
           name: AYIME-windows-files
           path: stage/
+
+      - name: Collect load tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force tests | Out-Null
+          Copy-Item stage/AYIME.x86.dll, stage/AYIME.x64.dll, stage/AYIME.arm64x.dll tests/
+          Copy-Item build/x64/Release/AYIMELoadTest.x64.exe, build/x86/Release/AYIMELoadTest.x86.exe, `
+                    build/arm64/Release/AYIMELoadTest.arm64.exe tests/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AYIME-windows-tests
+          path: tests/
+          retention-days: 7
+
+  arm64-test:
+    name: Windows on ARM load test
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: AYIME-windows-tests
+          path: tests
+
+      - name: Load the text service from ARM64, x64 and x86 programs
+        shell: pwsh
+        run: |
+          $dir = (Resolve-Path tests).Path
+          function Test-Load($exe, $arg) {
+            Write-Host "> $exe $arg"
+            & (Join-Path $dir $exe) $arg
+            if ($LASTEXITCODE) { throw "$exe $arg failed ($LASTEXITCODE)" }
+          }
+          function Register($regsvr, $dll, $extra) {
+            $p = Start-Process $regsvr -ArgumentList (@('/s') + $extra + @("`"$dll`"")) -Wait -PassThru
+            if ($p.ExitCode) { throw "$regsvr $extra $dll failed ($($p.ExitCode))" }
+          }
+          $arm64x = Join-Path $dir AYIME.arm64x.dll
+          $x86 = Join-Path $dir AYIME.x86.dll
+          Test-Load AYIMELoadTest.arm64.exe $arm64x
+          Test-Load AYIMELoadTest.x64.exe $arm64x
+          Test-Load AYIMELoadTest.x86.exe $x86
+          # Registered the way the installer does it, then created through COM.
+          Register "$env:WINDIR\System32\regsvr32.exe" $arm64x @()
+          Register "$env:WINDIR\SysWOW64\regsvr32.exe" $x86 @()
+          try {
+            Test-Load AYIMELoadTest.arm64.exe --com
+            Test-Load AYIMELoadTest.x64.exe --com
+            Test-Load AYIMELoadTest.x86.exe --com
+          } finally {
+            Register "$env:WINDIR\System32\regsvr32.exe" $arm64x @('/u')
+            Register "$env:WINDIR\SysWOW64\regsvr32.exe" $x86 @('/u')
+          }
           if-no-files-found: error

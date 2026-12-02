@@ -48,3 +48,13 @@ data/rime/vendor/
 __pycache__/
 *.pyc
 node_modules/
+
+# iOS generated files (XcodeGen project, plists, bundled data)
+ios/*.xcodeproj/
+ios/build/
+ios/App/Info.plist
+ios/App/AYIME.entitlements
+ios/Keyboard/Info.plist
+ios/Keyboard/AYIMEKeyboard.entitlements
+ios/App/Resources/RimeShared/
+ios/App/Resources/Legal/

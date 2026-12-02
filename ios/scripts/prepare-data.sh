@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Collects the Rime data shipped inside the app:
+#   - 万象拼音 base package (latest release of amzxyz/rime-wanxiang)
+#   - today's AY hot-word dictionary (release "hotwords" of this repository)
+#   - license texts shown in the app
+# Output: ios/App/Resources/RimeShared (+ Legal files), ignored by git.
+# Needs: gh (authenticated via GH_TOKEN in CI), curl, unzip.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+IOS_DIR="$(cd "$HERE/.." && pwd)"
+ROOT="$(cd "$IOS_DIR/.." && pwd)"
+OUT="$IOS_DIR/App/Resources/RimeShared"
+WORK="${WORK:-$IOS_DIR/Vendor/data-build}"
+REPO="${GITHUB_REPOSITORY:-AtlanYuey/AY-IME}"
+
+rm -rf "$WORK" "$OUT"
+mkdir -p "$WORK" "$OUT"
+
+echo "==> 万象拼音"
+gh release download -R amzxyz/rime-wanxiang -p 'rime-wanxiang-base.zip' -D "$WORK"
+unzip -q "$WORK/rime-wanxiang-base.zip" -d "$WORK/wanxiang"
+# The archive may wrap everything in one folder.
+SRC="$WORK/wanxiang"
+if [[ ! -f "$SRC/wanxiang.schema.yaml" ]]; then
+  SRC="$(dirname "$(find "$WORK/wanxiang" -name wanxiang.schema.yaml -print -quit)")"
+fi
+cp -R "$SRC/." "$OUT/"
+# Desktop front-end configs and docs are not used on iOS.
+rm -f "$OUT"/weasel*.yaml "$OUT"/squirrel*.yaml "$OUT"/*.md "$OUT"/*.png "$OUT"/*.gram
+rm -rf "$OUT"/.github "$OUT"/custom "$OUT"/简纯+.trime.yaml 2>/dev/null || true
+
+echo "==> AY hot words"
+base="https://github.com/$REPO/releases/download/hotwords"
+curl -fsSL --retry 3 -o "$OUT/ay_hotwords.dict.yaml" "$base/ay_hotwords.dict.yaml"
+curl -fsSL --retry 3 -o "$OUT/ay_hotwords.manifest.json" "$base/manifest.json"
+
+echo "==> version stamp"
+wx_version="$(cat "$OUT/version.txt" 2>/dev/null || echo unknown)"
+hot_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$OUT/ay_hotwords.manifest.json")"
+data_hash="$(cd "$OUT" && find . -type f ! -name ay_data_version.txt -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)"
+echo "wx-$wx_version+hot-$hot_version+$data_hash" > "$OUT/ay_data_version.txt"
+cat "$OUT/ay_data_version.txt"
+
+echo "==> legal"
+mkdir -p "$IOS_DIR/App/Resources/Legal"
+cp "$ROOT/LICENSE" "$IOS_DIR/App/Resources/Legal/LICENSE.txt"
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$IOS_DIR/App/Resources/Legal/THIRD_PARTY_NOTICES.md"
+
+du -sh "$OUT"

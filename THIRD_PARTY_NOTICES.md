@@ -15,6 +15,7 @@ AY-IME 在构建时下载并打包以下组件。它们不存放在本仓库中�
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 配置解析 | MIT |
 | [spdlog](https://github.com/gabime/spdlog) | 日志 | MIT |
 | [万象拼音 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang) | 输入方案与词库 | CC-BY-4.0（署名：amzxyz） |
+| [万象语法模型 RIME-LMDG](https://github.com/amzxyz/RIME-LMDG)（wanxiang-lts-zh-hans.gram，Windows 端） | 整句排序 | 遵循上游仓库所附许可（署名：amzxyz） |
 | [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/design/resource/) | Windows 端默认字体 | HarmonyOS Sans Fonts License Agreement：允许随软件免费分发未修改的字体文件，须在软件中显著声明并保留许可文本 |
 | [Monocypher](https://monocypher.org/) | 同步加密 | CC0-1.0 / BSD-2-Clause |
 

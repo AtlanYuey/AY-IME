@@ -105,7 +105,7 @@ STDMETHODIMP LangBarButton::GetInfo(TF_LANGBARITEMINFO* info) {
     if (!info) return E_INVALIDARG;
     *info = TF_LANGBARITEMINFO{};
     info->clsidService = kClsid;
-    info->guidItem = GUID_LBI_INPUTMODE;
+    info->guidItem = kGuidLbiInputMode;
     info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
     info->ulSort = 0;
     wcsncpy_s(info->szDescription, L"中/英", _TRUNCATE);

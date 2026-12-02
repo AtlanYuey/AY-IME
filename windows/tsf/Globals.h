@@ -23,6 +23,10 @@ inline constexpr GUID kProfile = {0x613ACB2B, 0x0E8D, 0x4C55, {0xB2, 0x76, 0x7E,
 // {97B1530F-510C-4286-A0EF-49C2D55AE218}: display attribute of the composing text
 inline constexpr GUID kDisplayAttrInput = {0x97B1530F, 0x510C, 0x4286, {0xA0, 0xEF, 0x49, 0xC2, 0xD5, 0x5A, 0xE2, 0x18}};
 
+// GUID_LBI_INPUTMODE: the language-bar item Windows shows as the input
+// indicator in the taskbar (not declared by the SDK headers).
+inline constexpr GUID kGuidLbiInputMode = {0x2C77A81E, 0x41CC, 0x4178, {0xA3, 0xA7, 0x5F, 0x8A, 0x98, 0x75, 0x68, 0xE6}};
+
 constexpr LANGID kLangId = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);  // 0x0804
 constexpr wchar_t kDisplayName[] = L"月影输入法";
 constexpr int kIconResource = 101;  // IDI_AYIME in AYIME.rc

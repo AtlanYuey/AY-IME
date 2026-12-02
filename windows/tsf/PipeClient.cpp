@@ -28,6 +28,23 @@ bool MayLaunchServer() {
     const std::wstring sid = CurrentUserSid();
     return !sid.empty() && sid != L"S-1-5-18" && sid != L"S-1-5-19" && sid != L"S-1-5-20";
 }
+// The installer records where AYIMEServer.exe lives; the text service itself
+// sits in a per-version folder below it (tsf\<version>\).
+std::wstring InstallDirectory() {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\AY-IME", L"InstallDir", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                     nullptr, buf, &size) == ERROR_SUCCESS)
+        return buf;
+    std::wstring dir = ModuleDirectory();
+    for (int up = 0; up < 2; ++up) {
+        if (GetFileAttributesW((dir + L"\\AYIMEServer.exe").c_str()) != INVALID_FILE_ATTRIBUTES) break;
+        const size_t slash = dir.find_last_of(L'\\');
+        if (slash == std::wstring::npos) break;
+        dir.resize(slash);
+    }
+    return dir;
+}
 }  // namespace
 
 void PipeClient::Close() {
@@ -43,17 +60,18 @@ void PipeClient::LaunchServer() {
     g_lastLaunch = now;
     if (!MayLaunchServer()) return;
 
-    std::wstring exe = std::wstring(ModuleDirectory()) + L"\\AYIMEServer.exe";
+    const std::wstring dir = InstallDirectory();
+    const std::wstring exe = dir + L"\\AYIMEServer.exe";
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
     std::wstring cmd = L"\"" + exe + L"\"";
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     // Break away from the application's job so closing the app doesn't kill the server.
     BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
-                             CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS, nullptr, ModuleDirectory(), &si, &pi);
+                             CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS, nullptr, dir.c_str(), &si, &pi);
     if (!ok)
         ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr,
-                            ModuleDirectory(), &si, &pi);
+                            dir.c_str(), &si, &pi);
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);

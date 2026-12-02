@@ -1,0 +1,69 @@
+// librime inside AYIMEServer. All calls are serialized by the caller (one mutex).
+#pragma once
+
+#include <rime_api.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "../common/Protocol.h"
+
+namespace ayime {
+
+struct Candidate {
+    std::wstring text;
+    std::wstring comment;
+};
+
+// What the candidate window shows for the focused session.
+struct CandidateState {
+    bool composing = false;
+    bool asciiMode = false;
+    std::wstring preedit;
+    size_t caret = 0;
+    std::vector<Candidate> candidates;   // current page only
+    int highlighted = 0;
+    int pageNo = 0;
+    bool lastPage = true;
+};
+
+class RimeHost {
+public:
+    struct Paths {
+        std::filesystem::path shared;    // <install>\data
+        std::filesystem::path user;      // %APPDATA%\AY-IME\Rime
+        std::filesystem::path logs;
+    };
+
+    bool Start(const Paths& paths);
+    void Stop();
+    // Compiles schemas/dictionaries. Blocks; returns false when the schema did not build.
+    bool Deploy(bool fullCheck);
+    bool IsStarted() const { return started_; }
+
+    RimeSessionId CreateSession();
+    void DestroySession(RimeSessionId s);
+    bool EnsureSession(RimeSessionId& s);
+
+    // Feeds a key and fills the response for the text service.
+    proto::Response ProcessKey(RimeSessionId s, uint32_t keysym, uint32_t mask);
+    // Response with pending commit (after a mouse selection) and current preedit.
+    proto::Response Snapshot(RimeSessionId s);
+    bool SelectOnPage(RimeSessionId s, int index);
+    bool ChangePage(RimeSessionId s, bool backward);
+    void Clear(RimeSessionId s);
+    void SetAsciiMode(RimeSessionId s, bool ascii);
+    CandidateState State(RimeSessionId s);
+
+private:
+    void FillResponse(RimeSessionId s, proto::Response& r);
+
+    RimeApi* api_ = nullptr;
+    bool started_ = false;
+    Paths paths_;
+    std::string shared_, user_, logs_, staging_, prebuilt_;
+};
+
+}  // namespace ayime

@@ -250,7 +250,7 @@ jobs:
           }
           Get-Process AYIMEServer -ErrorAction SilentlyContinue | Format-Table Id, StartTime, WorkingSet | Out-String | Write-Host
 
-          & tests/AYIMEPipeTest.exe 600
+          & tests/AYIMEPipeTest.exe 600 (Join-Path $PWD candidate.bmp)
           $code = $LASTEXITCODE
           if ($code) { Write-Host "::error::typing test failed ($code)" }
           $alive = Get-Process AYIMEServer -ErrorAction SilentlyContinue
@@ -277,6 +277,7 @@ jobs:
           New-Item -ItemType Directory -Force collected | Out-Null
           if (Test-Path $logs) { Copy-Item $logs collected/ -Recurse }
           if (Test-Path install.log) { Copy-Item install.log collected/ }
+          if (Test-Path candidate.bmp) { Copy-Item candidate.bmp collected/ }
 
       - uses: actions/upload-artifact@v7
         if: always()

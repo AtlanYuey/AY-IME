@@ -14,9 +14,11 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "Backdrop.h"
 #include "RimeHost.h"
 #include "Settings.h"
 
@@ -77,6 +79,7 @@ private:
     ComPtr<IDCompositionTarget> target_;
     ComPtr<IDCompositionVisual> visual_;
     ComPtr<IDWriteFactory5> dwrite_;
+    std::unique_ptr<Backdrop> backdrop_;   // frosted glass (Windows 11); null: plain DirectComposition
     ComPtr<IDWriteFontCollection1> fonts_;
     UINT swapWidth_ = 0, swapHeight_ = 0;
 
@@ -97,6 +100,7 @@ private:
 
     // Colours
     bool dark_ = false;
+    bool translucent_ = false;   // backdrop available and transparency effects on
     D2D1_COLOR_F accent_{}, background_{}, border_{}, text_{}, secondary_{}, selectedText_{};
 
     // Highlight animation

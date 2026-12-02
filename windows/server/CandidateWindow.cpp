@@ -69,6 +69,7 @@ bool CandidateWindow::Create(HINSTANCE instance, const fs::path& fontsDir, const
     hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
                             kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, this);
     if (!hwnd_) return false;
+    backdrop_ = Backdrop::Create(hwnd_);
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                                    reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf()))))
         return false;
@@ -79,6 +80,7 @@ bool CandidateWindow::Create(HINSTANCE instance, const fs::path& fontsDir, const
 
 void CandidateWindow::Destroy() {
     ReleaseDevice();
+    backdrop_.reset();
     if (hwnd_) DestroyWindow(hwnd_);
     hwnd_ = nullptr;
 }
@@ -102,10 +104,12 @@ bool CandidateWindow::CreateDevice() {
     if (FAILED(d2dDevice_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc_))) return false;
     dc_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
-    if (FAILED(DCompositionCreateDevice(dxgiDevice_.Get(), IID_PPV_ARGS(&dcomp_)))) return false;
-    if (FAILED(dcomp_->CreateTargetForHwnd(hwnd_, TRUE, &target_))) return false;
-    if (FAILED(dcomp_->CreateVisual(&visual_))) return false;
-    target_->SetRoot(visual_.Get());
+    if (!backdrop_) {
+        if (FAILED(DCompositionCreateDevice(dxgiDevice_.Get(), IID_PPV_ARGS(&dcomp_)))) return false;
+        if (FAILED(dcomp_->CreateTargetForHwnd(hwnd_, TRUE, &target_))) return false;
+        if (FAILED(dcomp_->CreateVisual(&visual_))) return false;
+        target_->SetRoot(visual_.Get());
+    }
     swapChain_.Reset();
     swapWidth_ = swapHeight_ = 0;
     return true;
@@ -113,6 +117,7 @@ bool CandidateWindow::CreateDevice() {
 
 void CandidateWindow::ReleaseDevice() {
     if (dc_) dc_->SetTarget(nullptr);
+    if (backdrop_) backdrop_->SetSwapChain(nullptr);
     visual_.Reset();
     target_.Reset();
     dcomp_.Reset();
@@ -141,7 +146,8 @@ bool CandidateWindow::EnsureSwapChain(UINT width, UINT height) {
         d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
         d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         if (FAILED(dxgiFactory_->CreateSwapChainForComposition(d3d_.Get(), &d, nullptr, &swapChain_))) return false;
-        visual_->SetContent(swapChain_.Get());
+        if (backdrop_) backdrop_->SetSwapChain(swapChain_.Get());
+        else visual_->SetContent(swapChain_.Get());
     } else if (FAILED(swapChain_->ResizeBuffers(2, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0))) {
         return false;
     }
@@ -188,14 +194,18 @@ void CandidateWindow::ReadSystemColors() {
         const uint32_t c = dark_ ? palette.light1 : palette.base;
         accent_ = Rgba(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f);
     }
+    // Over the frosted backdrop the card is a neutral tint; otherwise nearly opaque.
+    translucent_ = backdrop_ && ReadDword(HKEY_CURRENT_USER,
+                                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                                          L"EnableTransparency", 1) != 0;
     if (dark_) {
         // Neutral graphite, no tint.
-        background_ = Rgba(0.125f, 0.13f, 0.14f, 0.985f);
+        background_ = Rgba(0.125f, 0.13f, 0.14f, translucent_ ? 0.7f : 0.985f);
         border_ = Rgba(1, 1, 1, 0.11f);
         text_ = Rgba(0.96f, 0.96f, 0.97f);
         secondary_ = Rgba(0.63f, 0.63f, 0.67f);
     } else {
-        background_ = Rgba(1, 1, 1, 0.98f);
+        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 0.72f : 0.98f);
         border_ = Rgba(0, 0, 0, 0.10f);
         text_ = Rgba(0.11f, 0.11f, 0.12f);
         secondary_ = Rgba(0.45f, 0.45f, 0.48f);
@@ -433,8 +443,11 @@ void CandidateWindow::Render() {
         dc_->DrawImage(shadow.Get(), D2D1::Point2F(0, 3));
     }
 
+    // Replace (not blend) the card pixels: the shadow must not darken the glass.
     brush->SetColor(background_);
+    dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
     dc_->FillRoundedRectangle(card, brush.Get());
+    dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     brush->SetColor(border_);
     dc_->DrawRoundedRectangle(card, brush.Get(), 1.0f / s);
 
@@ -493,13 +506,16 @@ void CandidateWindow::Render() {
         CreateDevice();
         return;
     }
+    if (backdrop_) {
+        backdrop_->Update(margin_ * s, margin_ * s, card_.width * s, card_.height * s, radius * s, translucent_);
+    }
     hr = swapChain_->Present(0, 0);
     if (hr == HRESULT(DXGI_ERROR_DEVICE_REMOVED) || hr == HRESULT(DXGI_ERROR_DEVICE_RESET)) {
         ReleaseDevice();
         CreateDevice();
         return;
     }
-    dcomp_->Commit();
+    if (dcomp_) dcomp_->Commit();
 }
 
 int CandidateWindow::HitTest(POINT p) const {

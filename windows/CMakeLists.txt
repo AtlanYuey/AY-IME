@@ -85,17 +85,18 @@ if(AYIME_BUILD_SERVER)
     server/Crypto.cpp
     server/Sync.cpp
     server/Log.cpp
+    server/Backdrop.cpp
     server/AYIMEServer.rc)
   target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
   target_link_libraries(AYIMEServer PRIVATE "${RIME_LIBRARY}"
     d3d11 dxgi d2d1 dwrite dcomp dxguid shcore winhttp bcrypt crypt32 ws2_32 iphlpapi dnsapi
-    shell32 ole32 advapi32 user32 gdi32 dbghelp)
+    shell32 ole32 advapi32 user32 gdi32 dbghelp dwmapi windowsapp CoreMessaging)
   # The manifest comes from AYIMEServer.rc.
   target_link_options(AYIMEServer PRIVATE /MANIFEST:NO)
 
   # Types "nihao" into a running server (CI smoke test of the installed copy).
   add_executable(AYIMEPipeTest tests/PipeTest.cpp)
-  target_link_libraries(AYIMEPipeTest PRIVATE advapi32)
+  target_link_libraries(AYIMEPipeTest PRIVATE advapi32 user32 gdi32)
 endif()
 
 # ---------------------------------------------------------------- settings app

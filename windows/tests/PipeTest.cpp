@@ -2,7 +2,10 @@
 // "nihao" + space. CI uses it to check that an installed copy really produces
 // Chinese text, not only that it builds.
 //
-//   AYIMEPipeTest.exe [timeout seconds]   exit code 0 when the commit is 你好
+//   AYIMEPipeTest.exe [timeout seconds] [screenshot.bmp]
+//
+// Exit code 0 when the commit is 你好. With a file name it also saves a
+// screenshot of the candidate window while "nihao" is being typed.
 #include <windows.h>
 
 #include <algorithm>
@@ -48,12 +51,19 @@ public:
         return false;
     }
 
-    bool Send(proto::Command command, uint32_t arg0, uint32_t arg1, proto::Response& response) {
+    bool Send(proto::Command command, uint32_t arg0, uint32_t arg1, proto::Response& response,
+              const RECT* rect = nullptr) {
         proto::Request req;
         req.command = command;
         req.session = session_;
         req.arg0 = arg0;
         req.arg1 = arg1;
+        if (rect) {
+            req.rect[0] = rect->left;
+            req.rect[1] = rect->top;
+            req.rect[2] = rect->right;
+            req.rect[3] = rect->bottom;
+        }
         std::vector<uint8_t> buffer(proto::kMaxMessage);
         DWORD read = 0;
         if (!TransactNamedPipe(pipe_, &req, sizeof(req), buffer.data(), DWORD(buffer.size()), &read, nullptr)) {
@@ -73,10 +83,49 @@ private:
     uint64_t session_ = 0;
 };
 
+// Saves a part of the screen as a 32-bit BMP. Best effort: CI desktops may be locked.
+bool SaveScreen(const RECT& area, const wchar_t* path) {
+    const int width = area.right - area.left, height = area.bottom - area.top;
+    HDC screen = GetDC(nullptr);
+    if (!screen) return false;
+    HDC memory = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    bool ok = BitBlt(memory, 0, 0, width, height, screen, area.left, area.top, SRCCOPY | CAPTUREBLT) != FALSE;
+    SelectObject(memory, old);
+
+    BITMAPINFOHEADER info{};
+    info.biSize = sizeof(info);
+    info.biWidth = width;
+    info.biHeight = -height;   // top-down
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    info.biCompression = BI_RGB;
+    std::vector<uint8_t> pixels(size_t(width) * height * 4);
+    if (ok) ok = GetDIBits(memory, bitmap, 0, height, pixels.data(), reinterpret_cast<BITMAPINFO*>(&info), DIB_RGB_COLORS) == height;
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(nullptr, screen);
+    if (!ok) return false;
+
+    BITMAPFILEHEADER file{};
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = DWORD(file.bfOffBits + pixels.size());
+    FILE* out = _wfopen(path, L"wb");
+    if (!out) return false;
+    fwrite(&file, sizeof(file), 1, out);
+    fwrite(&info, sizeof(info), 1, out);
+    fwrite(pixels.data(), 1, pixels.size(), out);
+    fclose(out);
+    return true;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     setvbuf(stdout, nullptr, _IONBF, 0);
     const DWORD timeoutMs = (argc > 1 ? _wtoi(argv[1]) : 300) * 1000;
     const ULONGLONG deadline = GetTickCount64() + timeoutMs;
@@ -105,6 +154,15 @@ int wmain(int argc, wchar_t** argv) {
         if (!pipe.Send(proto::Command::ProcessKey, uint32_t(c), 0, r)) return 1;
     }
     std::printf("preedit: %s\n", Utf8(r.preedit).c_str());
+
+    if (argc > 2) {
+        // Put the candidate window somewhere known, let it animate in, then capture it.
+        const RECT caret{240, 200, 242, 222};
+        if (!pipe.Send(proto::Command::SetCaretRect, 0, 0, r, &caret)) return 1;
+        Sleep(1500);
+        const RECT area{200, 160, 1000, 420};
+        std::printf(SaveScreen(area, argv[2]) ? "screenshot saved\n" : "screenshot failed\n");
+    }
     if (!pipe.Send(proto::Command::ProcessKey, proto::key::Space, 0, r)) return 1;
     std::printf("commit: %s\n", Utf8(r.commit).c_str());
     pipe.Send(proto::Command::EndSession, 0, 0, r);

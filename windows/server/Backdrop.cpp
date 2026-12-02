@@ -1,0 +1,128 @@
+#include "Backdrop.h"
+
+#include <unknwn.h>
+#include <dwmapi.h>
+#include <DispatcherQueue.h>
+#include <windows.ui.composition.interop.h>
+
+#include <cstdio>
+#include <string>
+
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Numerics.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Composition.Desktop.h>
+#include <winrt/Windows.UI.Composition.h>
+
+#include "Log.h"
+
+namespace ayime {
+
+namespace wuc = winrt::Windows::UI::Composition;
+namespace abi = ABI::Windows::UI::Composition;
+
+struct Backdrop::Impl {
+    winrt::Windows::System::DispatcherQueueController queue{nullptr};
+    wuc::Compositor compositor{nullptr};
+    wuc::Desktop::DesktopWindowTarget target{nullptr};
+    wuc::ContainerVisual root{nullptr};
+    wuc::SpriteVisual glass{nullptr};
+    wuc::SpriteVisual content{nullptr};
+    wuc::CompositionRoundedRectangleGeometry shape{nullptr};
+};
+
+Backdrop::Backdrop(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+Backdrop::~Backdrop() {
+    if (!impl_) return;
+    try {
+        impl_->target = nullptr;
+        impl_->content = nullptr;
+        impl_->glass = nullptr;
+        impl_->root = nullptr;
+        if (impl_->compositor) impl_->compositor.Close();
+        impl_->compositor = nullptr;
+    } catch (...) {
+    }
+}
+
+std::unique_ptr<Backdrop> Backdrop::Create(HWND hwnd) {
+    // Lets a desktop (non-UWP) window sample what is behind it. Windows 11 only.
+    const BOOL on = TRUE;
+    if (FAILED(DwmSetWindowAttribute(hwnd, 17 /* DWMWA_USE_HOSTBACKDROPBRUSH */, &on, sizeof(on)))) return nullptr;
+    try {
+        auto impl = std::make_unique<Impl>();
+        // Windows.UI.Composition needs a dispatcher queue on this (UI) thread.
+        if (!winrt::Windows::System::DispatcherQueue::GetForCurrentThread()) {
+            // The thread is already an STA (main.cpp), so no apartment is set up here.
+            DispatcherQueueOptions options{sizeof(options), DQTYPE_THREAD_CURRENT, DQTAT_COM_NONE};
+            winrt::check_hresult(CreateDispatcherQueueController(
+                options, reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(
+                             winrt::put_abi(impl->queue))));
+        }
+        impl->compositor = wuc::Compositor();
+        auto desktop = impl->compositor.as<abi::Desktop::ICompositorDesktopInterop>();
+        winrt::check_hresult(desktop->CreateDesktopWindowTarget(
+            hwnd, TRUE, reinterpret_cast<abi::Desktop::IDesktopWindowTarget**>(winrt::put_abi(impl->target))));
+
+        impl->root = impl->compositor.CreateContainerVisual();
+        impl->root.RelativeSizeAdjustment({1.0f, 1.0f});
+        impl->target.Root(impl->root);
+
+        impl->glass = impl->compositor.CreateSpriteVisual();
+        impl->glass.Brush(impl->compositor.CreateHostBackdropBrush());
+        impl->shape = impl->compositor.CreateRoundedRectangleGeometry();
+        impl->glass.Clip(impl->compositor.CreateGeometricClip(impl->shape));
+        impl->glass.IsVisible(false);
+        impl->root.Children().InsertAtBottom(impl->glass);
+
+        impl->content = impl->compositor.CreateSpriteVisual();
+        impl->content.RelativeSizeAdjustment({1.0f, 1.0f});
+        impl->root.Children().InsertAtTop(impl->content);
+        log::Write("candidate window: frosted backdrop on");
+        return std::unique_ptr<Backdrop>(new Backdrop(std::move(impl)));
+    } catch (const winrt::hresult_error& e) {
+        char line[96];
+        snprintf(line, sizeof(line), "candidate window: no backdrop (0x%08lx)", static_cast<unsigned long>(e.code().value));
+        log::Write(std::string(line));
+    } catch (...) {
+        log::Write("candidate window: no backdrop");
+    }
+    const BOOL off = FALSE;
+    DwmSetWindowAttribute(hwnd, 17, &off, sizeof(off));
+    return nullptr;
+}
+
+void Backdrop::SetSwapChain(IDXGISwapChain1* swapChain) {
+    try {
+        if (!swapChain) {
+            impl_->content.Brush(nullptr);
+            return;
+        }
+        auto interop = impl_->compositor.as<abi::ICompositorInterop>();
+        wuc::ICompositionSurface surface{nullptr};
+        winrt::check_hresult(interop->CreateCompositionSurfaceForSwapChain(
+            swapChain, reinterpret_cast<abi::ICompositionSurface**>(winrt::put_abi(surface))));
+        auto brush = impl_->compositor.CreateSurfaceBrush(surface);
+        // One swap-chain pixel per window pixel, anchored top-left.
+        brush.Stretch(wuc::CompositionStretch::None);
+        brush.HorizontalAlignmentRatio(0.0f);
+        brush.VerticalAlignmentRatio(0.0f);
+        impl_->content.Brush(brush);
+    } catch (...) {
+        log::Write("candidate window: swap chain surface failed");
+    }
+}
+
+void Backdrop::Update(float left, float top, float width, float height, float radius, bool glass) {
+    try {
+        impl_->glass.IsVisible(glass);
+        impl_->glass.Offset({left, top, 0.0f});
+        impl_->glass.Size({width, height});
+        impl_->shape.Size({width, height});
+        impl_->shape.CornerRadius({radius, radius});
+    } catch (...) {
+    }
+}
+
+}  // namespace ayime

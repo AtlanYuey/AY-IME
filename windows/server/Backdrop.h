@@ -1,0 +1,32 @@
+// Frosted glass behind the candidate card: what is behind the window, blurred
+// by DWM (the host backdrop that system acrylic uses), clipped to the card's
+// rounded rectangle, with the Direct2D swap chain drawn on top.
+//
+// Windows 11 only (DWMWA_USE_HOSTBACKDROPBRUSH); Create() returns nullptr
+// elsewhere and the candidate window keeps its opaque DirectComposition path.
+#pragma once
+
+#include <windows.h>
+#include <dxgi1_2.h>
+
+#include <memory>
+
+namespace ayime {
+
+class Backdrop {
+public:
+    ~Backdrop();
+    static std::unique_ptr<Backdrop> Create(HWND hwnd);
+
+    // The swap chain fills the window, pixel for pixel. nullptr detaches it.
+    void SetSwapChain(IDXGISwapChain1* swapChain);
+    // Card rectangle and corner radius in window pixels; `glass` shows the blur.
+    void Update(float left, float top, float width, float height, float radius, bool glass);
+
+private:
+    struct Impl;
+    explicit Backdrop(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace ayime

@@ -1,3 +1,4 @@
+import CRime
 import Foundation
 
 /// Owns the Rime session inside the keyboard extension.

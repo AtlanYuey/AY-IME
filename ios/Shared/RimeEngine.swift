@@ -121,7 +121,8 @@ final class RimeEngine: @unchecked Sendable {
     func currentSchema(_ session: RimeSessionId) -> String {
         var buffer = [CChar](repeating: 0, count: 128)
         guard api.pointee.get_current_schema!(session, &buffer, buffer.count) != 0 else { return "" }
-        return String(cString: buffer)
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     @discardableResult

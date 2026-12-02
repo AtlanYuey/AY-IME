@@ -253,8 +253,9 @@ jobs:
           }
           Get-Process AYIMEServer -ErrorAction SilentlyContinue | Format-Table Id, StartTime, WorkingSet | Out-String | Write-Host
 
-          # A fresh Windows 11 image may show the first-run privacy page over everything.
-          Get-Process WWAHost, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          # A fresh Windows 11 image may show the first-run privacy page or Start over everything.
+          Get-Process WWAHost, UserOOBEBroker, StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
           & tests/AYIMEPipeTest.exe 600 (Join-Path $PWD candidate.bmp)
           $code = $LASTEXITCODE
           if ($code) { Write-Host "::error::typing test failed ($code)" }

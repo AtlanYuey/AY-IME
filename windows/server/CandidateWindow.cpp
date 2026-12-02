@@ -194,18 +194,19 @@ void CandidateWindow::ReadSystemColors() {
         const uint32_t c = dark_ ? palette.light1 : palette.base;
         accent_ = Rgba(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f);
     }
-    // Over the frosted backdrop the card is a neutral tint; otherwise nearly opaque.
+    // Over the frosted backdrop the card is a neutral tint about as dense as the
+    // system's acrylic menus (light stays light over dark content); otherwise nearly opaque.
     translucent_ = backdrop_ && ReadDword(HKEY_CURRENT_USER,
                                           L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                                           L"EnableTransparency", 1) != 0;
     if (dark_) {
         // Neutral graphite, no tint.
-        background_ = Rgba(0.125f, 0.13f, 0.14f, translucent_ ? 0.7f : 0.985f);
+        background_ = Rgba(0.125f, 0.13f, 0.14f, translucent_ ? 0.8f : 0.985f);
         border_ = Rgba(1, 1, 1, 0.11f);
         text_ = Rgba(0.96f, 0.96f, 0.97f);
         secondary_ = Rgba(0.63f, 0.63f, 0.67f);
     } else {
-        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 0.72f : 0.98f);
+        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 0.86f : 0.98f);
         border_ = Rgba(0, 0, 0, 0.10f);
         text_ = Rgba(0.11f, 0.11f, 0.12f);
         secondary_ = Rgba(0.45f, 0.45f, 0.48f);

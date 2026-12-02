@@ -289,6 +289,44 @@ a:hover { text-decoration: underline; }
   font-family: "Cascadia Mono", Consolas, "HarmonyOS Sans SC", monospace; font-size: 12px; line-height: 1.6;
 }
 
+/* ---------------------------------------------------------------- sync */
+.page:not(.sync-on) .sync-only { display: none; }
+.row .title.accent { color: var(--accent); }
+.row.link.disabled { opacity: .45; pointer-events: none; }
+.device-glyph {
+  width: 30px; height: 30px; border-radius: 8px; flex: none; display: grid; place-items: center;
+  background: linear-gradient(180deg, #5E5CE6, #4B3FCB); color: #fff;
+}
+.device-glyph svg { width: 17px; height: 17px; }
+.device-glyph.add { background: var(--fill); color: var(--accent); }
+.device-row .button.destructive { color: #FF3B30; }
+.device-row .button.confirm { background: #FF3B30; color: #fff; }
+.device-row .online { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #34C759; margin-right: 5px; vertical-align: 1px; }
+
+.sheet.pair { width: min(420px, 86vw); }
+.pair-body { padding: 26px 30px 28px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.qr {
+  width: 236px; height: 236px; border-radius: 18px; background: #fff; padding: 10px; box-sizing: border-box;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.12);
+  display: grid; place-items: center; transition: opacity .3s ease, transform .4s var(--ease);
+}
+.qr svg { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+.qr.expired { opacity: .25; transform: scale(.97); }
+.qr[hidden], .pair-done[hidden] { display: none; }
+.spinner {
+  width: 26px; height: 26px; border-radius: 50%; border: 3px solid rgba(0, 0, 0, 0.12); border-top-color: #5E51D9;
+  animation: spin .9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.pair-done svg { width: 96px; height: 96px; margin: 40px 0 18px; }
+.pair-done circle { fill: #34C759; }
+.pair-done path { fill: none; stroke: #fff; stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 40; stroke-dashoffset: 40; animation: draw .45s .15s var(--ease) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.pair-title { font-size: 17px; font-weight: 600; margin: 20px 0 6px; }
+.steps { margin: 4px 0 0; padding: 0 0 0 20px; text-align: left; color: var(--secondary); font-size: 13px; line-height: 1.7; }
+.pair-note { margin-top: 12px; font-size: 12px; color: var(--tertiary); font-variant-numeric: tabular-nums; min-height: 1.2em; }
+
 .toast {
   position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 20px);
   background: rgba(30, 30, 32, 0.88); color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 13px;

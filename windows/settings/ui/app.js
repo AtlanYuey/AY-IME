@@ -15,6 +15,7 @@ const DEFAULTS = {
     spaceSelectsFirst: true,
   },
   hotwords: { autoUpdate: true },
+  sync: { enabled: false, clipboard: true, dictionary: true },
   windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 10, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none" },
 };
 
@@ -130,6 +131,7 @@ function render() {
   $$("#accents .swatch").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === get("appearance.accent"))));
   renderFontSelect();
   renderPreview();
+  renderSync();
 }
 
 // ---------------------------------------------------------------- fonts
@@ -262,6 +264,153 @@ function renderStatus(state = {}, running = true) {
   $("#engine-start").hidden = running;
 }
 
+// ---------------------------------------------------------------- sync
+
+let syncStatus = null;      // last answer from the engine (null: engine not reachable)
+let syncPoll = 0;
+const pair = { open: false, requested: false, started: false, url: "", deadline: 0, done: false };
+
+const syncCall = (op, extra = {}) => send({ cmd: "sync", op, ...extra });
+const syncPageVisible = () => $("#page-sync").classList.contains("active");
+
+function scheduleSyncPoll() {
+  clearTimeout(syncPoll);
+  if (!host || (!pair.open && !syncPageVisible())) return;
+  syncPoll = setTimeout(() => { syncCall("status"); scheduleSyncPoll(); }, pair.open ? 1000 : 4000);
+}
+
+function deviceRow(d) {
+  const row = document.createElement("div");
+  row.className = "row device-row";
+  const recent = d.lastSeen && Date.now() / 1000 - d.lastSeen < 120;
+  row.innerHTML = `<span class="device-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></svg></span>
+    <div class="text"><div class="title"></div><div class="detail"></div></div>
+    <button class="button destructive">移除</button>`;
+  $(".title", row).textContent = d.name || "iPhone";
+  if (recent) $(".detail", row).innerHTML = `<span class="online"></span>刚刚连接过`;
+  else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "尚未连接";
+  const button = $("button", row);
+  let armed = 0;
+  button.addEventListener("click", () => {
+    if (!armed) {
+      button.textContent = "确认移除";
+      button.classList.add("confirm");
+      armed = setTimeout(() => { armed = 0; button.textContent = "移除"; button.classList.toggle("confirm", false); }, 3000);
+      return;
+    }
+    clearTimeout(armed);
+    syncCall("remove", { id: d.id });
+    toast(`已移除「${d.name || "iPhone"}」`);
+  });
+  return row;
+}
+
+function renderSync() {
+  const enabled = !!get("sync.enabled");
+  $("#page-sync").classList.toggle("sync-on", enabled);
+  const st = syncStatus;
+  let detail = "已关闭";
+  if (enabled) {
+    if (!st) detail = "输入法引擎未运行";
+    else if (!st.listening) detail = "正在启动…";
+    else detail = st.addresses && st.addresses.length ? `已开启 · ${st.name}` : "已开启，但电脑没有连接到局域网";
+  }
+  $("#sync-detail").textContent = detail;
+
+  const list = $("#sync-devices");
+  const add = $("#sync-add");
+  const rows = [];
+  for (const d of (st && st.devices) || []) rows.push(deviceRow(d));
+  list.replaceChildren(...rows, add);
+  add.classList.toggle("disabled", !st || !st.listening);
+  $("#sync-address").textContent = st && st.listening && st.addresses && st.addresses.length
+    ? `本机地址：${st.addresses.join("、")}（端口 ${st.port}）。电脑和手机需要连接同一个 Wi-Fi。`
+    : "";
+  renderPair();
+}
+
+function renderPair() {
+  if (!pair.open) return;
+  const st = syncStatus;
+  const qr = $("#pair-qr"), done = $("#pair-done"), title = $("#pair-title"), note = $("#pair-note");
+  const p = st && st.pairing;
+
+  if (pair.started && p && p.paired) {
+    pair.done = true;
+    qr.hidden = true;
+    done.hidden = false;
+    $("#pair-steps").hidden = true;
+    title.textContent = `已与「${p.paired}」配对`;
+    note.textContent = "现在可以在两台设备之间同步了。";
+    $("#pair-close").textContent = "完成";
+    return;
+  }
+  if (!st) { title.textContent = "输入法引擎未运行"; note.textContent = ""; return; }
+  if (!st.listening) { title.textContent = "正在开启同步…"; note.textContent = ""; return; }
+  if (!pair.requested) { pair.requested = true; syncCall("pair"); return; }
+  if (!pair.started) return;
+
+  if (p && p.active && p.url) {
+    if (p.url !== pair.url) {
+      pair.url = p.url;
+      qr.innerHTML = QR.svg(QR.encode(p.url));
+    }
+    qr.classList.toggle("expired", false);
+    title.textContent = "用 iPhone 扫描二维码";
+    const left = Math.max(0, Math.round((pair.deadline - Date.now()) / 1000));
+    note.textContent = `二维码 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} 后失效，只能使用一次`;
+  } else {
+    qr.classList.toggle("expired", true);
+    title.textContent = "二维码已失效";
+    note.innerHTML = `<button class="button primary" id="pair-again">重新生成</button>`;
+    $("#pair-again").addEventListener("click", () => { pair.requested = false; pair.started = false; renderPair(); });
+  }
+}
+
+function openPair() {
+  if (!syncStatus || !syncStatus.listening) return;
+  Object.assign(pair, { open: true, requested: false, started: false, url: "", deadline: 0, done: false });
+  $("#pair-qr").hidden = false;
+  $("#pair-qr").classList.toggle("expired", false);
+  $("#pair-qr").innerHTML = `<div class="spinner"></div>`;
+  $("#pair-done").hidden = true;
+  $("#pair-steps").hidden = false;
+  $("#pair-close").textContent = "取消";
+  $("#pair-title").textContent = "正在准备…";
+  $("#pair-note").textContent = "";
+  $("#pair-sheet").classList.add("open");
+  renderPair();
+  scheduleSyncPoll();
+}
+
+function closePair() {
+  if (!pair.open) return;
+  pair.open = false;
+  $("#pair-sheet").classList.toggle("open", false);
+  if (!pair.done) syncCall("cancelPair");
+  syncCall("status");
+  scheduleSyncPoll();
+}
+
+function onSyncMessage(msg) {
+  const r = msg.result || {};
+  if (r.ok) syncStatus = r;
+  else if (r.error !== "disabled") syncStatus = null;
+  if (msg.op === "pair" && r.ok && r.pairing) {
+    pair.started = true;
+    pair.deadline = Date.now() + (r.pairing.expiresIn || 300) * 1000;
+  }
+  renderSync();
+}
+
+function setupSync() {
+  $("#sync-add").addEventListener("click", openPair);
+  $("#pair-close").addEventListener("click", closePair);
+  $("#pair-sheet").addEventListener("click", (e) => { if (e.target.id === "pair-sheet") closePair(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePair(); });
+  $$('[data-bind^="sync."]').forEach((i) => i.addEventListener("change", () => setTimeout(() => syncCall("status"), 900)));
+}
+
 // ---------------------------------------------------------------- chrome
 
 let toastTimer = 0;
@@ -277,6 +426,7 @@ function showPage(name) {
   $$(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === name));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $(".content").scrollTop = 0;
+  if (name === "sync") { syncCall("status"); scheduleSyncPoll(); }
   try { localStorage.setItem("page", name); } catch { /* storage unavailable */ }
 }
 
@@ -364,10 +514,14 @@ function onMessage(msg) {
       document.documentElement.dataset.dark = String(!!msg.dark);
       renderPreview();
       break;
+    case "sync":
+      onSyncMessage(msg);
+      break;
   }
 }
 
 setupControls();
+setupSync();
 setupChrome();
 if (host) {
   host.addEventListener("message", (e) => onMessage(e.data));

@@ -49,6 +49,9 @@
     <button class="nav" data-page="dictionary">
       <span class="glyph" style="background:#34C759"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h6"/></svg></span>词库
     </button>
+    <button class="nav" data-page="sync">
+      <span class="glyph" style="background:#30B0C7"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20.5V16h-4.5"/></svg></span>同步
+    </button>
     <button class="nav" data-page="about">
       <span class="glyph" style="background:#5E51D9"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></span>关于
     </button>
@@ -300,6 +303,46 @@
       </div>
     </section>
 
+    <!-- ============================================================ 同步 -->
+    <section class="page" id="page-sync">
+      <h1>同步</h1>
+      <p class="lede">在同一个局域网内，与 iPhone、iPad 上的月影输入法互通剪贴板和个人词库。内容端到端加密，只在你的设备之间传输。</p>
+
+      <div class="group">
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">局域网同步</div><div class="detail" id="sync-detail">已关闭</div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.enabled"><span class="track"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="group sync-only">
+        <div class="header">同步内容</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">剪贴板</div><div class="detail">电脑上复制的文字会出现在 iPhone 键盘的剪贴板里，iPhone 也可以把剪贴板发到电脑。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.clipboard"><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">个人词库</div><div class="detail">两边学到的词和词频会互相合并，不会覆盖。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.dictionary"><span class="track"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="group sync-only">
+        <div class="header">设备</div>
+        <div class="card" id="sync-devices">
+          <div class="row link" id="sync-add">
+            <span class="device-glyph add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <div class="text"><div class="title accent">添加 iPhone 或 iPad…</div></div>
+          </div>
+        </div>
+        <div class="footer" id="sync-address"></div>
+      </div>
+    </section>
+
     <!-- ============================================================ 关于 -->
     <section class="page" id="page-about">
       <div class="about-hero">
@@ -333,7 +376,25 @@
     <pre id="sheet-body"></pre>
   </div>
 </div>
+<div class="sheet-backdrop" id="pair-sheet">
+  <div class="sheet pair">
+    <header><span>添加设备</span><button class="button" id="pair-close">取消</button></header>
+    <div class="pair-body">
+      <div class="qr" id="pair-qr"><div class="spinner"></div></div>
+      <div class="pair-done" id="pair-done" hidden>
+        <svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7.5 7.5L37 19"/></svg>
+      </div>
+      <div class="pair-title" id="pair-title">正在准备…</div>
+      <ol class="steps" id="pair-steps">
+        <li>在 iPhone 或 iPad 上打开「相机」，对准二维码。</li>
+        <li>轻点出现的链接，在月影输入法中确认配对。</li>
+      </ol>
+      <div class="pair-note" id="pair-note"></div>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
+<script src="qr.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

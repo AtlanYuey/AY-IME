@@ -3,7 +3,7 @@
 // A native frame (Mica backdrop, rounded corners, dark title bar on Windows 11)
 // around a WebView2 page drawn in the iOS / macOS settings style. The page only
 // edits %APPDATA%\AY-IME\settings.json; AYIMEServer watches that file and applies
-// changes immediately, so nothing here talks to the engine directly.
+// changes immediately. Sync pairing goes through the server's control pipe.
 #include <windows.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "../common/Pipe.h"
 #include "../common/Utf.h"
 #include "../server/Json.h"
 #include "resource.h"
@@ -260,6 +261,17 @@ std::string StatusJson() {
     return std::string("\"state\":") + state + ",\"serverRunning\":" + (running ? "true" : "false");
 }
 
+// One request/response on the server's control pipe (only this user can open it).
+std::string Control(const std::string& request) {
+    std::string buffer(64 * 1024, '\0');
+    DWORD read = 0;
+    if (!CallNamedPipeW(ControlPipeName().c_str(), const_cast<char*>(request.data()), DWORD(request.size()),
+                        buffer.data(), DWORD(buffer.size()), &read, 1500))
+        return R"({"ok":false,"error":"server"})";
+    buffer.resize(read);
+    return ObjectOrEmpty(buffer);
+}
+
 std::wstring InstalledVersion() {
     wchar_t buf[64];
     DWORD size = sizeof(buf);
@@ -336,6 +348,13 @@ void HandleMessage(const std::wstring& raw) {
         RunServer(L"/hotwords");
     } else if (cmd == "startServer") {
         RunServer(L"");
+    } else if (cmd == "sync") {
+        const std::string op = str("op");
+        if (op != "status" && op != "pair" && op != "cancelPair" && op != "remove") return;
+        std::string request = "{\"cmd\":" + json::Quote("sync." + op);
+        if (op == "remove") request += ",\"id\":" + json::Quote(str("id"));
+        request += "}";
+        Post("{\"type\":\"sync\",\"op\":" + json::Quote(op) + ",\"result\":" + Control(request) + "}");
     } else if (cmd == "importFont") {
         ImportFonts();
     } else if (cmd == "removeFont") {

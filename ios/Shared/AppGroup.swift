@@ -78,3 +78,30 @@ struct EngineState: Codable, Equatable, Sendable {
         }
     }
 }
+
+extension CrossProcessNotification {
+    /// Name used when the Darwin notification is re-posted on `NotificationCenter.default`.
+    var name: Notification.Name { Notification.Name(rawValue) }
+}
+
+/// Forwards Darwin notifications from the other process to `NotificationCenter.default`
+/// on the main queue, so observers can use ordinary selector-based observation.
+enum DarwinNotificationBridge {
+    private final class Token: Sendable {
+        static let shared = Token()
+    }
+
+    static func observe(_ notification: CrossProcessNotification) {
+        let observer = Unmanaged.passUnretained(Token.shared).toOpaque()
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), observer,
+            { _, _, name, _, _ in
+                guard let cfName = name?.rawValue else { return }
+                let raw = cfName as String
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: Notification.Name(raw), object: nil)
+                }
+            },
+            notification.rawValue as CFString, nil, .deliverImmediately)
+    }
+}

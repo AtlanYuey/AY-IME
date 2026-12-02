@@ -5,6 +5,7 @@ import UIKit
 ///
 /// Both need Full Access inside a keyboard extension. Without it the system
 /// input click (which follows the user's Keyboard Clicks setting) is used.
+@MainActor
 final class KeyFeedback {
     private var haptics = true
     private var sound = true

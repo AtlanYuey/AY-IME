@@ -74,8 +74,13 @@ Root: HKLM; Subkey: "Software\AY-IME"; ValueType: string; ValueName: "Version"; 
 ; Start the engine at sign-in for every user.
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AYIMEServer"; ValueData: """{app}\AYIMEServer.exe"""; Flags: uninsdeletevalue
 
+[Icons]
+Name: "{autoprograms}\月影输入法 设置"; Filename: "{app}\AYIMESettings.exe"; IconFilename: "{app}\ayime.ico"; Check: HasSettingsApp
+
 [Run]
 Filename: "{app}\AYIMEServer.exe"; Flags: nowait runasoriginaluser; StatusMsg: "正在启动月影输入法…"
+Filename: "{app}\AYIMESettings.exe"; Description: "打开月影输入法设置"; Flags: nowait postinstall runasoriginaluser skipifsilent skipifdoesntexist
+Filename: "ms-settings:regionlanguage"; Description: "打开「语言和区域」以添加输入法"; Flags: shellexec nowait postinstall runasoriginaluser skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\AYIMEServer.exe"; Parameters: "/quit"; Flags: runhidden waituntilterminated; RunOnceId: "StopServer"
@@ -87,6 +92,11 @@ Type: filesandordirs; Name: "{app}\tsf"
 zh.FinishedLabel=月影输入法已安装。%n%n在任务栏右下角的输入法列表中选择「月影输入法」即可使用（Win + 空格 切换）。已打开的程序在重新打开后即可使用新版本。
 
 [Code]
+function HasSettingsApp: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\AYIMESettings.exe'));
+end;
+
 function IsX64Machine: Boolean;
 begin
   Result := ProcessorArchitecture = paX64;

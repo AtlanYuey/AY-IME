@@ -14,6 +14,7 @@ concurrency:
 
 env:
   LIBRIME_VERSION: '1.18.0'
+  WEBVIEW2_VERSION: '1.0.4370.26'
   # Every build gets its own version, so its text-service folder is new (see AYIME.iss).
   AYIME_VERSION: '0.1.${{ github.run_number }}'
 
@@ -45,10 +46,17 @@ jobs:
           "RIME_BIN_DIR=$($dll.DirectoryName)" >> $env:GITHUB_ENV
           Get-ChildItem $dll.DirectoryName -Filter *.dll | Select-Object Name, Length
 
-      - name: Build x64 (text service + server)
+      - name: Download WebView2 SDK
         shell: pwsh
         run: |
-          cmake -S windows -B build/x64 -A x64 "-DRIME_INCLUDE_DIR=$env:RIME_INCLUDE_DIR" "-DRIME_LIBRARY=$env:RIME_LIBRARY"
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$env:WEBVIEW2_VERSION" -OutFile deps/webview2.zip
+          Expand-Archive deps/webview2.zip deps/webview2 -Force
+          "WEBVIEW2_DIR=$PWD/deps/webview2/build/native" >> $env:GITHUB_ENV
+
+      - name: Build x64 (text service, server, settings)
+        shell: pwsh
+        run: |
+          cmake -S windows -B build/x64 -A x64 "-DRIME_INCLUDE_DIR=$env:RIME_INCLUDE_DIR" "-DRIME_LIBRARY=$env:RIME_LIBRARY" "-DWEBVIEW2_DIR=$env:WEBVIEW2_DIR"
           cmake --build build/x64 --config Release
 
       - name: Build x86 text service
@@ -73,21 +81,20 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item build/x64/Release/AYIMEServer.exe stage/
+          Copy-Item build/x64/Release/AYIMESettings.exe stage/
           Copy-Item build/x64/Release/AYIME.x64.dll stage/
           Copy-Item build/x86/Release/AYIME.x86.dll stage/
           Copy-Item build/arm64/Release/AYIME.arm64.dll stage/
           Copy-Item "$env:RIME_BIN_DIR/*.dll" stage/
           Copy-Item windows/resources/ayime.ico stage/
-          # librime is built against the dynamic Visual C++ runtime: ship it app-locally.
+          New-Item -ItemType Directory -Force stage/settings | Out-Null
+          Copy-Item windows/settings/ui/* stage/settings/
+          # Everything links the C runtime statically; show imports to catch regressions.
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
-          $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Recurse -Directory -Filter 'Microsoft.VC*.CRT' |
-                 Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'onecore|debug' } |
-                 Select-Object -First 1
-          if ($crt) { Copy-Item "$($crt.FullName)/*.dll" stage/ }
           $dumpbin = Get-ChildItem "$vs/VC/Tools/MSVC" -Recurse -Filter dumpbin.exe |
                      Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
           if ($dumpbin) {
-            foreach ($f in 'rime.dll', 'AYIMEServer.exe', 'AYIME.x64.dll') {
+            foreach ($f in 'rime.dll', 'AYIMEServer.exe', 'AYIMESettings.exe', 'AYIME.x64.dll') {
               Write-Host "== $f"; & $dumpbin.FullName /nologo /dependents "stage/$f" | Select-String '\.dll'
             }
           }

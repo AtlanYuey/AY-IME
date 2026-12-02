@@ -2,6 +2,7 @@
 #
 #   AYIME.<arch>.dll   TSF text service (x86, x64, arm64: one configure per arch)
 #   AYIMEServer.exe    librime host + candidate window (x64; runs emulated on arm64)
+#   AYIMESettings.exe  settings window (x64; needs -DWEBVIEW2_DIR)
 #
 # Configure the server with -DRIME_INCLUDE_DIR=... -DRIME_LIBRARY=.../rime.lib,
 # or -DAYIME_BUILD_SERVER=OFF to build only the text service.
@@ -11,6 +12,7 @@ project(AYIME VERSION 0.1.0 LANGUAGES CXX RC)
 option(AYIME_BUILD_SERVER "Build AYIMEServer.exe" ON)
 set(RIME_INCLUDE_DIR "" CACHE PATH "Directory containing rime_api.h")
 set(RIME_LIBRARY "" CACHE FILEPATH "rime.lib import library")
+set(WEBVIEW2_DIR "" CACHE PATH "Microsoft.Web.WebView2 package: its build/native folder")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,4 +69,16 @@ if(AYIME_BUILD_SERVER)
     d3d11 dxgi d2d1 dwrite dcomp dxguid shcore winhttp bcrypt shell32 ole32 advapi32 user32 gdi32)
   # The manifest comes from AYIMEServer.rc.
   target_link_options(AYIMEServer PRIVATE /MANIFEST:NO)
+endif()
+
+# ---------------------------------------------------------------- settings app
+if(AYIME_BUILD_SERVER AND WEBVIEW2_DIR)
+  add_executable(AYIMESettings WIN32
+    settings/main.cpp
+    server/Json.cpp
+    settings/AYIMESettings.rc)
+  target_include_directories(AYIMESettings PRIVATE "${WEBVIEW2_DIR}/include")
+  target_link_libraries(AYIMESettings PRIVATE "${WEBVIEW2_DIR}/${AYIME_ARCH}/WebView2LoaderStatic.lib"
+    dwmapi dwrite shell32 ole32 oleaut32 advapi32 user32 gdi32 version)
+  target_link_options(AYIMESettings PRIVATE /MANIFEST:NO)
 endif()

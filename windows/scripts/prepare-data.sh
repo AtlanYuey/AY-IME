@@ -66,10 +66,11 @@ curl -fsSL --retry 3 -o "$WORK/HarmonyOS-Sans.zip" "$FONT_URL"
 unzip_to "$WORK/HarmonyOS-Sans.zip" "$WORK/fonts"
 found=0
 for weight in Light Regular Medium Bold; do
-  f="$(find "$WORK/fonts" -type f -iname "HarmonyOS_Sans_SC_${weight}.ttf" -print -quit)"
+  f="$(find "$WORK/fonts" -path '*__MACOSX*' -prune -o -type f -iname "HarmonyOS_Sans_SC_${weight}.ttf" -print -quit)"
   if [[ -n "$f" ]]; then cp "$f" "$STAGE/fonts/"; found=$((found + 1)); fi
 done
-lic="$(find "$WORK/fonts" -type f \( -iname '*license*' -o -iname '*许可*' \) -print -quit)"
+lic="$(find "$WORK/fonts" -path '*__MACOSX*' -prune -o -type f -ipath '*HarmonyOS_Sans_SC/LICENSE*' -print -quit)"
+[[ -z "$lic" ]] && lic="$(find "$WORK/fonts" -path '*__MACOSX*' -prune -o -type f -iname 'LICENSE*' -print -quit)"
 if [[ -n "$lic" ]]; then
   ext="${lic##*.}"
   [[ "$ext" == "$lic" || ${#ext} -gt 4 ]] && ext=txt

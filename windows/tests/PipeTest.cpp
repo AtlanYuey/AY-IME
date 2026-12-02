@@ -112,8 +112,8 @@ bool SaveScreen(const RECT& area, const wchar_t* path) {
     file.bfType = 0x4D42;
     file.bfOffBits = sizeof(file) + sizeof(info);
     file.bfSize = DWORD(file.bfOffBits + pixels.size());
-    FILE* out = _wfopen(path, L"wb");
-    if (!out) return false;
+    FILE* out = nullptr;
+    if (_wfopen_s(&out, path, L"wb") != 0 || !out) return false;
     fwrite(&file, sizeof(file), 1, out);
     fwrite(&info, sizeof(info), 1, out);
     fwrite(pixels.data(), 1, pixels.size(), out);

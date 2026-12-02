@@ -243,14 +243,15 @@ int wmain(int argc, wchar_t** argv) {
     Tap(VK_OEM_PERIOD);
     Shot(L"after-period");
 
-    // Backspace empties a composition, then keeps deleting committed text.
+    // A held Backspace (auto-repeat: key-downs without a key-up) empties a composition,
+    // then keeps deleting committed text, like every other IME.
     Type("wo");
-    Tap(VK_BACK);
-    Tap(VK_BACK);
-    Shot(L"composition-emptied");
-    Tap(VK_BACK);
-    Tap(VK_BACK);
-    Shot(L"after-backspace");
+    for (int i = 0; i < 4; ++i) {
+        Key(VK_BACK, true);
+        Sleep(60);
+    }
+    Key(VK_BACK, false);
+    Shot(L"after-held-backspace");
 
     Chord(VK_CONTROL, 'A');
     Chord(VK_CONTROL, 'C');
@@ -272,7 +273,7 @@ int wmain(int argc, wchar_t** argv) {
     expect(L"今天天气很");
     // 。 and 好 deleted after the composition was emptied.
     if (text.size() < 5 || text.compare(text.size() - 5, 5, L"今天天气很") != 0) {
-        std::printf("FAILED: Backspace did not delete committed text\n");
+        std::printf("FAILED: a held Backspace did not go on to delete committed text\n");
         ok = false;
     }
     if (ok) std::printf("OK: typed in Notepad\n");

@@ -321,8 +321,11 @@ RimeConfig RenderRimeConfig(const Settings& in) {
         "    - schema: wanxiang\n"
         "  menu/page_size: " + std::to_string(s.candidateCount) + "\n"
         "\n";
+    // 万象 stops a held Backspace once the input is empty and then eats every Backspace until
+    // it sees the key released, so committed text could not be deleted. Delete like every
+    // other IME instead. Same in ios/Shared/RimeConfigWriter.swift.
     c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + HotwordPatch("ay_hotwords") +
-                                      FuzzyPatch(s) + KeyPatch(s);
+                                      "  super_processor/enable_backspace_limit: false\n" + FuzzyPatch(s) + KeyPatch(s);
     c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;
     for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";

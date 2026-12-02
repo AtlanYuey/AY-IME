@@ -29,9 +29,11 @@ enum RimeConfigWriter {
 
         files["wanxiang.custom.yaml"] = header + "patch:\n"
             + hotwordPatch(prism: "ay_hotwords")
+            + backspacePatch
             + fuzzyPatch(settings.input.fuzzy)
         files["wanxiang_t9.custom.yaml"] = header + "patch:\n"
             + hotwordPatch(prism: "ay_hotwords_t9")
+            + backspacePatch
         files["ay_hotwords.schema.yaml"] = hotwordSchema(id: "ay_hotwords", t9: false, fuzzy: fuzzyRules(settings.input.fuzzy))
         files["ay_hotwords_t9.schema.yaml"] = hotwordSchema(id: "ay_hotwords_t9", t9: true, fuzzy: [])
 
@@ -43,6 +45,11 @@ enum RimeConfigWriter {
     /// librime builds the dictionaries of a schema's own translator and of the
     /// schemas it depends on, never those of extra translators; the hot-word
     /// schemas exist only so the hot-word table and prisms get compiled.
+    /// 万象 stops a held Backspace once the input is empty, so it never deletes committed
+    /// text until the key is released and pressed again. Users read that as Backspace not
+    /// working; every other keyboard keeps deleting. Same in windows/server/Settings.cpp.
+    static let backspacePatch = "  super_processor/enable_backspace_limit: false\n"
+
     static func hotwordPatch(prism: String) -> String {
         """
           schema/dependencies/+:

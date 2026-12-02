@@ -17,10 +17,12 @@ final class KeyboardSync {
 
     private var task: Task<Void, Never>?
     private var lastRefresh: Double = 0
+    private var lastDictAttempt: Double = 0
     private var settings = AYSettings.Sync()
 
     private static let suggestionWindow: Double = 3 * 60
     private static let dictionaryInterval: Double = 30 * 60
+    private static let retryInterval: Double = 5 * 60
     private var now: Double { Date().timeIntervalSince1970 }
 
     /// Called whenever the keyboard appears.
@@ -80,7 +82,8 @@ final class KeyboardSync {
         let state = SyncStore.load()
         let wantsClipboard = settings.clipboard
         let wantsDictionary = dictionary && settings.dictionary
-            && (state.dictSyncRequested || now - state.lastDictSync > Self.dictionaryInterval)
+            && (state.dictSyncRequested
+                || (now - state.lastDictSync > Self.dictionaryInterval && now - lastDictAttempt > Self.retryInterval))
         guard wantsClipboard || wantsDictionary else { return }
         if wantsClipboard {
             panelState = .loading
@@ -134,6 +137,7 @@ final class KeyboardSync {
     }
 
     private func syncDictionary(on conn: SyncConnection) async {
+        lastDictAttempt = now
         do {
             // 1. The computer merges what we sent last time and exports its own snapshot.
             let response = try await conn.request(SyncRequest(op: "dict.get"), timeout: 100)

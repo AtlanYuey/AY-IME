@@ -276,7 +276,8 @@ final class KeyboardViewController: UIInputViewController {
     /// Waits for the current word to be finished, then lets librime merge the
     /// computer's dictionary snapshot.
     private func mergeDictionaryWhenIdle() async -> Bool {
-        for _ in 0..<80 where isComposing {
+        for _ in 0..<80 {
+            if !isComposing && engine.isReady { break }
             try? await Task.sleep(for: .milliseconds(250))
         }
         guard !isComposing, engine.isReady else { return false }

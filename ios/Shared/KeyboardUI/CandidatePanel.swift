@@ -1,0 +1,209 @@
+import UIKit
+
+/// Expanded candidate grid that covers the keys. Candidates snap to quarter
+/// widths so the grid lines up, like the system keyboard's expanded list.
+final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+    var onSelect: ((Int) -> Void)?
+    var onCollapse: (() -> Void)?
+    var onBackspace: (() -> Void)?
+    var onReinput: (() -> Void)?
+
+    private var style: KeyboardStyle
+    private var candidates: [RimeCandidateItem] = []
+    private var highlighted = 0
+    private let header = UIView()
+    private let preeditLabel = UILabel()
+    private let collapseButton = UIButton(type: .system)
+    private let flow = LeftAlignedFlowLayout()
+    private let collection: UICollectionView
+    private let sideColumn = UIStackView()
+    private let backspaceButton = UIButton(type: .system)
+    private let reinputButton = UIButton(type: .system)
+
+    var headerHeight: CGFloat = 50 { didSet { setNeedsLayout() } }
+    private let sideWidth: CGFloat = 58
+    private let rowHeight: CGFloat = 50
+
+    init(style: KeyboardStyle) {
+        self.style = style
+        flow.minimumLineSpacing = 0
+        flow.minimumInteritemSpacing = 0
+        collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
+        super.init(frame: .zero)
+
+        preeditLabel.lineBreakMode = .byTruncatingHead
+        header.addSubview(preeditLabel)
+        collapseButton.setImage(UIImage(systemName: "chevron.up",
+                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+        collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
+        collapseButton.accessibilityLabel = "收起候选"
+        header.addSubview(collapseButton)
+        addSubview(header)
+
+        collection.backgroundColor = .clear
+        collection.dataSource = self
+        collection.delegate = self
+        collection.alwaysBounceVertical = true
+        collection.register(PanelCell.self, forCellWithReuseIdentifier: PanelCell.reuseID)
+        addSubview(collection)
+
+        let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        backspaceButton.setImage(UIImage(systemName: "delete.left", withConfiguration: config), for: .normal)
+        backspaceButton.addTarget(self, action: #selector(backspaceTapped), for: .touchUpInside)
+        backspaceButton.accessibilityLabel = "删除"
+        reinputButton.setTitle("重输", for: .normal)
+        reinputButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .regular)
+        reinputButton.addTarget(self, action: #selector(reinputTapped), for: .touchUpInside)
+        for b in [backspaceButton, reinputButton] {
+            b.layer.cornerCurve = .continuous
+            sideColumn.addArrangedSubview(b)
+        }
+        sideColumn.axis = .vertical
+        sideColumn.spacing = 8
+        sideColumn.distribution = .fillEqually
+        addSubview(sideColumn)
+        applyStyle()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(style: KeyboardStyle) {
+        guard style != self.style else { return }
+        self.style = style
+        applyStyle()
+        collection.reloadData()
+    }
+
+    func update(snapshot: RimeSnapshot) {
+        preeditLabel.text = snapshot.preedit
+        if snapshot.candidates != candidates || snapshot.highlighted != highlighted {
+            let changed = snapshot.candidates != candidates
+            candidates = snapshot.candidates
+            highlighted = snapshot.highlighted
+            collection.reloadData()
+            if changed { collection.setContentOffset(.zero, animated: false) }
+        }
+    }
+
+    private func applyStyle() {
+        backgroundColor = style.panelBackground
+        preeditLabel.font = style.preeditFont
+        preeditLabel.textColor = style.secondaryText
+        collapseButton.tintColor = style.keyText
+        for b in [backspaceButton, reinputButton] {
+            b.backgroundColor = style.functionKey
+            b.tintColor = style.keyText
+            b.setTitleColor(style.keyText, for: .normal)
+            b.layer.cornerRadius = style.keyCornerRadius
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = bounds
+        header.frame = CGRect(x: 0, y: 0, width: b.width, height: headerHeight)
+        preeditLabel.frame = CGRect(x: 10, y: 0, width: b.width - 64, height: headerHeight)
+        collapseButton.frame = CGRect(x: b.width - 44, y: 0, width: 44, height: headerHeight)
+        collection.frame = CGRect(x: 0, y: headerHeight, width: b.width - sideWidth, height: b.height - headerHeight)
+        sideColumn.frame = CGRect(x: b.width - sideWidth + 6, y: headerHeight + 6,
+                                  width: sideWidth - 12, height: min(2 * 48 + 8, b.height - headerHeight - 12))
+        flow.invalidateLayout()
+    }
+
+    private var unit: CGFloat { max(1, collection.bounds.width / 4) }
+
+    // MARK: collection
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        candidates.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: PanelCell.reuseID, for: indexPath) as! PanelCell
+        let c = candidates[indexPath.item]
+        cell.configure(text: c.text, comment: c.comment, style: style, highlighted: c.index == highlighted)
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let text = candidates[indexPath.item].text as NSString
+        let w = ceil(text.size(withAttributes: [.font: style.candidateFont]).width) + 24
+        let units = min(4, max(1, ceil(w / unit)))
+        return CGSize(width: floor(units * unit), height: rowHeight)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard indexPath.item < candidates.count else { return }
+        onSelect?(candidates[indexPath.item].index)
+    }
+
+    @objc private func collapseTapped() { onCollapse?() }
+    @objc private func backspaceTapped() { onBackspace?() }
+    @objc private func reinputTapped() { onReinput?() }
+}
+
+final class PanelCell: UICollectionViewCell {
+    static let reuseID = "PanelCell"
+    private let label = UILabel()
+    private let right = UIView()
+    private let bottom = UIView()
+    private var style: KeyboardStyle?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        label.textAlignment = .center
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.7
+        contentView.addSubview(label)
+        contentView.addSubview(right)
+        contentView.addSubview(bottom)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(text: String, comment: String, style: KeyboardStyle, highlighted: Bool) {
+        self.style = style
+        label.text = text
+        label.font = style.candidateFont
+        label.textColor = highlighted ? style.accent : style.keyText
+        right.backgroundColor = style.separator
+        bottom.backgroundColor = style.separator
+        accessibilityLabel = text
+    }
+
+    override var isHighlighted: Bool {
+        didSet { contentView.backgroundColor = isHighlighted ? style?.separator : .clear }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let hair = 1 / max(traitCollection.displayScale, 1)
+        let b = contentView.bounds
+        label.frame = b.insetBy(dx: 8, dy: 0)
+        right.frame = CGRect(x: b.width - hair, y: 10, width: hair, height: b.height - 20)
+        bottom.frame = CGRect(x: 0, y: b.height - hair, width: b.width, height: hair)
+    }
+}
+
+/// Flow layout that keeps every row left-aligned instead of justified.
+final class LeftAlignedFlowLayout: UICollectionViewFlowLayout {
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard let original = super.layoutAttributesForElements(in: rect) else { return nil }
+        let attributes = original.compactMap { $0.copy() as? UICollectionViewLayoutAttributes }
+        var x = sectionInset.left
+        var rowY: CGFloat = -.greatestFiniteMagnitude
+        for a in attributes where a.representedElementCategory == .cell {
+            if abs(a.frame.minY - rowY) > 1 {
+                x = sectionInset.left
+                rowY = a.frame.minY
+            }
+            a.frame.origin.x = x
+            x += a.frame.width + minimumInteritemSpacing
+        }
+        return attributes
+    }
+}

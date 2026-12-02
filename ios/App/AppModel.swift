@@ -119,7 +119,7 @@ final class AppModel {
     // MARK: hot words
 
     var hotwordsDue: Bool {
-        Date().timeIntervalSince1970 - engineState.hotwordsCheckedAt > 6 * 3600
+        Date().timeIntervalSince1970 - engineState.hotwordsCheckedAt > 2 * 3600
     }
 
     func updateHotwordsIfDue() async {
@@ -150,7 +150,7 @@ final class AppModel {
         let settings = AYSettings.load()
         let state = EngineState.load()
         guard settings.hotwords.autoUpdate,
-              Date().timeIntervalSince1970 - state.hotwordsCheckedAt > 6 * 3600 else { return }
+              Date().timeIntervalSince1970 - state.hotwordsCheckedAt > 2 * 3600 else { return }
         guard case .updated = try? await HotwordUpdater.update() else { return }
         _ = await Task.detached(priority: .utility) {
             Deployer.run(settings: settings, force: false)
@@ -159,7 +159,7 @@ final class AppModel {
 
     nonisolated static func scheduleHotwordRefresh() {
         let request = BGAppRefreshTaskRequest(identifier: hotwordsTaskID)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 2 * 3600)
         try? BGTaskScheduler.shared.submit(request)
     }
 

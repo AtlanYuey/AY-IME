@@ -12,6 +12,11 @@ Pipeline
 The version only changes when the dictionary content changes, so clients
 never download the same data twice.
 
+--check only downloads the sources and compares them (plus --upstream
+values such as the wanxiang release tag) with the fingerprint stored in the
+previous manifest, so the scheduled workflow can poll often and rebuild only
+when something upstream actually changed.
+
 Standard library only; runs on Python 3.9+.
 """
 from __future__ import annotations
@@ -21,6 +26,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import os
 import re
 import struct
 import sys
@@ -135,9 +141,76 @@ def weight_for(freq: int, seen_days: int) -> int:
     return max(100, base - 2 * seen_days)
 
 
+def fetch_sources(sources: list[dict]) -> list[tuple[dict, bytes]]:
+    """Download every source; sources that fail are skipped with a warning."""
+    out = []
+    for src in sources:
+        url = SOGOU_URL.format(id=src["id"], name=urllib.parse.quote(src["name"]))
+        try:
+            out.append((src, fetch(url)))
+        except Exception as exc:
+            print(f"warning: source {src['id']} {src['name']}: {exc}", file=sys.stderr)
+    return out
+
+
+def upstream_fingerprint(downloads: list[tuple[dict, bytes]], extra: list[str]) -> dict[str, str]:
+    fp = {f"sogou:{src['id']}": hashlib.sha256(data).hexdigest() for src, data in downloads}
+    for item in extra:
+        key, _, value = item.partition("=")
+        if key and value:
+            fp[key] = value
+    return fp
+
+
+def load_json(path: str | None) -> dict:
+    if path and Path(path).is_file():
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    return {}
+
+
+def set_output(name: str, value: str) -> None:
+    target = os.environ.get("GITHUB_OUTPUT")
+    if target:
+        with open(target, "a", encoding="utf-8") as f:
+            f.write(f"{name}={value}\n")
+
+
+def check(args: argparse.Namespace) -> int:
+    sources = json.loads(Path(args.sources).read_text(encoding="utf-8"))["sources"]
+    previous = load_json(args.previous_manifest)
+    reasons = []
+    if args.force:
+        reasons.append("forced")
+    if not previous:
+        reasons.append("no previous release")
+    downloads = fetch_sources(sources)
+    if not downloads:
+        print("warning: no source could be downloaded; trying again next time", file=sys.stderr)
+    else:
+        fingerprint = upstream_fingerprint(downloads, args.upstream)
+        old = previous.get("upstream", {})
+        changed = sorted(k for k in fingerprint.keys() | old.keys() if fingerprint.get(k) != old.get(k))
+        if changed:
+            reasons.append("upstream changed: " + ", ".join(changed))
+    try:
+        built = dt.datetime.fromisoformat(previous["generated_at"])
+        if dt.datetime.now(dt.timezone.utc) - built > dt.timedelta(days=args.rebuild_after_days):
+            reasons.append(f"older than {args.rebuild_after_days} days")
+    except (KeyError, ValueError):
+        pass
+    if reasons and (downloads or not previous):
+        print("rebuild: " + "; ".join(reasons))
+        set_output("changed", "true")
+    else:
+        print("upstream unchanged, nothing to do")
+        set_output("changed", "false")
+    return 0
+
+
 def build(args: argparse.Namespace) -> int:
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
     sources = json.loads(Path(args.sources).read_text(encoding="utf-8"))["sources"]
+    downloads = fetch_sources(sources)
 
     state: dict[str, dict] = {}
     if args.state and Path(args.state).is_file():
@@ -145,14 +218,15 @@ def build(args: argparse.Namespace) -> int:
         print(f"previous state: {len(state)} words")
 
     fetched = 0
-    for src in sources:
-        url = SOGOU_URL.format(id=src["id"], name=urllib.parse.quote(src["name"]))
+    parsed = []
+    for src, data in downloads:
         try:
-            info, entries = parse_scel(fetch(url))
+            info, entries = parse_scel(data)
         except Exception as exc:
             print(f"warning: source {src['id']} {src['name']}: {exc}", file=sys.stderr)
             continue
         fetched += 1
+        parsed.append((src, data))
         kept = 0
         for word, pinyin, freq in entries:
             if not valid_entry(word, pinyin):
@@ -192,9 +266,7 @@ def build(args: argparse.Namespace) -> int:
     body = "".join(f"{w}\t{p}\t{wt}\n" for w, p, wt in rows)
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
 
-    previous = {}
-    if args.previous_manifest and Path(args.previous_manifest).is_file():
-        previous = json.loads(Path(args.previous_manifest).read_text(encoding="utf-8"))
+    previous = load_json(args.previous_manifest)
     if previous.get("content_sha256") == digest:
         version = previous["version"]
         print(f"content unchanged, keeping version {version}")
@@ -231,6 +303,7 @@ def build(args: argparse.Namespace) -> int:
         "sha256": hashlib.sha256(dict_bytes).hexdigest(),
         "content_sha256": digest,
         "sources": [f"sogou:{s['id']}" for s in sources],
+        "upstream": upstream_fingerprint(parsed, args.upstream),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                        encoding="utf-8")
@@ -249,7 +322,15 @@ def main() -> int:
     p.add_argument("--exclude-dir", help="directory with the main dictionary (*.dict.yaml)")
     p.add_argument("--max-age-days", type=int, default=365)
     p.add_argument("--max-words", type=int, default=60000)
-    return build(p.parse_args())
+    p.add_argument("--upstream", action="append", default=[], metavar="KEY=VALUE",
+                   help="extra upstream version to record, e.g. wanxiang=v13.0.0")
+    p.add_argument("--check", action="store_true",
+                   help="only report whether upstream changed (GitHub output 'changed')")
+    p.add_argument("--force", action="store_true", help="with --check: always rebuild")
+    p.add_argument("--rebuild-after-days", type=int, default=7,
+                   help="with --check: rebuild anyway after this many days so old words age out")
+    args = p.parse_args()
+    return check(args) if args.check else build(args)
 
 
 if __name__ == "__main__":

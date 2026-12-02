@@ -1,9 +1,17 @@
 name: Hotwords
 
+# Polls the upstream sources every hour and rebuilds only when something changed:
+# the Sogou cell dictionaries (compared by hash) or the wanxiang release used for
+# de-duplication. Clients pick up a new version within a few hours.
 on:
   schedule:
-    - cron: '17 21 * * *'   # 05:17 Beijing time, every day
+    - cron: '23 * * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: '即使上游没有变化也重新生成'
+        type: boolean
+        default: true
   push:
     paths:
       - 'tools/hotwords/**'
@@ -11,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: hotwords
@@ -31,34 +40,60 @@ jobs:
           gh release download hotwords -R "$GITHUB_REPOSITORY" -D prev \
             -p manifest.json -p state.json || echo "No previous release yet"
 
+      - name: Check upstream
+        id: check
+        env:
+          FORCE: ${{ github.event_name == 'push' || inputs.force == true }}
+        run: |
+          tag=$(gh api repos/amzxyz/rime-wanxiang/releases/latest --jq .tag_name)
+          echo "wanxiang release: $tag"
+          echo "wanxiang=$tag" >> "$GITHUB_OUTPUT"
+          args=(--check --upstream "wanxiang=$tag")
+          [[ -f prev/manifest.json ]] && args+=(--previous-manifest prev/manifest.json)
+          [[ "$FORCE" == "true" ]] && args+=(--force)
+          python3 tools/hotwords/build_hotwords.py "${args[@]}"
+
       - name: Fetch main dictionary for de-duplication
+        if: steps.check.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.wanxiang }}
         run: |
           mkdir -p wanxiang
-          gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang
+          gh release download "$TAG" -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang
           unzip -q wanxiang/rime-wanxiang-base.zip -d wanxiang/base
 
       - name: Build dictionary
+        if: steps.check.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.wanxiang }}
         run: |
-          args=(--out-dir out --exclude-dir wanxiang/base)
+          args=(--out-dir out --exclude-dir wanxiang/base --upstream "wanxiang=$TAG")
           [[ -f prev/state.json ]] && args+=(--state prev/state.json)
           [[ -f prev/manifest.json ]] && args+=(--previous-manifest prev/manifest.json)
           python3 tools/hotwords/build_hotwords.py "${args[@]}"
 
       - name: Publish
+        if: steps.check.outputs.changed == 'true'
         run: |
           new=$(jq -r .version out/manifest.json)
           old=$(jq -r .version prev/manifest.json 2>/dev/null || echo none)
           if ! gh release view hotwords -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create hotwords -R "$GITHUB_REPOSITORY" --latest=false \
               --title "每日热词 Daily hotwords" \
-              --notes "AY-IME 每日热词数据，由 GitHub Actions 自动更新。客户端读取 manifest.json 判断是否需要更新。"
-          elif [[ "$new" == "$old" ]]; then
-            echo "Version $new unchanged; refreshing state only"
-            gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/state.json
-            exit 0
+              --notes "AY-IME 热词数据，由 GitHub Actions 每小时检查上游，有变化时自动更新。客户端读取 manifest.json 判断是否需要更新。"
           fi
-          # Dictionary first, manifest last: clients verify sha256 from the manifest.
-          gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/ay_hotwords.dict.yaml
+          if [[ "$new" != "$old" ]]; then
+            # Dictionary first, manifest last: clients verify sha256 from the manifest.
+            gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/ay_hotwords.dict.yaml
+          else
+            echo "Content unchanged, keeping version $new"
+          fi
+          # The manifest also records the upstream fingerprint checked next hour.
           gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/state.json
           gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber out/manifest.json
           echo "Published $new ($(jq .count out/manifest.json) words)"
+
+      # GitHub pauses scheduled workflows in repositories without commits for 60 days.
+      - name: Keep schedule enabled
+        if: github.event_name == 'schedule'
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/hotwords.yml/enable" || true

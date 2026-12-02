@@ -21,7 +21,7 @@ namespace {
 constexpr wchar_t kWindowClass[] = L"AYIME.Server";
 constexpr UINT_PTR kHotwordTimer = 10;
 constexpr UINT kHotwordFirstCheckMs = 90 * 1000;
-constexpr UINT kHotwordIntervalMs = 6 * 3600 * 1000;
+constexpr UINT kHotwordIntervalMs = 2 * 3600 * 1000;
 constexpr UINT_PTR kAwaitTimer = 11;
 constexpr UINT kAwaitMs = 120;   // fallback when a caret rectangle never arrives
 constexpr UINT kTrayId = 1;
@@ -599,7 +599,7 @@ void Server::StartHotwordUpdate(bool userInitiated) {
     std::thread([this, userInitiated] {
         Settings s = Settings::Load();
         EngineState state = EngineState::Load();
-        const bool due = NowSeconds() - state.hotwordsCheckedAt > 6 * 3600;
+        const bool due = NowSeconds() - state.hotwordsCheckedAt > 2 * 3600 - 300;
         HotwordResult result = HotwordResult::UpToDate;
         if (userInitiated || (s.hotwordsAutoUpdate && due)) {
             std::string message;

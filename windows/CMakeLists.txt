@@ -14,6 +14,8 @@ option(AYIME_BUILD_SERVER "Build AYIMEServer.exe" ON)
 set(RIME_INCLUDE_DIR "" CACHE PATH "Directory containing rime_api.h")
 set(RIME_LIBRARY "" CACHE FILEPATH "rime.lib import library")
 set(WEBVIEW2_DIR "" CACHE PATH "Microsoft.Web.WebView2 package: its build/native folder")
+set(AYIME_ARM64_REPRO "" CACHE PATH
+    "ARM64EC configure only: AYIME.repro folder of a finished ARM64 build; links AYIME.arm64x.dll")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,11 +54,24 @@ add_library(AYIME SHARED
   tsf/AYIME.rc)
 set_target_properties(AYIME PROPERTIES OUTPUT_NAME "AYIME.${AYIME_ARCH}")
 target_link_libraries(AYIME PRIVATE uuid ole32 oleaut32 advapi32 user32 gdi32)
-if(AYIME_ARCH MATCHES "^arm64")
-  # x64 programs on Windows on ARM read the same registration as native ones,
-  # so the DLL registered there must be ARM64X (ARM64 + ARM64EC code). Both
-  # builds list their exact link inputs here for the combined link in CI.
-  target_link_options(AYIME PRIVATE "/LINKREPROFULLPATHRSP:${CMAKE_BINARY_DIR}/AYIME.link.rsp")
+# x64 programs on Windows on ARM read the same COM registration as native ones,
+# so the DLL registered there must be ARM64X (ARM64 + ARM64EC code in one file).
+# 1. The ARM64 build copies every link input (objects, CRT libraries) to AYIME.repro.
+# 2. The ARM64EC build adds those and links both halves with /MACHINE:ARM64X.
+if(AYIME_ARCH STREQUAL "arm64")
+  set(_repro "${CMAKE_BINARY_DIR}/AYIME.repro")
+  file(MAKE_DIRECTORY "${_repro}")
+  target_link_options(AYIME PRIVATE "/LINKREPRO:${_repro}")
+elseif(AYIME_ARCH STREQUAL "arm64ec" AND AYIME_ARM64_REPRO)
+  file(GLOB _arm64_objs "${AYIME_ARM64_REPRO}/*.obj")
+  file(GLOB _arm64_libs "${AYIME_ARM64_REPRO}/*.lib")
+  if(NOT _arm64_objs)
+    message(FATAL_ERROR "No ARM64 objects in ${AYIME_ARM64_REPRO}: build the ARM64 configuration first")
+  endif()
+  target_sources(AYIME PRIVATE ${_arm64_objs})
+  target_link_options(AYIME PRIVATE /MACHINE:ARM64X
+    "/DEFARM64NATIVE:${CMAKE_CURRENT_SOURCE_DIR}/tsf/AYIME.def" ${_arm64_libs})
+  set_target_properties(AYIME PROPERTIES OUTPUT_NAME "AYIME.arm64x")
 endif()
 
 # Loads the text service like an application does (run by CI on Windows on ARM).

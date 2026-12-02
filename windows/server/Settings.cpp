@@ -47,7 +47,6 @@ Settings Settings::Load() {
     if (auto a = root.get("appearance")) {
         if (auto v = a->get("theme")) s.theme = v->asString(s.theme);
         if (auto v = a->get("fontFamily")) s.fontFamily = v->asString(s.fontFamily);
-        if (auto v = a->get("fontSize")) s.fontSize = v->asNumber(s.fontSize);
         if (auto v = a->get("fontWeight")) s.fontWeight = int(v->asNumber(s.fontWeight));
         if (auto v = a->get("candidateCount")) s.candidateCount = int(v->asNumber(s.candidateCount));
         if (auto v = a->get("showPinyin")) s.showPinyin = v->asBool(s.showPinyin);
@@ -67,6 +66,7 @@ Settings Settings::Load() {
     }
     if (auto w = root.get("windows")) {
         if (auto v = w->get("candidateLayout")) s.candidateLayout = v->asString(s.candidateLayout);
+        if (auto v = w->get("fontSize")) s.fontSize = v->asNumber(s.fontSize);
         if (auto v = w->get("cornerRadius")) s.cornerRadius = int(v->asNumber(s.cornerRadius));
         if (auto v = w->get("toggleKey")) s.toggleKey = v->asString(s.toggleKey);
         if (auto v = w->get("pageKeys"); v && v->type == json::Value::Type::Array) {
@@ -119,7 +119,7 @@ void Settings::Save() const {
     Settings s = Sanitized();
     { json::Value x; x.type = json::Value::Type::Number; x.number = 1; root.object["version"] = x; }
     auto& a = obj(root, "appearance");
-    str(a, "theme", s.theme); str(a, "fontFamily", s.fontFamily); num(a, "fontSize", s.fontSize);
+    str(a, "theme", s.theme); str(a, "fontFamily", s.fontFamily);
     num(a, "fontWeight", s.fontWeight); num(a, "candidateCount", s.candidateCount);
     boo(a, "showPinyin", s.showPinyin); str(a, "accent", s.accent);
     auto& in = obj(root, "input");
@@ -130,7 +130,8 @@ void Settings::Save() const {
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& w = obj(root, "windows");
-    str(w, "candidateLayout", s.candidateLayout); num(w, "cornerRadius", s.cornerRadius);
+    str(w, "candidateLayout", s.candidateLayout); num(w, "fontSize", s.fontSize);
+    num(w, "cornerRadius", s.cornerRadius);
     str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
     json::Value pages; pages.type = json::Value::Type::Array;
     if (s.pageMinusEqual) { json::Value x; x.type = json::Value::Type::String; x.string = "minus_equal"; pages.array.push_back(x); }

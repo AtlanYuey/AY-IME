@@ -12,7 +12,7 @@ struct Settings {
     // appearance
     std::string theme = "system";        // system | light | dark
     std::string fontFamily = "system";   // system = HarmonyOS Sans
-    double fontSize = 16;                // Windows candidate size (pt at 96 dpi)
+    double fontSize = 16;                // windows.fontSize: candidate size in DIPs (px at 100%)
     int fontWeight = 400;
     int candidateCount = 6;
     bool showPinyin = true;

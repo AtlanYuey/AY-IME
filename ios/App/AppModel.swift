@@ -1,0 +1,156 @@
+import BackgroundTasks
+import Observation
+import UIKit
+
+/// App-wide state: settings, deployment and hot-word status.
+@Observable
+@MainActor
+final class AppModel {
+    enum DeployState: Equatable {
+        case idle, deploying, failed(String)
+    }
+
+    static let hotwordsTaskID = "com.atlanyuey.ayime.hotwords"
+    static let keyboardSeenKey = "keyboardLastSeen"
+
+    var settings: AYSettings {
+        didSet { if settings != oldValue { settingsDidChange(from: oldValue) } }
+    }
+    private(set) var deployState: DeployState = .idle
+    private(set) var engineState = EngineState.load()
+    private(set) var importedFonts: [FontRegistry.ImportedFont] = []
+    private(set) var isUpdatingHotwords = false
+    private(set) var hotwordMessage: String?
+    private(set) var keyboardSeen = false
+
+    private var deployTask: Task<Void, Never>?
+    private var deployAgain = false
+
+    init() {
+        AppGroup.ensureDirectories()
+        settings = AYSettings.load()
+        FontRegistry.registerAll()
+        importedFonts = FontRegistry.importedFonts()
+        refreshKeyboardStatus()
+    }
+
+    // MARK: lifecycle
+
+    func onLaunch() async {
+        if needsDeploy { await deploy() }
+        await updateHotwordsIfDue()
+    }
+
+    func onBecameActive() {
+        engineState = EngineState.load()
+        refreshKeyboardStatus()
+        if needsDeploy, deployState != .deploying {
+            Task { await deploy() }
+        }
+    }
+
+    func refreshKeyboardStatus() {
+        let seen = UserDefaults(suiteName: AppGroup.identifier)?.double(forKey: Self.keyboardSeenKey) ?? 0
+        keyboardSeen = seen > 0
+    }
+
+    var needsDeploy: Bool {
+        engineState.deployStamp == 0
+            || engineState.dataVersion != DataInstaller.bundledVersion
+            || engineState.deployedConfigHash != RimeConfigWriter.render(settings).hash
+    }
+
+    // MARK: settings
+
+    private func settingsDidChange(from old: AYSettings) {
+        settings.save()
+        if RimeConfigWriter.render(settings).hash != RimeConfigWriter.render(old).hash {
+            scheduleDeploy()
+        }
+    }
+
+    private func scheduleDeploy() {
+        deployTask?.cancel()
+        deployTask = Task {
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            await deploy()
+        }
+    }
+
+    // MARK: deployment
+
+    func deploy(force: Bool = false) async {
+        guard deployState != .deploying else {
+            deployAgain = true
+            return
+        }
+        deployState = .deploying
+        let snapshot = settings
+        let app = UIApplication.shared
+        let background = app.beginBackgroundTask(withName: "deploy")
+        let outcome = await Task.detached(priority: .userInitiated) {
+            Deployer.run(settings: snapshot, force: force)
+        }.value
+        app.endBackgroundTask(background)
+        engineState = EngineState.load()
+        deployState = outcome.ok ? .idle : .failed(outcome.message ?? "部署失败")
+        if deployAgain {
+            deployAgain = false
+            await deploy()
+        }
+    }
+
+    // MARK: hot words
+
+    var hotwordsDue: Bool {
+        Date().timeIntervalSince1970 - engineState.hotwordsCheckedAt > 6 * 3600
+    }
+
+    func updateHotwordsIfDue() async {
+        guard settings.hotwords.autoUpdate, hotwordsDue else { return }
+        await updateHotwords(userInitiated: false)
+    }
+
+    func updateHotwords(userInitiated: Bool) async {
+        guard !isUpdatingHotwords else { return }
+        isUpdatingHotwords = true
+        defer { isUpdatingHotwords = false }
+        do {
+            switch try await HotwordUpdater.update() {
+            case .upToDate(let version):
+                hotwordMessage = userInitiated ? "已是最新（\(version)）" : nil
+            case .updated(let version, let count):
+                hotwordMessage = "已更新到 \(version)，共 \(count) 个热词"
+                await deploy()
+            }
+        } catch {
+            if userInitiated { hotwordMessage = error.localizedDescription }
+        }
+        engineState = EngineState.load()
+    }
+
+    nonisolated static func scheduleHotwordRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: hotwordsTaskID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    // MARK: fonts
+
+    func importFont(from url: URL) throws -> [String] {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let families = try FontRegistry.importFont(from: url)
+        importedFonts = FontRegistry.importedFonts()
+        return families
+    }
+
+    func removeFont(_ font: FontRegistry.ImportedFont) {
+        if font.families.contains(settings.appearance.fontFamily) {
+            settings.appearance.fontFamily = "system"
+        }
+        FontRegistry.remove(font)
+        importedFonts = FontRegistry.importedFonts()
+    }
+}

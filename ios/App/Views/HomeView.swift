@@ -1,0 +1,106 @@
+import SwiftUI
+
+struct HomeView: View {
+    @Environment(AppModel.self) private var model
+    @State private var trial = ""
+    @FocusState private var trialFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    KeyboardPreview(settings: model.settings)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+
+                Section {
+                    if model.keyboardSeen {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("键盘已启用")
+                                Text("完全访问已开启").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        }
+                    } else {
+                        NavigationLink {
+                            SetupGuideView()
+                        } label: {
+                            SettingsRow(title: "启用月影输入法", symbol: "keyboard.badge.ellipsis", color: .blue)
+                        }
+                    }
+                    DeployStatusRow()
+                }
+
+                Section("设置") {
+                    NavigationLink { AppearanceView() } label: {
+                        SettingsRow(title: "外观与字体", symbol: "paintpalette.fill", color: .indigo)
+                    }
+                    NavigationLink { InputSettingsView() } label: {
+                        SettingsRow(title: "输入", symbol: "character.cursor.ibeam", color: .green,
+                                    detail: model.settings.input.defaultLayout == .t9 ? "九键" : "全键盘")
+                    }
+                    NavigationLink { KeyboardFeelView() } label: {
+                        SettingsRow(title: "按键手感", symbol: "hand.tap.fill", color: .orange)
+                    }
+                    NavigationLink { DictionaryView() } label: {
+                        SettingsRow(title: "词库与热词", symbol: "books.vertical.fill", color: .pink,
+                                    detail: model.engineState.hotwordsVersion.isEmpty ? nil : model.engineState.hotwordsVersion)
+                    }
+                }
+
+                Section {
+                    TextField("在这里试试输入…", text: $trial, axis: .vertical)
+                        .lineLimit(1...4)
+                        .focused($trialFocused)
+                } header: {
+                    Text("试一试")
+                } footer: {
+                    Text("点击输入框后，长按地球键或点击它切换到「月影输入法」。")
+                }
+
+                Section {
+                    NavigationLink { AboutView() } label: {
+                        SettingsRow(title: "关于", symbol: "info.circle.fill", color: .gray)
+                    }
+                }
+            }
+            .navigationTitle("月影输入法")
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+}
+
+/// Shows deployment progress or errors in one row.
+struct DeployStatusRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch model.deployState {
+        case .deploying:
+            HStack(spacing: 12) {
+                ProgressView()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("正在部署词库…")
+                    Text("首次部署可能需要一分钟，请保持 App 打开")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        case .failed(let message):
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("部署失败")
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("重试") { Task { await model.deploy(force: true) } }
+                    .buttonStyle(.bordered)
+            }
+        case .idle:
+            EmptyView()
+        }
+    }
+}

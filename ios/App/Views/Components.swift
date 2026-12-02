@@ -97,6 +97,7 @@ private struct PreviewRepresentable: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    @MainActor
     final class Coordinator {
         var feedback: KeyFeedback?
     }

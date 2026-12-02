@@ -119,8 +119,8 @@ struct Parser {
             }
         }
         if (c == '"') { v.type = Value::Type::String; return str(v.string); }
-        if (lit("true")) { v.type = Value::Type::Bool; v.boolean = true; return true; }
-        if (lit("false")) { v.type = Value::Type::Bool; v.boolean = false; return true; }
+        if (lit("true")) { v.type = Value::Type::Boolean; v.boolean = true; return true; }
+        if (lit("false")) { v.type = Value::Type::Boolean; v.boolean = false; return true; }
         if (lit("null")) { v.type = Value::Type::Null; return true; }
         const char* start = s.c_str() + i;
         char* end = nullptr;

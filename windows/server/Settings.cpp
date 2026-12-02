@@ -114,7 +114,7 @@ void Settings::Save() const {
         json::Value x; x.type = json::Value::Type::Number; x.number = v; o.object[k] = x;
     };
     auto boo = [](json::Value& o, const char* k, bool v) {
-        json::Value x; x.type = json::Value::Type::Bool; x.boolean = v; o.object[k] = x;
+        json::Value x; x.type = json::Value::Type::Boolean; x.boolean = v; o.object[k] = x;
     };
     Settings s = Sanitized();
     { json::Value x; x.type = json::Value::Type::Number; x.number = 1; root.object["version"] = x; }
@@ -143,7 +143,7 @@ void Settings::Save() const {
         std::string pad(indent * 2, ' ');
         switch (v.type) {
             case json::Value::Type::Null: out += "null"; break;
-            case json::Value::Type::Bool: out += v.boolean ? "true" : "false"; break;
+            case json::Value::Type::Boolean: out += v.boolean ? "true" : "false"; break;
             case json::Value::Type::Number: {
                 char buf[32];
                 if (v.number == static_cast<double>(static_cast<long long>(v.number))) snprintf(buf, sizeof buf, "%lld", (long long)v.number);

@@ -31,7 +31,10 @@ bool RimeHost::Start(const Paths& paths) {
     traits.distribution_version = "0.1.0";
     traits.app_name = "rime.ayime";
     traits.min_log_level = 2;
-    api_->setup(&traits);
+    if (!setupDone_) {
+        api_->setup(&traits);   // once per process
+        setupDone_ = true;
+    }
     api_->initialize(nullptr);
     started_ = true;
     return true;

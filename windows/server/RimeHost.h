@@ -62,6 +62,7 @@ private:
 
     RimeApi* api_ = nullptr;
     bool started_ = false;
+    bool setupDone_ = false;
     Paths paths_;
     std::string shared_, user_, logs_, staging_, prebuilt_;
 };

@@ -4,8 +4,9 @@
 //
 //   AYIMEPipeTest.exe [timeout seconds] [screenshot.bmp]
 //
-// Exit code 0 when the commit is 你好. With a file name it also saves a
-// screenshot of the candidate window while "nihao" is being typed.
+// Exit code 0 when the commit is 你好. With a file name it also saves
+// screenshots of the candidate window while "nihao" is being typed, in the
+// light theme and (as <name>-dark.bmp) in the dark theme.
 #include <windows.h>
 
 #include <algorithm>
@@ -121,6 +122,35 @@ bool SaveScreen(const RECT& area, const wchar_t* path) {
     return true;
 }
 
+// Captures the candidate window (with room for its shadow) into `path`.
+void ShotCandidates(const std::wstring& path) {
+    HWND window = FindWindowW(L"AYIME.Candidates", nullptr);
+    RECT rect{};
+    if (!window || !GetWindowRect(window, &rect)) {
+        std::printf("screenshot: no candidate window\n");
+        return;
+    }
+    std::printf("candidate window: visible %d, %ld,%ld %ldx%ld\n", IsWindowVisible(window) ? 1 : 0, rect.left,
+                rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    const RECT area{std::max(0L, rect.left - 40), std::max(0L, rect.top - 40), rect.right + 40, rect.bottom + 40};
+    std::printf(SaveScreen(area, path.c_str()) ? "screenshot saved\n" : "screenshot failed\n");
+}
+
+// Switches the apps / system theme the way Settings does.
+void SetDarkTheme(bool dark) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
+                      KEY_SET_VALUE, &key) != ERROR_SUCCESS)
+        return;
+    const DWORD light = dark ? 0 : 1;
+    RegSetValueExW(key, L"AppsUseLightTheme", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&light), sizeof(light));
+    RegSetValueExW(key, L"SystemUsesLightTheme", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&light), sizeof(light));
+    RegCloseKey(key);
+    DWORD_PTR result = 0;
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"),
+                        SMTO_ABORTIFHUNG, 3000, &result);
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -160,14 +190,23 @@ int wmain(int argc, wchar_t** argv) {
         const RECT caret{240, 200, 242, 222};
         if (!pipe.Send(proto::Command::SetCaretRect, 0, 0, r, &caret)) return 1;
         Sleep(1500);
-        const RECT area{200, 160, 1000, 420};
-        std::printf(SaveScreen(area, argv[2]) ? "screenshot saved\n" : "screenshot failed\n");
+        ShotCandidates(argv[2]);
+
+        std::wstring dark = argv[2];
+        const size_t dot = dark.rfind(L'.');
+        dark.insert(dot == std::wstring::npos ? dark.size() : dot, L"-dark");
+        SetDarkTheme(true);
+        Sleep(1500);
+        ShotCandidates(dark);
+        SetDarkTheme(false);
+        Sleep(500);
     }
     if (!pipe.Send(proto::Command::ProcessKey, proto::key::Space, 0, r)) return 1;
-    std::printf("commit: %s\n", Utf8(r.commit).c_str());
+    const std::wstring commit = r.commit;
+    std::printf("commit: %s\n", Utf8(commit).c_str());
     pipe.Send(proto::Command::EndSession, 0, 0, r);
 
-    if (r.commit != L"你好") {
+    if (commit != L"你好") {
         std::printf("FAILED: expected 你好\n");
         return 1;
     }

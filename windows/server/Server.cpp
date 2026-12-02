@@ -3,7 +3,9 @@
 #include <sddl.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -26,6 +28,12 @@ constexpr UINT kTrayId = 1;
 
 enum MenuId : UINT {
     kMenuSettings = 1, kMenuDeploy, kMenuHotwords, kMenuUserFolder, kMenuQuit = 9,
+};
+
+struct RemoteClip {
+    std::wstring text;
+    std::string fromId;
+    std::string fromName;
 };
 
 double NowSeconds() {
@@ -79,8 +87,12 @@ int Server::Run() {
     candidates_.onPage = [this](bool backward) { PageByMouse(backward); };
     AddTrayIcon();
 
+    sync_ = std::make_unique<SyncService>(static_cast<SyncHost&>(*this));
+    ApplySync(settings_);
+
     StartDeploy(false);
     std::thread([this] { AcceptLoop(); }).detach();
+    std::thread([this] { ControlLoop(); }).detach();
     std::thread([this] { WatchSettings(); }).detach();
     SetTimer(hwnd_, kHotwordTimer, kHotwordFirstCheckMs, nullptr);
 
@@ -91,6 +103,9 @@ int Server::Run() {
     }
 
     running_ = false;
+    syncCv_.notify_all();
+    if (clipboardListening_) RemoveClipboardFormatListener(hwnd_);
+    sync_->Shutdown();
     NOTIFYICONDATAW nid{sizeof(nid)};
     nid.hWnd = hwnd_;
     nid.uID = kTrayId;
@@ -169,6 +184,60 @@ void Server::ServeClient(HANDLE pipe) {
     }
     DisconnectNamedPipe(pipe);
     CloseHandle(pipe);
+}
+
+// ---------------------------------------------------------------- control channel
+
+void Server::ControlLoop() {
+    // Only this user (and SYSTEM / administrators) — never sandboxed apps.
+    const std::wstring name = ControlPipeName();
+    const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + CurrentUserSid() + L")";
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) return;
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+    constexpr DWORD kBuffer = 64 * 1024;
+
+    while (running_) {
+        HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX,
+                                       PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                                       PIPE_UNLIMITED_INSTANCES, kBuffer, kBuffer, 0, &sa);
+        if (pipe == INVALID_HANDLE_VALUE) {
+            Sleep(1000);
+            continue;
+        }
+        BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+        if (!connected || !running_) {
+            CloseHandle(pipe);
+            continue;
+        }
+        std::thread([this, pipe] {
+            std::string request(kBuffer, '\0');
+            DWORD read = 0;
+            if (ReadFile(pipe, request.data(), kBuffer, &read, nullptr)) {
+                request.resize(read);
+                const std::string response = HandleControl(request);
+                DWORD written = 0;
+                WriteFile(pipe, response.data(), DWORD(response.size()), &written, nullptr);
+                FlushFileBuffers(pipe);
+            }
+            DisconnectNamedPipe(pipe);
+            CloseHandle(pipe);
+        }).detach();
+    }
+    LocalFree(sd);
+}
+
+std::string Server::HandleControl(const std::string& text) {
+    json::Value req;
+    if (!json::Parse(text, req)) return R"({"ok":false,"error":"bad-request"})";
+    const std::string cmd = req.get("cmd") ? req.get("cmd")->asString("") : "";
+    if (cmd == "ping") return R"({"ok":true})";
+    if (!sync_) return R"({"ok":false,"error":"starting"})";
+    if (cmd == "sync.status") return sync_->StatusJson();
+    if (cmd == "sync.pair") return sync_->BeginPairing();
+    if (cmd == "sync.cancelPair") return sync_->CancelPairing();
+    if (cmd == "sync.remove") return sync_->RemoveDevice(req.get("id") ? req.get("id")->asString("") : "");
+    return R"({"ok":false,"error":"unknown"})";
 }
 
 proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client>& client) {
@@ -318,56 +387,210 @@ void Server::PageByMouse(bool backward) {
 // ---------------------------------------------------------------- engine
 
 void Server::StartDeploy(bool force) {
-    if (deploying_.exchange(true)) {
-        deployAgain_ = true;
-        return;
-    }
-    std::thread([this, force] { DeployWorker(force); }).detach();
+    if (force) deployForce_ = true;
+    deployPending_ = true;
+    KickMaintenance();
 }
 
-void Server::DeployWorker(bool force) {
-    do {
+void Server::KickMaintenance() {
+    if (deploying_.exchange(true)) return;   // the running worker picks the request up
+    std::thread([this] { MaintenanceWorker(); }).detach();
+}
+
+void Server::MaintenanceWorker() {
+    for (;;) {
+        if (deployPending_.exchange(false)) {
+            DeployOnce(deployForce_.exchange(false));
+            continue;
+        }
+        if (syncPending_.exchange(false)) {
+            SyncOnce();
+            continue;
+        }
+        deploying_ = false;
+        // A request that arrived after the checks above still needs a worker.
+        if ((deployPending_ || syncPending_) && !deploying_.exchange(true)) continue;
+        return;
+    }
+}
+
+void Server::DeployOnce(bool force) {
+    {
+        std::lock_guard lock(mutex_);
+        ready_ = false;
+        for (auto& [id, c] : clients_) {
+            c->session = 0;
+            c->composing = c->awaitingCaret = c->lastAscii = false;
+        }
+        rime_.Stop();
+        std::lock_guard ui(uiMutex_);
+        pendingState_ = CandidateState();
+    }
+    PostMessageW(hwnd_, WM_APP_STATE, 0, 0);
+
+    const Settings s = Settings::Load();
+    const std::string hash = WriteRimeConfig(s, userDir_);
+    EngineState state = EngineState::Load();
+    const bool full = force || state.dataVersion != bundledDataVersion_ || state.deployedConfigHash != hash;
+
+    RimeHost::Paths paths{dataDir_, userDir_, Settings::Directory() / L"Logs"};
+    bool ok = false;
+    {
+        std::lock_guard lock(mutex_);
+        ok = rime_.Start(paths);
+    }
+    // ready_ is false, so nothing else touches librime while it compiles.
+    if (ok) ok = rime_.Deploy(full);
+    if (ok) {
+        state = EngineState::Load();
+        state.dataVersion = bundledDataVersion_;
+        state.deployedConfigHash = hash;
+        state.deployStamp = NowSeconds();
+        state.Save();
+    }
+    {
+        std::lock_guard lock(mutex_);
+        ready_ = ok;
+    }
+    PostMessageW(hwnd_, WM_APP_DEPLOYED, ok ? 1 : 0, full ? 1 : 0);
+}
+
+// ---------------------------------------------------------------- user dictionary sync
+
+bool Server::SyncUserData(std::chrono::seconds timeout) {
+    uint64_t ticket;
+    {
+        std::lock_guard lock(syncWaitMutex_);
+        ticket = ++syncRequested_;
+    }
+    syncPending_ = true;
+    KickMaintenance();
+    std::unique_lock lock(syncWaitMutex_);
+    syncCv_.wait_for(lock, timeout, [&] { return syncDone_ >= ticket || !running_; });
+    return syncDone_ >= ticket && syncOk_;
+}
+
+void Server::RequestUserSync() {
+    {
+        std::lock_guard lock(syncWaitMutex_);
+        ++syncRequested_;
+    }
+    syncPending_ = true;
+    KickMaintenance();
+}
+
+void Server::SyncOnce() {
+    uint64_t target;
+    {
+        std::lock_guard lock(syncWaitMutex_);
+        target = syncRequested_;
+    }
+    // Let the user finish the word being typed (at most 15 s).
+    for (int i = 0; i < 60 && running_; ++i) {
+        bool composing = false;
         {
             std::lock_guard lock(mutex_);
+            for (auto& [id, c] : clients_) composing = composing || c->composing;
+        }
+        if (!composing) break;
+        Sleep(250);
+    }
+    bool wasReady = false;
+    {
+        std::lock_guard lock(mutex_);
+        wasReady = ready_;
+        if (wasReady) {
+            // sync_user_data closes every session; the next key opens a new one.
             ready_ = false;
             for (auto& [id, c] : clients_) {
                 c->session = 0;
                 c->composing = c->awaitingCaret = c->lastAscii = false;
             }
-            rime_.Stop();
             std::lock_guard ui(uiMutex_);
             pendingState_ = CandidateState();
         }
+    }
+    bool ok = false;
+    if (wasReady) {
         PostMessageW(hwnd_, WM_APP_STATE, 0, 0);
+        syncingNow_ = true;
+        ok = rime_.SyncUserData();
+        syncingNow_ = false;
+        std::lock_guard lock(mutex_);
+        ready_ = true;
+    }
+    {
+        std::lock_guard lock(syncWaitMutex_);
+        syncDone_ = std::max(syncDone_, target);
+        syncOk_ = ok;
+    }
+    syncCv_.notify_all();
+}
 
-        const Settings s = Settings::Load();
-        const std::string hash = WriteRimeConfig(s, userDir_);
-        EngineState state = EngineState::Load();
-        const bool full = force || state.dataVersion != bundledDataVersion_ || state.deployedConfigHash != hash;
+// ---------------------------------------------------------------- clipboard
 
-        RimeHost::Paths paths{dataDir_, userDir_, Settings::Directory() / L"Logs"};
-        bool ok = false;
-        {
-            std::lock_guard lock(mutex_);
-            ok = rime_.Start(paths);
+void Server::ApplySync(const Settings& s) {
+    SyncService::Options o;
+    o.enabled = s.syncEnabled;
+    o.clipboard = s.syncClipboard;
+    o.dictionary = s.syncDictionary;
+    sync_->Apply(o);
+    const bool listen = s.syncEnabled && s.syncClipboard;
+    if (listen == clipboardListening_) return;
+    if (listen) AddClipboardFormatListener(hwnd_);
+    else RemoveClipboardFormatListener(hwnd_);
+    clipboardListening_ = listen;
+}
+
+void Server::SetClipboardText(const std::wstring& text, const std::string& fromId, const std::string& fromName) {
+    auto clip = new RemoteClip{text, fromId, fromName};
+    if (!PostMessageW(hwnd_, WM_APP_CLIPSET, 0, reinterpret_cast<LPARAM>(clip))) delete clip;
+}
+
+void Server::OnPaired(const std::string& name) {
+    auto copy = new std::string(name);
+    if (!PostMessageW(hwnd_, WM_APP_PAIRED, 0, reinterpret_cast<LPARAM>(copy))) delete copy;
+}
+
+void Server::OnClipboardUpdate() {
+    if (!clipboardListening_) return;
+    // Password managers and similar tools mark content that must not leave the PC.
+    static const UINT exclude = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    static const UINT history = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    static const UINT cloud = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
+    if (IsClipboardFormatAvailable(exclude) || !IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
+    bool opened = false;
+    for (int i = 0; i < 5 && !opened; ++i) {
+        opened = OpenClipboard(hwnd_) != FALSE;
+        if (!opened) Sleep(15);
+    }
+    if (!opened) return;
+    auto denied = [](UINT format) {
+        HANDLE h = GetClipboardData(format);
+        if (!h) return false;
+        bool zero = false;
+        if (auto p = static_cast<const DWORD*>(GlobalLock(h))) {
+            zero = GlobalSize(h) >= sizeof(DWORD) && *p == 0;
+            GlobalUnlock(h);
         }
-        // ready_ is false, so nothing else touches librime while it compiles.
-        if (ok) ok = rime_.Deploy(full);
-        if (ok) {
-            state = EngineState::Load();
-            state.dataVersion = bundledDataVersion_;
-            state.deployedConfigHash = hash;
-            state.deployStamp = NowSeconds();
-            state.Save();
+        return zero;
+    };
+    std::wstring text;
+    if (!denied(history) && !denied(cloud)) {
+        if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+            if (auto p = static_cast<const wchar_t*>(GlobalLock(h))) {
+                text.assign(p, wcsnlen(p, GlobalSize(h) / sizeof(wchar_t)));
+                GlobalUnlock(h);
+            }
         }
-        {
-            std::lock_guard lock(mutex_);
-            ready_ = ok;
-        }
-        PostMessageW(hwnd_, WM_APP_DEPLOYED, ok ? 1 : 0, full ? 1 : 0);
-        force = false;
-    } while (deployAgain_.exchange(false));
-    deploying_ = false;
+    }
+    CloseClipboard();
+    std::string from;
+    if (!remoteClip_.empty() && text == remoteClip_) from = remoteClipFrom_;
+    remoteClip_.clear();
+    remoteClipFrom_.clear();
+    if (text.empty() || text.size() > 512 * 1024) return;
+    sync_->AddClip(WideToUtf8(text), from);
 }
 
 void Server::StartHotwordUpdate(bool userInitiated) {
@@ -456,6 +679,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 settings_ = s;
             }
             candidates_.ApplySettings(s);
+            ApplySync(s);
             if (RenderRimeConfig(s).hash != EngineState::Load().deployedConfigHash) StartDeploy(false);
             return 0;
         }
@@ -473,6 +697,36 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_AWAIT:
             SetTimer(hwnd_, kAwaitTimer, kAwaitMs, nullptr);
             return 0;
+        case WM_CLIPBOARDUPDATE:
+            OnClipboardUpdate();
+            return 0;
+        case WM_APP_CLIPSET: {
+            std::unique_ptr<RemoteClip> clip(reinterpret_cast<RemoteClip*>(lp));
+            if (!clip || !clipboardListening_) return 0;
+            if (!OpenClipboard(hwnd_)) return 0;
+            EmptyClipboard();
+            const size_t bytes = (clip->text.size() + 1) * sizeof(wchar_t);
+            if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+                if (void* p = GlobalLock(mem)) {
+                    std::memcpy(p, clip->text.c_str(), bytes);
+                    GlobalUnlock(mem);
+                    if (SetClipboardData(CF_UNICODETEXT, mem)) {
+                        remoteClip_ = clip->text;
+                        remoteClipFrom_ = clip->fromId;
+                        mem = nullptr;   // owned by the clipboard now
+                    }
+                }
+                if (mem) GlobalFree(mem);
+            }
+            CloseClipboard();
+            Notify(L"月影输入法", L"已收到「" + Utf8ToWide(clip->fromName) + L"」的剪贴板，可以直接粘贴。");
+            return 0;
+        }
+        case WM_APP_PAIRED: {
+            std::unique_ptr<std::string> name(reinterpret_cast<std::string*>(lp));
+            if (name) Notify(L"月影输入法", L"已与「" + Utf8ToWide(*name) + L"」配对。");
+            return 0;
+        }
         case WM_TIMER:
             if (wp == kAwaitTimer) {
                 KillTimer(hwnd_, kAwaitTimer);
@@ -532,7 +786,7 @@ void Server::ShowTrayMenu() {
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (deploying_ ? MF_GRAYED : 0), kMenuDeploy,
-                deploying_ ? L"正在部署…" : L"重新部署");
+                deploying_ ? (syncingNow_ ? L"正在同步词库…" : L"正在部署…") : L"重新部署");
     AppendMenuW(menu, MF_STRING | (updatingHotwords_ ? MF_GRAYED : 0), kMenuHotwords, L"检查热词更新");
     AppendMenuW(menu, MF_STRING, kMenuUserFolder, L"打开用户文件夹");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);

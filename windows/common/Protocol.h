@@ -15,6 +15,8 @@ namespace ayime::proto {
 
 constexpr uint32_t kVersion = 1;
 constexpr wchar_t kPipePrefix[] = L"\\\\.\\pipe\\AYIME.";   // + user SID
+// Settings app <-> server: one UTF-8 JSON request and one JSON response per connection.
+constexpr wchar_t kControlSuffix[] = L".control";
 constexpr wchar_t kServerMutex[] = L"Local\\AYIME.Server";
 constexpr wchar_t kRefreshMessage[] = L"AYIME.Refresh";     // RegisterWindowMessage
 constexpr uint32_t kMaxMessage = 64 * 1024;

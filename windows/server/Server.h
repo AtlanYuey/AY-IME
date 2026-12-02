@@ -4,6 +4,8 @@
 #include <windows.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -14,10 +16,11 @@
 #include "Hotwords.h"
 #include "RimeHost.h"
 #include "Settings.h"
+#include "Sync.h"
 
 namespace ayime {
 
-class Server {
+class Server : private SyncHost {
 public:
     explicit Server(HINSTANCE instance);
     int Run();   // message loop on the calling (UI) thread
@@ -31,6 +34,8 @@ public:
         WM_APP_HOTWORDS,             // wParam: HotwordResult
         WM_APP_TRAY,
         WM_APP_AWAIT,                // lParam: client id waiting for its caret rectangle
+        WM_APP_CLIPSET,              // lParam: RemoteClip* to put on the clipboard
+        WM_APP_PAIRED,               // lParam: std::string* device name
     };
 
 private:
@@ -50,9 +55,25 @@ private:
     proto::Response Handle(const proto::Request& req, std::shared_ptr<Client>& client);
     void Publish(const Client& c);  // requires mutex_
 
-    // Engine
+    // Settings app control channel
+    void ControlLoop();
+    std::string HandleControl(const std::string& request);
+
+    // Engine maintenance (deploy, user dictionary sync) runs on one worker at a time.
     void StartDeploy(bool force);
-    void DeployWorker(bool force);
+    void KickMaintenance();
+    void MaintenanceWorker();
+    void DeployOnce(bool force);
+    void SyncOnce();
+
+    // SyncHost
+    bool SyncUserData(std::chrono::seconds timeout) override;
+    void RequestUserSync() override;
+    std::filesystem::path RimeUserDir() const override { return userDir_; }
+    void SetClipboardText(const std::wstring& text, const std::string& fromId, const std::string& fromName) override;
+    void OnPaired(const std::string& name) override;
+    void ApplySync(const Settings& s);   // UI thread
+    void OnClipboardUpdate();            // UI thread
     void StartHotwordUpdate(bool userInitiated);
     void WatchSettings();
 
@@ -86,12 +107,24 @@ private:
     CandidateState pendingState_;
     RECT pendingCaret_{};
 
-    std::atomic<bool> deploying_{false};
-    std::atomic<bool> deployAgain_{false};
+    std::atomic<bool> deploying_{false};    // maintenance worker running
+    std::atomic<bool> deployPending_{false};
+    std::atomic<bool> deployForce_{false};
+    std::atomic<bool> syncPending_{false};
+    std::atomic<bool> syncingNow_{false};
+    std::mutex syncWaitMutex_;
+    std::condition_variable syncCv_;
+    uint64_t syncRequested_ = 0, syncDone_ = 0;
+    bool syncOk_ = false;
     std::atomic<bool> updatingHotwords_{false};
     std::atomic<bool> running_{true};
     bool notifyHotwords_ = false;
     CandidateWindow candidates_;
+
+    std::unique_ptr<SyncService> sync_;
+    bool clipboardListening_ = false;
+    std::wstring remoteClip_;        // text a device just put on the clipboard
+    std::string remoteClipFrom_;
 };
 
 }  // namespace ayime

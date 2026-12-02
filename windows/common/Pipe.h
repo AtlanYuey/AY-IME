@@ -31,5 +31,6 @@ inline std::wstring CurrentUserSid() {
 }
 
 inline std::wstring PipeName() { return std::wstring(proto::kPipePrefix) + CurrentUserSid(); }
+inline std::wstring ControlPipeName() { return PipeName() + proto::kControlSuffix; }
 
 }  // namespace ayime

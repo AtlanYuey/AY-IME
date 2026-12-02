@@ -41,6 +41,9 @@ public:
     void Stop();
     // Compiles schemas/dictionaries. Blocks; returns false when the schema did not build.
     bool Deploy(bool fullCheck);
+    // librime's sync_user_data: merge snapshots in <user>/sync and export our own. Blocks.
+    // Closes every session.
+    bool SyncUserData();
     bool IsStarted() const { return started_; }
 
     RimeSessionId CreateSession();

@@ -52,6 +52,13 @@ bool RimeHost::Deploy(bool fullCheck) {
     return fs::exists(paths_.user / L"build" / L"wanxiang.schema.yaml");
 }
 
+bool RimeHost::SyncUserData() {
+    if (!started_) return false;
+    if (!api_->sync_user_data()) return false;
+    api_->join_maintenance_thread();
+    return true;
+}
+
 RimeSessionId RimeHost::CreateSession() {
     if (!started_) return 0;
     RimeSessionId s = api_->create_session();

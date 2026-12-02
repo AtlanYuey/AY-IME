@@ -63,10 +63,13 @@ if(AYIME_BUILD_SERVER)
     server/Settings.cpp
     server/Hotwords.cpp
     server/Json.cpp
+    server/Crypto.cpp
+    server/Sync.cpp
     server/AYIMEServer.rc)
   target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
   target_link_libraries(AYIMEServer PRIVATE "${RIME_LIBRARY}"
-    d3d11 dxgi d2d1 dwrite dcomp dxguid shcore winhttp bcrypt shell32 ole32 advapi32 user32 gdi32)
+    d3d11 dxgi d2d1 dwrite dcomp dxguid shcore winhttp bcrypt crypt32 ws2_32 iphlpapi dnsapi
+    shell32 ole32 advapi32 user32 gdi32)
   # The manifest comes from AYIMEServer.rc.
   target_link_options(AYIMEServer PRIVATE /MANIFEST:NO)
 endif()

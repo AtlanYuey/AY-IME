@@ -24,6 +24,10 @@ struct Settings {
     bool spaceSelectsFirst = true;
     // hot words
     bool hotwordsAutoUpdate = true;
+    // LAN sync (docs/SYNC.md)
+    bool syncEnabled = false;
+    bool syncClipboard = true;
+    bool syncDictionary = true;
     // windows
     std::string candidateLayout = "horizontal";  // horizontal | vertical
     int cornerRadius = 10;

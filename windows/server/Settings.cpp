@@ -64,6 +64,11 @@ Settings Settings::Load() {
     if (auto h = root.get("hotwords")) {
         if (auto v = h->get("autoUpdate")) s.hotwordsAutoUpdate = v->asBool(s.hotwordsAutoUpdate);
     }
+    if (auto y = root.get("sync")) {
+        if (auto v = y->get("enabled")) s.syncEnabled = v->asBool(s.syncEnabled);
+        if (auto v = y->get("clipboard")) s.syncClipboard = v->asBool(s.syncClipboard);
+        if (auto v = y->get("dictionary")) s.syncDictionary = v->asBool(s.syncDictionary);
+    }
     if (auto w = root.get("windows")) {
         if (auto v = w->get("candidateLayout")) s.candidateLayout = v->asString(s.candidateLayout);
         if (auto v = w->get("fontSize")) s.fontSize = v->asNumber(s.fontSize);
@@ -129,6 +134,8 @@ void Settings::Save() const {
     boo(f, "an_ang", s.fuzzy_an_ang); boo(f, "en_eng", s.fuzzy_en_eng); boo(f, "in_ing", s.fuzzy_in_ing);
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
+    auto& y = obj(root, "sync");
+    boo(y, "enabled", s.syncEnabled); boo(y, "clipboard", s.syncClipboard); boo(y, "dictionary", s.syncDictionary);
     auto& w = obj(root, "windows");
     str(w, "candidateLayout", s.candidateLayout); num(w, "fontSize", s.fontSize);
     num(w, "cornerRadius", s.cornerRadius);

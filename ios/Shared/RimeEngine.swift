@@ -64,14 +64,14 @@ final class RimeEngine: @unchecked Sendable {
         guard !isSetUp else { return }
         AppGroup.ensureDirectories()
         var traits = makeTraits(appName: appName, logLevel: logLevel)
-        api.pointee.setup(&traits)
+        api.pointee.setup!(&traits)
         isSetUp = true
     }
 
     /// Loads compiled data without deploying (keyboard).
     func initialize() {
         guard isSetUp, !isInitialized else { return }
-        api.pointee.initialize(nil)
+        api.pointee.initialize!(nil)
         isInitialized = true
     }
 
@@ -80,89 +80,89 @@ final class RimeEngine: @unchecked Sendable {
     func deploy(fullCheck: Bool) -> Bool {
         guard isSetUp else { return false }
         if !isInitialized {
-            api.pointee.initialize(nil)
+            api.pointee.initialize!(nil)
             isInitialized = true
         }
-        let started = api.pointee.start_maintenance(fullCheck ? 1 : 0)
+        let started = api.pointee.start_maintenance!(fullCheck ? 1 : 0)
         if started != 0 {
-            api.pointee.join_maintenance_thread()
+            api.pointee.join_maintenance_thread!()
         }
         return true
     }
 
     func syncUserData() -> Bool {
-        api.pointee.sync_user_data() != 0
+        api.pointee.sync_user_data!() != 0
     }
 
     func shutDown() {
         guard isInitialized else { return }
-        api.pointee.finalize()
+        api.pointee.finalize!()
         isInitialized = false
     }
 
     // MARK: sessions
 
     func createSession() -> RimeSessionId {
-        api.pointee.create_session()
+        api.pointee.create_session!()
     }
 
     func destroySession(_ session: RimeSessionId) {
-        _ = api.pointee.destroy_session(session)
+        _ = api.pointee.destroy_session!(session)
     }
 
     func sessionExists(_ session: RimeSessionId) -> Bool {
-        session != 0 && api.pointee.find_session(session) != 0
+        session != 0 && api.pointee.find_session!(session) != 0
     }
 
     func selectSchema(_ session: RimeSessionId, _ schemaId: String) {
-        _ = schemaId.withCString { api.pointee.select_schema(session, $0) }
+        _ = schemaId.withCString { api.pointee.select_schema!(session, $0) }
     }
 
     func currentSchema(_ session: RimeSessionId) -> String {
         var buffer = [CChar](repeating: 0, count: 128)
-        guard api.pointee.get_current_schema(session, &buffer, buffer.count) != 0 else { return "" }
+        guard api.pointee.get_current_schema!(session, &buffer, buffer.count) != 0 else { return "" }
         return String(cString: buffer)
     }
 
     @discardableResult
     func processKey(_ session: RimeSessionId, keycode: Int32, mask: Int32 = 0) -> Bool {
-        api.pointee.process_key(session, keycode, mask) != 0
+        api.pointee.process_key!(session, keycode, mask) != 0
     }
 
     func commitText(_ session: RimeSessionId) -> String? {
         var commit = RimeCommit()
         commit.data_size = Int32(MemoryLayout<RimeCommit>.size - MemoryLayout<Int32>.size)
-        guard api.pointee.get_commit(session, &commit) != 0 else { return nil }
-        defer { _ = api.pointee.free_commit(&commit) }
+        guard api.pointee.get_commit!(session, &commit) != 0 else { return nil }
+        defer { _ = api.pointee.free_commit!(&commit) }
         guard let text = commit.text else { return nil }
         return String(cString: text)
     }
 
     func clearComposition(_ session: RimeSessionId) {
-        api.pointee.clear_composition(session)
+        api.pointee.clear_composition!(session)
     }
 
     func input(_ session: RimeSessionId) -> String {
-        guard let p = api.pointee.get_input(session) else { return "" }
+        guard let p = api.pointee.get_input!(session) else { return "" }
         return String(cString: p)
     }
 
     func setInput(_ session: RimeSessionId, _ text: String) {
-        _ = text.withCString { api.pointee.set_input(session, $0) }
+        _ = text.withCString { api.pointee.set_input!(session, $0) }
     }
 
     func setOption(_ session: RimeSessionId, _ name: String, _ value: Bool) {
-        name.withCString { api.pointee.set_option(session, $0, value ? 1 : 0) }
+        name.withCString { api.pointee.set_option!(session, $0, value ? 1 : 0) }
     }
 
     func option(_ session: RimeSessionId, _ name: String) -> Bool {
-        name.withCString { api.pointee.get_option(session, $0) != 0 }
+        name.withCString { api.pointee.get_option!(session, $0) != 0 }
     }
 
     /// Selects a candidate by its global index.
     @discardableResult
     func selectCandidate(_ session: RimeSessionId, index: Int) -> Bool {
-        api.pointee.select_candidate(session, index) != 0
+        api.pointee.select_candidate!(session, index) != 0
     }
 
     /// Preedit text and up to `limit` candidates.
@@ -172,30 +172,30 @@ final class RimeEngine: @unchecked Sendable {
 
         var context = RimeContext()
         context.data_size = Int32(MemoryLayout<RimeContext>.size - MemoryLayout<Int32>.size)
-        if api.pointee.get_context(session, &context) != 0 {
+        if api.pointee.get_context!(session, &context) != 0 {
             if let preedit = context.composition.preedit {
                 snap.preedit = String(cString: preedit)
             }
             snap.highlighted = Int(context.menu.highlighted_candidate_index)
                 + Int(context.menu.page_no) * Int(max(context.menu.page_size, 1))
-            _ = api.pointee.free_context(&context)
+            _ = api.pointee.free_context!(&context)
         }
 
         var iterator = RimeCandidateListIterator()
-        if api.pointee.candidate_list_begin(session, &iterator) != 0 {
-            while snap.candidates.count < limit, api.pointee.candidate_list_next(&iterator) != 0 {
+        if api.pointee.candidate_list_begin!(session, &iterator) != 0 {
+            while snap.candidates.count < limit, api.pointee.candidate_list_next!(&iterator) != 0 {
                 let text = iterator.candidate.text.map { String(cString: $0) } ?? ""
                 let comment = iterator.candidate.comment.map { String(cString: $0) } ?? ""
                 snap.candidates.append(RimeCandidateItem(index: Int(iterator.index), text: text, comment: comment))
             }
-            api.pointee.candidate_list_end(&iterator)
+            api.pointee.candidate_list_end!(&iterator)
         }
 
         var status = RimeStatus()
         status.data_size = Int32(MemoryLayout<RimeStatus>.size - MemoryLayout<Int32>.size)
-        if api.pointee.get_status(session, &status) != 0 {
+        if api.pointee.get_status!(session, &status) != 0 {
             snap.asciiMode = status.is_ascii_mode != 0
-            _ = api.pointee.free_status(&status)
+            _ = api.pointee.free_status!(&status)
         }
         return snap
     }

@@ -20,7 +20,7 @@ struct AYIMEApp: App {
         }
         .backgroundTask(.appRefresh(AppModel.hotwordsTaskID)) {
             AppModel.scheduleHotwordRefresh()
-            await model.updateHotwordsIfDue()
+            await AppModel.backgroundRefresh()
         }
     }
 }

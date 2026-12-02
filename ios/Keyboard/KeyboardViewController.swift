@@ -79,6 +79,9 @@ final class KeyboardViewController: UIInputViewController {
         updateHeight()
         updateAutoShift()
         refreshLayout()
+        if hasAccess {
+            UserDefaults(suiteName: AppGroup.identifier)?.set(Date().timeIntervalSince1970, forKey: AppGroup.keyboardSeenKey)
+        }
         if engine.isStale { engine.reload(hasAccess: hasAccess) }
         else { engine.start(schema: schemaID, hasAccess: hasAccess) }
     }

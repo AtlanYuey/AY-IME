@@ -6,6 +6,8 @@ import Foundation
 /// granted it Full Access, so every caller must handle `isAccessible == false`.
 enum AppGroup {
     static let identifier = "group.com.atlanyuey.ayime"
+    /// Shared defaults key the keyboard sets when it runs with Full Access.
+    static let keyboardSeenKey = "keyboardLastSeen"
 
     static let containerURL: URL? = FileManager.default
         .containerURL(forSecurityApplicationGroupIdentifier: identifier)

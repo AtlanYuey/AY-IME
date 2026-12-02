@@ -10,8 +10,7 @@ final class AppModel {
         case idle, deploying, failed(String)
     }
 
-    static let hotwordsTaskID = "com.atlanyuey.ayime.hotwords"
-    static let keyboardSeenKey = "keyboardLastSeen"
+    nonisolated static let hotwordsTaskID = "com.atlanyuey.ayime.hotwords"
 
     var settings: AYSettings {
         didSet { if settings != oldValue { settingsDidChange(from: oldValue) } }
@@ -50,7 +49,7 @@ final class AppModel {
     }
 
     func refreshKeyboardStatus() {
-        let seen = UserDefaults(suiteName: AppGroup.identifier)?.double(forKey: Self.keyboardSeenKey) ?? 0
+        let seen = UserDefaults(suiteName: AppGroup.identifier)?.double(forKey: AppGroup.keyboardSeenKey) ?? 0
         keyboardSeen = seen > 0
     }
 
@@ -128,6 +127,18 @@ final class AppModel {
             if userInitiated { hotwordMessage = error.localizedDescription }
         }
         engineState = EngineState.load()
+    }
+
+    /// Background refresh without UI: download new hot words and redeploy.
+    nonisolated static func backgroundRefresh() async {
+        let settings = AYSettings.load()
+        let state = EngineState.load()
+        guard settings.hotwords.autoUpdate,
+              Date().timeIntervalSince1970 - state.hotwordsCheckedAt > 6 * 3600 else { return }
+        guard case .updated = try? await HotwordUpdater.update() else { return }
+        _ = await Task.detached(priority: .utility) {
+            Deployer.run(settings: settings, force: false)
+        }.value
     }
 
     nonisolated static func scheduleHotwordRefresh() {

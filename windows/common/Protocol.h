@@ -14,7 +14,7 @@
 namespace ayime::proto {
 
 constexpr uint32_t kVersion = 1;
-constexpr wchar_t kPipePrefix[] = L"\\\\.\\pipe\\AYIME.";   // + user name
+constexpr wchar_t kPipePrefix[] = L"\\\\.\\pipe\\AYIME.";   // + user SID
 constexpr wchar_t kServerMutex[] = L"Local\\AYIME.Server";
 constexpr wchar_t kRefreshMessage[] = L"AYIME.Refresh";     // RegisterWindowMessage
 constexpr uint32_t kMaxMessage = 64 * 1024;
@@ -29,6 +29,8 @@ enum class Command : uint32_t {
     SetCaretRect,       // rect = caret / composition rectangle in screen pixels
     ClearComposition,
     SetAsciiMode,       // arg0 = 0 / 1
+    OpenSettings,       // asks the server to open the settings app (works from sandboxed apps)
+    Deploy,             // redeploy (language-bar menu)
 };
 
 #pragma pack(push, 4)

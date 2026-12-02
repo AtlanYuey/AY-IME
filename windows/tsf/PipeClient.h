@@ -1,0 +1,40 @@
+// Connection from one text-service instance to AYIMEServer.exe.
+//
+// Every call has a short timeout: if the server hangs or is gone, keys simply
+// pass through to the application, which keeps typing English instead of freezing.
+#pragma once
+
+#include <windows.h>
+
+#include <string>
+
+#include "../common/Protocol.h"
+
+namespace ayime::tsf {
+
+class PipeClient {
+public:
+    PipeClient() = default;
+    PipeClient(const PipeClient&) = delete;
+    PipeClient& operator=(const PipeClient&) = delete;
+    ~PipeClient() { Close(); }
+
+    // Sends `req` and waits for the response. Returns false when the server
+    // is unavailable (`resp` is then empty: nothing eaten, not composing).
+    bool Call(proto::Command command, proto::Response& resp, uint32_t arg0 = 0, uint32_t arg1 = 0,
+              const RECT* rect = nullptr);
+    bool Connected() const { return pipe_ != INVALID_HANDLE_VALUE; }
+    void Close();
+
+private:
+    bool Connect();
+    void LaunchServer();
+
+    HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    HANDLE event_ = nullptr;
+    std::wstring name_;
+    ULONGLONG lastFailure_ = 0;
+    uint8_t buffer_[proto::kMaxMessage];
+};
+
+}  // namespace ayime::tsf

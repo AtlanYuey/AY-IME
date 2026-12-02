@@ -1,0 +1,127 @@
+#include "PipeClient.h"
+
+#include "../common/Pipe.h"
+#include "Globals.h"
+
+namespace ayime::tsf {
+namespace {
+constexpr DWORD kCallTimeoutMs = 400;
+constexpr ULONGLONG kRetryAfterMs = 1000;   // don't hammer a missing server on every key
+constexpr ULONGLONG kLaunchEveryMs = 10000;
+ULONGLONG g_lastLaunch = 0;
+
+bool TokenFlag(TOKEN_INFORMATION_CLASS cls) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    DWORD value = 0, size = 0;
+    const bool ok = GetTokenInformation(token, cls, &value, sizeof(value), &size);
+    CloseHandle(token);
+    return ok && value != 0;
+}
+
+// The server is started at sign-in. As a fallback the text service starts it,
+// but never from sandboxed, elevated or service processes.
+bool MayLaunchServer() {
+    if (TokenFlag(TokenIsAppContainer) || TokenFlag(TokenElevation)) return false;
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || session == 0) return false;
+    const std::wstring sid = CurrentUserSid();
+    return !sid.empty() && sid != L"S-1-5-18" && sid != L"S-1-5-19" && sid != L"S-1-5-20";
+}
+}  // namespace
+
+void PipeClient::Close() {
+    if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
+    pipe_ = INVALID_HANDLE_VALUE;
+    if (event_) CloseHandle(event_);
+    event_ = nullptr;
+}
+
+void PipeClient::LaunchServer() {
+    const ULONGLONG now = GetTickCount64();
+    if (g_lastLaunch && now - g_lastLaunch < kLaunchEveryMs) return;
+    g_lastLaunch = now;
+    if (!MayLaunchServer()) return;
+
+    std::wstring exe = std::wstring(ModuleDirectory()) + L"\\AYIMEServer.exe";
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    std::wstring cmd = L"\"" + exe + L"\"";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    // Break away from the application's job so closing the app doesn't kill the server.
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                             CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS, nullptr, ModuleDirectory(), &si, &pi);
+    if (!ok)
+        ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr,
+                            ModuleDirectory(), &si, &pi);
+    if (ok) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
+bool PipeClient::Connect() {
+    if (pipe_ != INVALID_HANDLE_VALUE) return true;
+    const ULONGLONG now = GetTickCount64();
+    if (lastFailure_ && now - lastFailure_ < kRetryAfterMs) return false;
+    if (name_.empty()) name_ = PipeName();
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        pipe_ = CreateFileW(name_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+        if (pipe_ != INVALID_HANDLE_VALUE) break;
+        const DWORD err = GetLastError();
+        if (err == ERROR_PIPE_BUSY && WaitNamedPipeW(name_.c_str(), 50)) continue;
+        if (err == ERROR_FILE_NOT_FOUND) LaunchServer();
+        lastFailure_ = now;
+        return false;
+    }
+    if (pipe_ == INVALID_HANDLE_VALUE) {
+        lastFailure_ = now;
+        return false;
+    }
+    DWORD mode = PIPE_READMODE_MESSAGE;
+    SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr);
+    event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    lastFailure_ = 0;
+    return event_ != nullptr;
+}
+
+bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t arg0, uint32_t arg1, const RECT* rect) {
+    resp = proto::Response();
+    proto::Request req;
+    req.command = command;
+    req.arg0 = arg0;
+    req.arg1 = arg1;
+    if (rect) {
+        req.rect[0] = rect->left;
+        req.rect[1] = rect->top;
+        req.rect[2] = rect->right;
+        req.rect[3] = rect->bottom;
+    }
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!Connect()) return false;
+        OVERLAPPED ov{};
+        ov.hEvent = event_;
+        ResetEvent(event_);
+        DWORD read = 0;
+        BOOL ok = TransactNamedPipe(pipe_, &req, sizeof(req), buffer_, sizeof(buffer_), &read, &ov);
+        if (!ok && GetLastError() == ERROR_IO_PENDING) {
+            if (WaitForSingleObject(event_, kCallTimeoutMs) != WAIT_OBJECT_0) {
+                CancelIoEx(pipe_, &ov);
+                GetOverlappedResult(pipe_, &ov, &read, TRUE);
+                Close();
+                lastFailure_ = GetTickCount64();
+                return false;   // server is stuck: don't retry, don't block the app
+            }
+            ok = GetOverlappedResult(pipe_, &ov, &read, FALSE);
+        }
+        if (ok && proto::Decode(buffer_, read, resp)) return true;
+        Close();   // broken pipe (server restarted): reconnect once
+    }
+    resp = proto::Response();
+    return false;
+}
+
+}  // namespace ayime::tsf

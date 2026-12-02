@@ -20,6 +20,8 @@ constexpr wchar_t kWindowClass[] = L"AYIME.Server";
 constexpr UINT_PTR kHotwordTimer = 10;
 constexpr UINT kHotwordFirstCheckMs = 90 * 1000;
 constexpr UINT kHotwordIntervalMs = 6 * 3600 * 1000;
+constexpr UINT_PTR kAwaitTimer = 11;
+constexpr UINT kAwaitMs = 120;   // fallback when a caret rectangle never arrives
 constexpr UINT kTrayId = 1;
 
 enum MenuId : UINT {
@@ -173,35 +175,62 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
     std::lock_guard lock(mutex_);
     proto::Response r;
     Client& c = *client;
-    auto ensure = [&] { return ready_ && rime_.EnsureSession(c.session); };
+    auto ensure = [&] {
+        if (!ready_) return false;
+        const RimeSessionId before = c.session;
+        if (!rime_.EnsureSession(c.session)) return false;
+        if (c.session != before) {   // fresh session: default state
+            c.lastAscii = false;
+            c.composing = false;
+        }
+        return true;
+    };
+
+    auto syncAscii = [&] {
+        // Every application shares one 中/英 state.
+        if (c.lastAscii != globalAscii_) {
+            rime_.SetAsciiMode(c.session, globalAscii_);
+            c.lastAscii = globalAscii_;
+        }
+    };
 
     switch (req.command) {
         case proto::Command::Hello:
             break;
         case proto::Command::ProcessKey: {
             if (!ensure()) break;
+            if (!c.composing) syncAscii();
             r = rime_.ProcessKey(c.session, req.arg0, req.arg1);
             active_ = c.id;
             const bool ascii = r.asciiMode();
             if (ascii != c.lastAscii) {
-                c.lastAscii = ascii;
+                c.lastAscii = globalAscii_ = ascii;
                 if (!r.composing()) PostMessageW(hwnd_, WM_APP_MODETIP, ascii ? 1 : 0, LPARAM(c.id));
             }
-            Publish(c);
+            const bool started = r.composing() && !c.composing;
+            c.composing = r.composing();
+            if (started) {
+                // Wait for the text service to report where the composition is.
+                c.awaitingCaret = true;
+                PostMessageW(hwnd_, WM_APP_AWAIT, 0, LPARAM(c.id));
+            } else {
+                Publish(c);
+            }
             break;
         }
         case proto::Command::Fetch:
             if (!ensure()) break;
             r = rime_.Snapshot(c.session);
+            c.composing = r.composing();
             Publish(c);
             break;
         case proto::Command::FocusIn:
             active_ = c.id;
             c.refresh = reinterpret_cast<HWND>(static_cast<uintptr_t>(req.arg0));
             if (ensure()) {
+                if (!c.composing) syncAscii();
                 r = rime_.Snapshot(c.session);
-                c.lastAscii = r.asciiMode();
-                r.commit.clear();
+                c.composing = r.composing();
             }
             Publish(c);
             break;
@@ -217,27 +246,38 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             break;
         case proto::Command::SetCaretRect:
             c.caret = RECT{req.rect[0], req.rect[1], req.rect[2], req.rect[3]};
+            c.awaitingCaret = false;
             Publish(c);
             break;
         case proto::Command::ClearComposition:
             if (ensure()) {
                 rime_.Clear(c.session);
                 r = rime_.Snapshot(c.session);
-                r.commit.clear();
+                c.composing = false;
             }
             Publish(c);
             break;
         case proto::Command::SetAsciiMode:
             if (ensure()) {
-                rime_.SetAsciiMode(c.session, req.arg0 != 0);
-                c.lastAscii = req.arg0 != 0;
+                const bool ascii = req.arg0 != 0;
+                rime_.SetAsciiMode(c.session, ascii);
+                c.lastAscii = globalAscii_ = ascii;
                 r = rime_.Snapshot(c.session);
-                r.commit.clear();
+                c.composing = r.composing();
+                PostMessageW(hwnd_, WM_APP_MODETIP, ascii ? 1 : 0, LPARAM(c.id));
             }
+            Publish(c);
             break;
         case proto::Command::EndSession:
             if (ready_ && c.session) rime_.DestroySession(c.session);
             c.session = 0;
+            c.composing = false;
+            break;
+        case proto::Command::OpenSettings:
+            PostMessageW(hwnd_, WM_COMMAND, kMenuSettings, 0);
+            break;
+        case proto::Command::Deploy:
+            PostMessageW(hwnd_, WM_COMMAND, kMenuDeploy, 0);
             break;
     }
     r.session = c.id;
@@ -245,7 +285,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
 }
 
 void Server::Publish(const Client& c) {
-    if (c.id != active_) return;
+    if (c.id != active_ || c.awaitingCaret) return;
     CandidateState st;
     if (ready_ && c.session) st = rime_.State(c.session);
     {
@@ -290,7 +330,10 @@ void Server::DeployWorker(bool force) {
         {
             std::lock_guard lock(mutex_);
             ready_ = false;
-            for (auto& [id, c] : clients_) c->session = 0;
+            for (auto& [id, c] : clients_) {
+                c->session = 0;
+                c->composing = c->awaitingCaret = c->lastAscii = false;
+            }
             rime_.Stop();
             std::lock_guard ui(uiMutex_);
             pendingState_ = CandidateState();
@@ -427,7 +470,20 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_APP_AWAIT:
+            SetTimer(hwnd_, kAwaitTimer, kAwaitMs, nullptr);
+            return 0;
         case WM_TIMER:
+            if (wp == kAwaitTimer) {
+                KillTimer(hwnd_, kAwaitTimer);
+                std::lock_guard lock(mutex_);
+                auto it = clients_.find(active_);
+                if (it != clients_.end() && it->second->awaitingCaret) {
+                    it->second->awaitingCaret = false;
+                    Publish(*it->second);
+                }
+                return 0;
+            }
             if (wp == kHotwordTimer) {
                 SetTimer(hwnd_, kHotwordTimer, kHotwordIntervalMs, nullptr);
                 StartHotwordUpdate(false);

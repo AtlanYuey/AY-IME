@@ -30,6 +30,7 @@ public:
         WM_APP_SETTINGS,             // settings.json changed on disk
         WM_APP_HOTWORDS,             // wParam: HotwordResult
         WM_APP_TRAY,
+        WM_APP_AWAIT,                // lParam: client id waiting for its caret rectangle
     };
 
 private:
@@ -39,6 +40,8 @@ private:
         HWND refresh = nullptr;
         RECT caret{};
         bool lastAscii = false;
+        bool composing = false;
+        bool awaitingCaret = false;  // composition just started; publish once the caret arrives
     };
 
     // Pipe side (worker threads)
@@ -77,6 +80,7 @@ private:
     std::map<uint64_t, std::shared_ptr<Client>> clients_;
     uint64_t nextClient_ = 1;
     uint64_t active_ = 0;
+    bool globalAscii_ = false;   // 中/英 is shared by all applications
 
     std::mutex uiMutex_;  // pending state for the UI thread
     CandidateState pendingState_;

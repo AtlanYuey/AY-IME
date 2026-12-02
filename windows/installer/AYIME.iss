@@ -1,0 +1,145 @@
+﻿; 月影输入法 (AY-IME) for Windows — Inno Setup 6 script.
+;
+; Build: ISCC /DAppVersion=0.1.0 /DStage=<path to staged files> AYIME.iss
+; The stage folder is produced by .github/workflows/windows.yml.
+;
+; The text-service DLLs are loaded into every running application and cannot
+; be overwritten in place. Each version therefore lives in its own folder
+; (tsf\<version>\); registration switches to the new folder immediately and
+; old folders are removed once nothing uses them, so updates need no reboot.
+
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+#ifndef Stage
+  #define Stage "..\..\stage"
+#endif
+#define AppName "月影输入法"
+#define AppNameEn "AY-IME"
+#define TsfDir "{app}\tsf\" + AppVersion
+
+[Setup]
+AppId={{97B8C5F7-DAAA-47DC-9A4E-903FF4E0CCFB}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher=AtlanYuey
+AppPublisherURL=https://github.com/AtlanYuey/AY-IME
+AppSupportURL=https://github.com/AtlanYuey/AY-IME/issues
+DefaultDirName={autopf}\{#AppNameEn}
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.18362
+WizardStyle=modern
+WizardSizePercent=110
+SetupIconFile=..\resources\ayime.ico
+UninstallDisplayIcon={app}\ayime.ico
+UninstallDisplayName={#AppName}
+LicenseFile={#Stage}\legal\LICENSE.txt
+OutputBaseFilename=AYIME-{#AppVersion}-setup
+OutputDir=output
+Compression=lzma2/ultra64
+SolidCompression=yes
+; Never close applications: they keep the old text service until they exit.
+CloseApplications=no
+RestartApplications=no
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName={#AppNameEn}
+VersionInfoDescription={#AppName} 安装程序
+
+[Languages]
+Name: "zh"; MessagesFile: "ChineseSimplified.isl"
+
+[Files]
+Source: "{#Stage}\AYIMEServer.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\*.dll"; Excludes: "AYIME.*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\ayime.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\AYIMESettings.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#Stage}\settings\*"; DestDir: "{app}\settings"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Stage}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Stage}\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Stage}\legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion
+
+; Text service. x86 everywhere (32-bit apps); x64 or arm64 for 64-bit apps.
+Source: "{#Stage}\AYIME.x86.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 32bit noregerror restartreplace uninsrestartdelete
+Source: "{#Stage}\AYIME.x64.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit noregerror restartreplace uninsrestartdelete; Check: IsX64Machine
+Source: "{#Stage}\AYIME.arm64.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit noregerror restartreplace uninsrestartdelete; Check: IsArm64Machine
+
+[Registry]
+Root: HKLM; Subkey: "Software\AY-IME"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\AY-IME"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"
+; Start the engine at sign-in for every user.
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AYIMEServer"; ValueData: """{app}\AYIMEServer.exe"""; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\AYIMEServer.exe"; Flags: nowait runasoriginaluser; StatusMsg: "正在启动月影输入法…"
+
+[UninstallRun]
+Filename: "{app}\AYIMEServer.exe"; Parameters: "/quit"; Flags: runhidden waituntilterminated; RunOnceId: "StopServer"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\tsf"
+
+[Messages]
+zh.FinishedLabel=月影输入法已安装。%n%n在任务栏右下角的输入法列表中选择「月影输入法」即可使用（Win + 空格 切换）。已打开的程序在重新打开后即可使用新版本。
+
+[Code]
+function IsX64Machine: Boolean;
+begin
+  Result := ProcessorArchitecture = paX64;
+end;
+
+function IsArm64Machine: Boolean;
+begin
+  Result := ProcessorArchitecture = paARM64;
+end;
+
+procedure StopServer;
+var
+  Code: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\AYIMEServer.exe');
+  if FileExists(Exe) then
+    Exec(Exe, '/quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopServer;
+  Result := '';
+end;
+
+{ Remove text-service folders of older versions. A folder still loaded by a
+  running application stays until a later update removes it. }
+procedure CleanOldTextServices;
+var
+  Find: TFindRec;
+  Root, Current, Path: String;
+begin
+  Root := ExpandConstant('{app}\tsf');
+  Current := '{#AppVersion}';
+  if FindFirst(Root + '\*', Find) then
+  try
+    repeat
+      if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and
+         (Find.Name <> '.') and (Find.Name <> '..') and (Find.Name <> Current) then
+      begin
+        Path := Root + '\' + Find.Name;
+        if not DelTree(Path, True, True, True) then
+          Log('Old text service still in use: ' + Path);
+      end;
+    until not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    CleanOldTextServices;
+end;

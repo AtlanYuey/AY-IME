@@ -64,3 +64,5 @@ windows/build/
 build/
 stage/
 deps/
+windows/installer/output/
+windows/installer/ChineseSimplified.isl

@@ -82,6 +82,7 @@ Settings Settings::Load() {
             }
         }
         if (auto v = w->get("selectKeys")) s.selectKeys = v->asString(s.selectKeys);
+        if (auto v = w->get("grammarModel")) s.grammarModel = v->asBool(s.grammarModel);
     }
     return s.Sanitized();
 }
@@ -140,6 +141,7 @@ void Settings::Save() const {
     str(w, "candidateLayout", s.candidateLayout); num(w, "fontSize", s.fontSize);
     num(w, "cornerRadius", s.cornerRadius);
     str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
+    boo(w, "grammarModel", s.grammarModel);
     json::Value pages; pages.type = json::Value::Type::Array;
     if (s.pageMinusEqual) { json::Value x; x.type = json::Value::Type::String; x.string = "minus_equal"; pages.array.push_back(x); }
     if (s.pageCommaPeriod) { json::Value x; x.type = json::Value::Type::String; x.string = "comma_period"; pages.array.push_back(x); }
@@ -202,12 +204,12 @@ static const char* kHeader = "# \xE7\x94\xB1 AY-IME \xE6\xA0\xB9\xE6\x8D\xAE\xE8
 static std::string HotwordPatch(const char* prism) {
     return std::string(
         "  schema/dependencies/+:\n"
-        "    - ") + prism + "\n" +
+        "    - ") + prism + "\n"
         "  engine/translators/+:\n"
         "    - script_translator@ay_hotwords\n"
         "  ay_hotwords:\n"
         "    dictionary: ay_hotwords\n"
-        "    prism: ") + prism + "\n"
+        "    prism: " + prism + "\n"
         "    enable_user_dict: false\n"
         "    enable_sentence: false\n"
         "    enable_completion: false\n"

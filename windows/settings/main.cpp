@@ -326,7 +326,9 @@ std::string FontsJson() {
 std::string StatusJson() {
     const std::string state = ObjectOrEmpty(ReadText(g.dataDir / L"state.json"));
     const bool running = FindWindowW(L"AYIME.Server", nullptr) != nullptr;
-    return std::string("\"state\":") + state + ",\"serverRunning\":" + (running ? "true" : "false");
+    const std::string grammar = ObjectOrEmpty(ReadText(g.dataDir / L"grammar.json"));
+    return std::string("\"state\":") + state + ",\"grammar\":" + grammar + ",\"serverRunning\":" +
+           (running ? "true" : "false");
 }
 
 // One request/response on the server's control pipe (only this user can open it).

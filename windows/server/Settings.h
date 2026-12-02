@@ -35,6 +35,7 @@ struct Settings {
     bool pageMinusEqual = true;
     bool pageCommaPeriod = true;
     std::string selectKeys = "none";             // none | semicolon_quote
+    bool grammarModel = true;                    // download the 万象 grammar model (~390 MB)
 
     static std::filesystem::path Directory();     // %APPDATA%\AY-IME
     static std::filesystem::path FilePath();

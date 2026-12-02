@@ -437,6 +437,8 @@ void Server::DeployOnce(bool force) {
     PostMessageW(hwnd_, WM_APP_STATE, 0, 0);
 
     const Settings s = Settings::Load();
+    // librime is stopped, so the grammar model is not mapped and can go.
+    if (!s.grammarModel) grammar::Remove(userDir_);
     const std::string hash = WriteRimeConfig(s, userDir_);
     EngineState state = EngineState::Load();
     const bool full = force || state.dataVersion != bundledDataVersion_ || state.deployedConfigHash != hash;
@@ -624,6 +626,37 @@ void Server::StartHotwordUpdate(bool userInitiated) {
     }).detach();
 }
 
+void Server::StartGrammarDownload() {
+    if (!Settings::Load().grammarModel) {
+        grammar::WriteStatus("off");
+        return;
+    }
+    if (grammar::Installed(userDir_) || grammar::Installed(dataDir_)) {
+        grammar::WriteStatus("ready");
+        return;
+    }
+    if (grammarBusy_.exchange(true)) return;
+    grammarCancel_ = false;
+    grammar::WriteStatus("downloading");
+    log::Write("grammar model: downloading");
+    std::thread([this] {
+        std::string error;
+        const bool ok = grammar::Download(userDir_, grammarCancel_, error);
+        if (ok) {
+            grammar::WriteStatus("ready");
+            log::Write("grammar model: ready");
+        } else if (grammarCancel_) {
+            grammar::Remove(userDir_);
+            grammar::WriteStatus("off");
+            log::Write("grammar model: turned off");
+        } else {
+            log::Write("grammar model: " + error + " (will retry)");
+        }
+        grammarBusy_ = false;
+        PostMessageW(hwnd_, WM_APP_GRAMMAR, ok ? 1 : 0, 0);
+    }).detach();
+}
+
 void Server::WatchSettings() {
     const fs::path dir = Settings::Directory();
     std::string last = ReadTextFile(Settings::FilePath());
@@ -689,6 +722,11 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_DEPLOYED:
             if (!wp) Notify(L"月影输入法", L"部署失败，请在托盘菜单中重新部署，或查看日志。");
             else if (lp) Notify(L"月影输入法", L"词库已就绪。");
+            if (wp) StartGrammarDownload();
+            return 0;
+        case WM_APP_GRAMMAR:
+            // Restart the engine so new sessions load the model.
+            if (wp) StartDeploy(false);
             return 0;
         case WM_APP_SETTINGS: {
             Settings s = Settings::Load();
@@ -699,6 +737,15 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             candidates_.ApplySettings(s);
             ApplySync(s);
             if (RenderRimeConfig(s).hash != EngineState::Load().deployedConfigHash) StartDeploy(false);
+            if (s.grammarModel) {
+                grammarCancel_ = false;
+                StartGrammarDownload();
+            } else if (!grammarCancel_.exchange(true)) {
+                grammar::WriteStatus("off");
+                // A running download stops and cleans up; an installed model goes with the next deploy.
+                if (grammar::Installed(userDir_)) StartDeploy(false);
+                else if (!grammarBusy_) grammar::Remove(userDir_);
+            }
             return 0;
         }
         case WM_APP_HOTWORDS: {
@@ -759,6 +806,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kHotwordTimer) {
                 SetTimer(hwnd_, kHotwordTimer, kHotwordIntervalMs, nullptr);
                 StartHotwordUpdate(false);
+                StartGrammarDownload();   // retries an interrupted download
             }
             return 0;
         case WM_APP_TRAY:

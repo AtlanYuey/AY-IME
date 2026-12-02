@@ -86,6 +86,7 @@ if(AYIME_BUILD_SERVER)
     server/Sync.cpp
     server/Log.cpp
     server/Backdrop.cpp
+    server/Grammar.cpp
     server/AYIMEServer.rc)
   target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
   target_link_libraries(AYIMEServer PRIVATE "${RIME_LIBRARY}"

@@ -13,6 +13,7 @@
 #include <string>
 
 #include "CandidateWindow.h"
+#include "Grammar.h"
 #include "Hotwords.h"
 #include "RimeHost.h"
 #include "Settings.h"
@@ -36,6 +37,7 @@ public:
         WM_APP_AWAIT,                // lParam: client id waiting for its caret rectangle
         WM_APP_CLIPSET,              // lParam: RemoteClip* to put on the clipboard
         WM_APP_PAIRED,               // lParam: std::string* device name
+        WM_APP_GRAMMAR,              // wParam: grammar model downloaded
     };
 
 private:
@@ -75,6 +77,7 @@ private:
     void ApplySync(const Settings& s);   // UI thread
     void OnClipboardUpdate();            // UI thread
     void StartHotwordUpdate(bool userInitiated);
+    void StartGrammarDownload();          // UI thread; no-op when off, present or already running
     void WatchSettings();
 
     // UI thread
@@ -117,6 +120,8 @@ private:
     uint64_t syncRequested_ = 0, syncDone_ = 0;
     bool syncOk_ = false;
     std::atomic<bool> updatingHotwords_{false};
+    std::atomic<bool> grammarBusy_{false};
+    std::atomic<bool> grammarCancel_{false};   // the user turned the model off
     std::atomic<bool> running_{true};
     bool notifyHotwords_ = false;
     CandidateWindow candidates_;

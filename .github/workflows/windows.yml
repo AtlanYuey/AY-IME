@@ -253,6 +253,17 @@ jobs:
           }
           Get-Process AYIMEServer -ErrorAction SilentlyContinue | Format-Table Id, StartTime, WorkingSet | Out-String | Write-Host
 
+          # After the first deployment the engine downloads the grammar model and restarts
+          # once; wait for that so the typing test is not cut off by the restart.
+          $grammar = Join-Path $env:APPDATA 'AY-IME\grammar.json'
+          $deadline = (Get-Date).AddMinutes(8)
+          do {
+            Start-Sleep -Seconds 5
+            $g = if (Test-Path $grammar) { Get-Content $grammar -Raw | ConvertFrom-Json } else { $null }
+          } until (($g -and $g.state -in 'ready', 'failed') -or (Get-Date) -gt $deadline)
+          Write-Host "grammar model: $(if ($g) { $g | ConvertTo-Json -Compress } else { 'no status' })"
+          if (-not $g -or $g.state -ne 'ready') { Write-Host '::warning::grammar model did not download' }
+          Start-Sleep -Seconds 10
           # A fresh Windows 11 image may show the first-run privacy page or Start over everything.
           Get-Process WWAHost, UserOOBEBroker, StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue |
             Stop-Process -Force -ErrorAction SilentlyContinue

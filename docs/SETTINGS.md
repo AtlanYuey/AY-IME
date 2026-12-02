@@ -50,7 +50,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "cornerRadius": 14,         // 0…24
     "toggleKey": "shift",       // shift | ctrl | none：中英切换
     "pageKeys": ["minus_equal", "comma_period"], // 翻页键
-    "selectKeys": "none"        // 二三候选：semicolon_quote（; '）或 none
+    "selectKeys": "none",       // 二三候选：semicolon_quote（; '）或 none
+    "grammarModel": true        // 后台下载万象语法模型（约 390 MB），关闭后删除
   }
 }
 ```

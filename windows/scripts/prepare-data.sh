@@ -34,18 +34,6 @@ cp -R "$SRC/." "$DATA/"
 rm -f "$DATA"/weasel*.yaml "$DATA"/squirrel*.yaml "$DATA"/*.trime.yaml "$DATA"/*.md "$DATA"/*.png
 rm -rf "$DATA"/.github "$DATA"/custom 2>/dev/null || true
 
-echo "==> 万象 grammar model"
-# Sentence-level ranking for octagram (wanxiang.schema.yaml: grammar/language).
-# librime looks for it in the user folder first, then in the shared data folder.
-GRAM=wanxiang-lts-zh-hans.gram
-if curl -fsSL --retry 3 -o "$DATA/$GRAM" "https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/$GRAM" ||
-   gh release download -R amzxyz/rime-wanxiang -p "$GRAM" -D "$DATA" --clobber; then
-  ls -la "$DATA/$GRAM"
-else
-  rm -f "$DATA/$GRAM"
-  echo "::warning::$GRAM could not be downloaded; candidates are ranked without the grammar model"
-fi
-
 echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"
 curl -fsSL --retry 3 -o "$DATA/ay_hotwords.dict.yaml" "$base/ay_hotwords.dict.yaml"

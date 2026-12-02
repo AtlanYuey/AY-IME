@@ -16,7 +16,7 @@ const DEFAULTS = {
   },
   hotwords: { autoUpdate: true },
   sync: { enabled: false, clipboard: true, dictionary: true },
-  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none" },
+  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true },
 };
 
 const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];
@@ -249,6 +249,26 @@ function relativeTime(seconds) {
   if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
   const d = new Date(seconds * 1000);
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+// The grammar model downloads in the background; poll while it does.
+let grammarTimer = 0;
+function renderGrammar(g = {}) {
+  g = g || {};
+  const mb = (n) => Math.round((n || 0) / 1048576);
+  let text;
+  switch (g.state) {
+    case "ready": text = "已启用"; break;
+    case "downloading":
+      text = g.total ? `正在下载 ${Math.floor((g.done * 100) / g.total)}%（${mb(g.done)} / ${mb(g.total)} MB）` : "正在下载…";
+      break;
+    case "failed": text = g.done ? `已暂停（${mb(g.done)} MB），稍后自动继续` : "暂时无法下载，稍后自动重试"; break;
+    case "off": text = "未启用"; break;
+    default: text = doc.windows.grammarModel ? "等待下载" : "未启用";
+  }
+  $("#grammar-status").textContent = text;
+  clearTimeout(grammarTimer);
+  if (g.state === "downloading") grammarTimer = setTimeout(() => send({ cmd: "status" }), 2000);
 }
 
 function renderStatus(state = {}, running = true) {
@@ -509,6 +529,7 @@ function onMessage(msg) {
       registerUserFonts();
       renderUserFonts();
       renderStatus(msg.state, msg.serverRunning);
+      renderGrammar(msg.grammar);
       render();
       loaded = true;
       $("#app").classList.add("ready");
@@ -525,7 +546,10 @@ function onMessage(msg) {
       toast(msg.ok ? "已保存" : "保存失败，请检查磁盘空间");
       break;
     case "status":
-      if (loaded) renderStatus(msg.state, msg.serverRunning);
+      if (loaded) {
+        renderStatus(msg.state, msg.serverRunning);
+        renderGrammar(msg.grammar);
+      }
       break;
     case "theme":
       document.documentElement.dataset.dark = String(!!msg.dark);

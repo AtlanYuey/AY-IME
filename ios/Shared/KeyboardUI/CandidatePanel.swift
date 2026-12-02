@@ -14,7 +14,7 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     private let header = UIView()
     private let preeditLabel = UILabel()
     private let collapseButton = UIButton(type: .system)
-    private let flow = LeftAlignedFlowLayout()
+    private let flow: LeftAlignedFlowLayout
     private let collection: UICollectionView
     private let sideColumn = UIStackView()
     private let backspaceButton = UIButton(type: .system)
@@ -26,9 +26,11 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
 
     init(style: KeyboardStyle) {
         self.style = style
-        flow.minimumLineSpacing = 0
-        flow.minimumInteritemSpacing = 0
-        collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
+        let layout = LeftAlignedFlowLayout()
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        flow = layout
+        collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
 
         preeditLabel.lineBreakMode = .byTruncatingHead

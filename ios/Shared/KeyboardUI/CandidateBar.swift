@@ -16,7 +16,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private var composing = false
 
     private let preeditLabel = UILabel()
-    private let flow = UICollectionViewFlowLayout()
+    private let flow: UICollectionViewFlowLayout
     private let collection: UICollectionView
     private let expandButton = UIButton(type: .system)
     private let expandSeparator = UIView()
@@ -29,11 +29,13 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
 
     init(style: KeyboardStyle) {
         self.style = style
-        flow.scrollDirection = .horizontal
-        flow.minimumLineSpacing = 0
-        flow.minimumInteritemSpacing = 0
-        flow.sectionInset = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
-        collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        layout.sectionInset = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        flow = layout
+        collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
 
         preeditLabel.lineBreakMode = .byTruncatingHead

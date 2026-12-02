@@ -17,6 +17,8 @@ enum T9Pinyin {
         }
     }
 
+    private static let digitRange: ClosedRange<Character> = "2"..."9"
+
     static let letters: [Character: String] = [
         "2": "abc", "3": "def", "4": "ghi", "5": "jkl",
         "6": "mno", "7": "pqrs", "8": "tuv", "9": "wxyz",
@@ -39,9 +41,9 @@ enum T9Pinyin {
 
     /// The first run of 2…9 digits in the raw input: the part still waiting for a spelling.
     static func firstDigitRun(in input: String) -> Range<String.Index>? {
-        guard let start = input.firstIndex(where: { ("2"..."9").contains($0) }) else { return nil }
+        guard let start = input.firstIndex(where: { digitRange.contains($0) }) else { return nil }
         var end = start
-        while end < input.endIndex, ("2"..."9").contains(input[end]) {
+        while end < input.endIndex, digitRange.contains(input[end]) {
             end = input.index(after: end)
         }
         return start..<end

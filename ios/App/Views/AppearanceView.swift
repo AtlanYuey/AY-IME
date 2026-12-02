@@ -105,9 +105,8 @@ struct FontPickerView: View {
 
             Section {
                 ForEach(model.importedFonts) { file in
-                    ForEach(file.families, id: \.self) { family in
-                        fontRow(title: family, family: family, font: .custom(family, size: 17))
-                    }
+                    let family = file.families.first ?? file.fileName
+                    fontRow(title: family, family: family, font: .custom(family, size: 17))
                 }
                 .onDelete { offsets in
                     for i in offsets { model.removeFont(model.importedFonts[i]) }

@@ -8,14 +8,17 @@ final class KeyboardRootView: UIView {
     let bar: CandidateBar
     let keys: KeysView
     let panel: CandidatePanel
+    let clipboard: ClipboardPanel
     private(set) var style: KeyboardStyle
     private(set) var isExpanded = false
+    private(set) var isClipboardOpen = false
 
     init(style: KeyboardStyle, layout: KeyboardLayout) {
         self.style = style
         bar = CandidateBar(style: style)
         keys = KeysView(layout: layout, style: style)
         panel = CandidatePanel(style: style)
+        clipboard = ClipboardPanel(style: style)
         super.init(frame: .zero)
         backgroundColor = .clear
         addSubview(bar)
@@ -24,6 +27,11 @@ final class KeyboardRootView: UIView {
         panel.isHidden = true
         panel.alpha = 0
         addSubview(panel)
+        clipboard.headerHeight = Self.barHeight
+        clipboard.isHidden = true
+        clipboard.alpha = 0
+        addSubview(clipboard)
+        clipboard.onClose = { [weak self] in self?.setClipboardOpen(false, animated: true) }
         bar.onExpand = { [weak self] in self?.setExpanded(true, animated: true) }
         panel.onCollapse = { [weak self] in self?.setExpanded(false, animated: true) }
     }
@@ -40,6 +48,7 @@ final class KeyboardRootView: UIView {
         bar.update(style: style, showPinyin: showPinyin)
         keys.update(layout: layout, style: style)
         panel.update(style: style)
+        clipboard.update(style: style)
         setNeedsLayout()
     }
 
@@ -78,6 +87,32 @@ final class KeyboardRootView: UIView {
         }
     }
 
+    func setClipboardOpen(_ open: Bool, animated: Bool) {
+        guard open != isClipboardOpen else { return }
+        isClipboardOpen = open
+        if open {
+            if isExpanded { setExpanded(false, animated: false) }
+            clipboard.isHidden = false
+            clipboard.transform = CGAffineTransform(translationX: 0, y: 12)
+        }
+        let changes = {
+            self.clipboard.alpha = open ? 1 : 0
+            self.clipboard.transform = open ? .identity : CGAffineTransform(translationX: 0, y: 12)
+            self.keys.alpha = open ? 0 : 1
+            self.bar.alpha = open ? 0 : 1
+        }
+        let done: (Bool) -> Void = { _ in
+            if !self.isClipboardOpen { self.clipboard.isHidden = true; self.clipboard.transform = .identity }
+        }
+        if animated {
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: done)
+        } else {
+            changes()
+            done(true)
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
@@ -85,5 +120,7 @@ final class KeyboardRootView: UIView {
         keys.frame = CGRect(x: 0, y: Self.barHeight, width: b.width, height: max(0, b.height - Self.barHeight))
         panel.bounds = b
         panel.center = CGPoint(x: b.midX, y: b.midY)
+        clipboard.bounds = b
+        clipboard.center = CGPoint(x: b.midX, y: b.midY)
     }
 }

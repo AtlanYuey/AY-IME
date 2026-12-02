@@ -3,7 +3,7 @@ import UIKit
 /// Top strip of the keyboard. While typing it shows the pinyin being composed
 /// and a horizontally scrolling candidate row; otherwise a small toolbar.
 final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    enum ToolbarItem { case toggleLayout, dismiss }
+    enum ToolbarItem { case toggleLayout, dismiss, clipboard, suggestion }
 
     var onSelect: ((Int) -> Void)?
     var onExpand: (() -> Void)?
@@ -24,6 +24,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private let layoutButton = UIButton(type: .system)
     private let dismissButton = UIButton(type: .system)
     private let messageLabel = UILabel()
+    private let clipboardButton = UIButton(type: .system)
+    private let chip = UIButton(type: .system)
+    private var showsClipboard = false
 
     static let preeditHeight: CGFloat = 16
 
@@ -68,8 +71,30 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         messageLabel.numberOfLines = 2
         messageLabel.adjustsFontSizeToFitWidth = true
         messageLabel.minimumScaleFactor = 0.8
+        clipboardButton.setImage(UIImage(systemName: "doc.on.clipboard", withConfiguration: symbolConfig), for: .normal)
+        clipboardButton.addTarget(self, action: #selector(clipboardTapped), for: .touchUpInside)
+        clipboardButton.accessibilityLabel = "电脑剪贴板"
+        clipboardButton.isHidden = true
+
+        var chipConfig = UIButton.Configuration.filled()
+        chipConfig.cornerStyle = .capsule
+        chipConfig.image = UIImage(systemName: "desktopcomputer", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+        chipConfig.imagePadding = 6
+        chipConfig.titleLineBreakMode = .byTruncatingTail
+        chipConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        chipConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+            var a = attrs
+            a.font = .systemFont(ofSize: 14, weight: .regular)
+            return a
+        }
+        chip.configuration = chipConfig
+        chip.addTarget(self, action: #selector(chipTapped), for: .touchUpInside)
+        chip.isHidden = true
+
         toolbar.addSubview(layoutButton)
+        toolbar.addSubview(clipboardButton)
         toolbar.addSubview(messageLabel)
+        toolbar.addSubview(chip)
         toolbar.addSubview(dismissButton)
         addSubview(toolbar)
 
@@ -108,11 +133,26 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         setNeedsLayout()
     }
 
-    func setToolbar(t9: Bool, message: String?) {
+    /// `clipboard`: show the computer-clipboard button. `suggestion`: text just copied
+    /// on the computer, offered as a one-tap paste while no message is shown.
+    func setToolbar(t9: Bool, message: String?, clipboard: Bool = false, suggestion: String? = nil) {
         let name = t9 ? "keyboard" : "square.grid.3x3"
         layoutButton.setImage(UIImage(systemName: name,
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)), for: .normal)
         messageLabel.text = message
+        showsClipboard = clipboard
+        clipboardButton.isHidden = !clipboard
+        if message == nil, let suggestion, !suggestion.isEmpty {
+            let flat = suggestion.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+            chip.configuration?.title = String(flat.prefix(40))
+            chip.accessibilityLabel = "粘贴电脑上复制的：\(flat.prefix(80))"
+            chip.isHidden = false
+            messageLabel.isHidden = true
+        } else {
+            chip.isHidden = true
+            messageLabel.isHidden = false
+        }
+        setNeedsLayout()
     }
 
     private func applyStyle() {
@@ -122,7 +162,10 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         expandSeparator.backgroundColor = style.separator
         layoutButton.tintColor = style.secondaryText
         dismissButton.tintColor = style.secondaryText
+        clipboardButton.tintColor = style.secondaryText
         messageLabel.textColor = style.secondaryText
+        chip.configuration?.baseBackgroundColor = style.highlightFill
+        chip.configuration?.baseForegroundColor = style.keyText
     }
 
     private func updateVisibility(animated: Bool) {
@@ -158,8 +201,17 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         toolbar.frame = b
         let side: CGFloat = 48
         layoutButton.frame = CGRect(x: 4, y: 0, width: side, height: b.height)
+        clipboardButton.frame = CGRect(x: 4 + side, y: 0, width: side, height: b.height)
         dismissButton.frame = CGRect(x: b.width - side - 4, y: 0, width: side, height: b.height)
-        messageLabel.frame = CGRect(x: side + 8, y: 0, width: b.width - 2 * side - 16, height: b.height)
+        // Keep the message centred: reserve the same width on both sides.
+        let leftEdge = showsClipboard ? 2 * side + 8 : side + 8
+        let rightEdge = showsClipboard ? b.width - 2 * side - 8 : b.width - side - 8
+        let inset = max(leftEdge, b.width - rightEdge)
+        messageLabel.frame = CGRect(x: inset, y: 0, width: max(0, b.width - 2 * inset), height: b.height)
+        let chipMax = max(0, b.width - 2 * inset)
+        let chipSize = chip.sizeThatFits(CGSize(width: chipMax, height: 34))
+        let chipWidth = min(chipMax, chipSize.width)
+        chip.frame = CGRect(x: (b.width - chipWidth) / 2, y: (b.height - 34) / 2, width: chipWidth, height: 34)
     }
 
     // MARK: collection
@@ -190,6 +242,8 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     @objc private func expandTapped() { onExpand?() }
     @objc private func layoutTapped() { onToolbar?(.toggleLayout) }
     @objc private func dismissTapped() { onToolbar?(.dismiss) }
+    @objc private func clipboardTapped() { onToolbar?(.clipboard) }
+    @objc private func chipTapped() { onToolbar?(.suggestion) }
 }
 
 /// A single candidate: text on a rounded highlight when it is the current one.

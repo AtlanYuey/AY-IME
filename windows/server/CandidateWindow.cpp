@@ -484,7 +484,7 @@ void CandidateWindow::Render() {
     dc_->SetTarget(nullptr);
     bitmap.Reset();
     surface.Reset();
-    if (hr == D2DERR_RECREATE_TARGET) {
+    if (hr == HRESULT(D2DERR_RECREATE_TARGET)) {
         ReleaseDevice();
         CreateDevice();
         return;

@@ -1,6 +1,6 @@
 # AY-IME · 月影输入法
 
-拼音输入法，支持 iOS 与 Windows。词库每天自动更新热词，个人词库、词频与剪贴板可在设备间同步。
+拼音输入法，支持 iOS 与 Windows。词库每天自动更新热词，无需重装。
 
 - 引擎：[librime](https://github.com/rime/librime)（BSD-3）
 - 词库：[万象拼音](https://github.com/amzxyz/rime-wanxiang)（CC-BY-4.0）+ 每日热词
@@ -10,7 +10,7 @@
 
 | 平台 | 技术 | 说明 |
 |---|---|---|
-| Windows 10 1903+ / 11 | C++20 · TSF · Direct2D/DirectWrite · Windows.UI.Composition · WinUI 3（设置） | 候选窗支持亚克力材质、圆角、阴影、动画，深浅色跟随系统 |
+| Windows 10 1903+ / 11 | C++20 · TSF · Direct2D/DirectWrite · DirectComposition · WebView2（设置窗口，Mica） | 候选窗圆角、柔和阴影、高亮动画，深浅色跟随系统，每块屏幕按各自缩放清晰显示 |
 | iOS 17+ | Swift 6 · UIKit 键盘 · SwiftUI 设置 · iOS 26+ Liquid Glass | 26 键与九键，候选栏可展开 |
 
 ## 功能
@@ -20,7 +20,17 @@
 - 外观：字体导入、字号、粗细、候选数量、横排/竖排、圆角、配色、深浅色
 - 手感：按键音、震动、键盘高度（iOS）
 - 快捷键：中英切换键、翻页键、第二/三候选键（Windows）
-- 同步：局域网内个人词库与剪贴板互通（端到端加密），之后加入云端模式
+- 同步（开发中）：局域网内个人词库与剪贴板互通（端到端加密），之后加入云端模式
+
+## 安装
+
+**Windows**：在 Actions 的 Windows 构建中下载 `AYIME-windows-setup`，运行其中的 `AYIME-<版本>-setup.exe`。
+安装后按 <kbd>Win</kbd> + <kbd>空格</kbd> 切换到「月影输入法」；开始菜单里的「月影输入法 设置」可以调整外观与按键。
+更新时直接安装新版本即可，不需要重启电脑；已经打开的程序重新打开后使用新版本。
+
+> ARM64 电脑：原生 ARM64 程序和 32 位程序可以使用；在 ARM64 上模拟运行的 x64 程序暂不支持，后续版本解决。
+
+**iOS**：Actions 的 iOS 构建产出未签名的 IPA，需要用你自己的开发者证书签名后安装。
 
 ## 目录
 

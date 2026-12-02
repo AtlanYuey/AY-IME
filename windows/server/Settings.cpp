@@ -179,8 +179,8 @@ void Settings::Save() const {
     fs::path tmp = FilePath();
     tmp += L".tmp";
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        f << out;
+        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+        file << out;
     }
     MoveFileExW(tmp.c_str(), FilePath().c_str(), MOVEFILE_REPLACE_EXISTING);
 }

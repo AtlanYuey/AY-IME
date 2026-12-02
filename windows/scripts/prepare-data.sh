@@ -16,7 +16,6 @@ REPO="${GITHUB_REPOSITORY:-AtlanYuey/AY-IME}"
 PY="$(command -v python || command -v python3)"
 FONT_URL="https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip"
 
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 unzip_to() { "$PY" -m zipfile -e "$1" "$2"; }
 
 rm -rf "$WORK" "$STAGE/data" "$STAGE/fonts" "$STAGE/legal"
@@ -43,7 +42,22 @@ curl -fsSL --retry 3 -o "$DATA/ay_hotwords.manifest.json" "$base/manifest.json"
 echo "==> version stamp"
 wx_version="$(cat "$DATA/version.txt" 2>/dev/null | tr -d '\r\n' || echo unknown)"
 hot_version="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$DATA/ay_hotwords.manifest.json")"
-data_hash="$(cd "$DATA" && find . -type f ! -name ay_data_version.txt -print0 | sort -z | xargs -0 sha256 | sha256 | cut -c1-12)"
+data_hash="$("$PY" - "$DATA" <<'PYEOF'
+import hashlib, os, sys
+root = sys.argv[1]
+h = hashlib.sha256()
+for dirpath, _, files in os.walk(root):
+    for name in files:
+        path = os.path.join(dirpath, name)
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        if rel == "ay_data_version.txt":
+            continue
+        h.update(rel.encode() + b"\0")
+        with open(path, "rb") as f:
+            h.update(hashlib.sha256(f.read()).digest())
+print(h.hexdigest()[:12])
+PYEOF
+)"
 echo "wx-${wx_version:-unknown}+hot-$hot_version+$data_hash" > "$DATA/ay_data_version.txt"
 cat "$DATA/ay_data_version.txt"
 

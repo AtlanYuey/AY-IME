@@ -11,11 +11,12 @@
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
     const std::wstring args = cmdLine ? cmdLine : L"";
-    // `/quit` and `/deploy` talk to a running instance (used by the installer).
-    if (args.find(L"/quit") != std::wstring::npos || args.find(L"/deploy") != std::wstring::npos) {
+    auto has = [&](const wchar_t* flag) { return args.find(flag) != std::wstring::npos; };
+    // Commands for a running instance (installer, settings app). Menu ids match Server.cpp.
+    if (has(L"/quit") || has(L"/deploy") || has(L"/hotwords")) {
         HWND running = FindWindowW(L"AYIME.Server", nullptr);
-        if (running) {
-            if (args.find(L"/quit") != std::wstring::npos) {
+        if (has(L"/quit")) {
+            if (running) {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(running, &pid);
                 PostMessageW(running, WM_CLOSE, 0, 0);
@@ -23,12 +24,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
                     WaitForSingleObject(p, 5000);
                     CloseHandle(p);
                 }
-            } else {
-                PostMessageW(running, WM_COMMAND, 2 /* kMenuDeploy */, 0);
             }
+            return 0;
         }
-        if (args.find(L"/quit") != std::wstring::npos) return 0;
-        if (running) return 0;
+        if (running) {
+            PostMessageW(running, WM_COMMAND, has(L"/deploy") ? 2 /* kMenuDeploy */ : 3 /* kMenuHotwords */, 0);
+            return 0;
+        }
+        // Not running: start normally (it deploys and checks hot words on its own).
     }
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

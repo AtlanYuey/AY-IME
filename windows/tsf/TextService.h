@@ -87,6 +87,7 @@ private:
         bool up = false;
         WPARAM vk = 0;
         LPARAM lp = 0;
+        LONG time = 0;       // GetMessageTime(): tells two presses of the same key apart
         bool eaten = false;
         proto::Response response;
     };

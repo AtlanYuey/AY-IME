@@ -274,8 +274,11 @@ bool TextService::Enabled(ITfContext* ctx) {
 }
 
 bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
-    // TSF may ask "test" and then "do" for the same key: process it only once.
-    if (pending_.valid && pending_.vk == vk && pending_.lp == lp && pending_.up == up) return pending_.eaten;
+    // TSF may ask "test" and then "do" for the same key event: process it only once.
+    // Separate presses of one key share vk and lParam, so the message time is compared too.
+    const LONG time = GetMessageTime();
+    if (pending_.valid && pending_.vk == vk && pending_.lp == lp && pending_.up == up && pending_.time == time)
+        return pending_.eaten;
     pending_ = PendingKey();
 
     const KeyInfo key = TranslateKey(vk, lp);
@@ -289,6 +292,7 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     p.up = up;
     p.vk = vk;
     p.lp = lp;
+    p.time = time;
     p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0));
     p.eaten = p.ok && p.response.eaten();
     pending_ = std::move(p);

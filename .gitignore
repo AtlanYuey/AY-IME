@@ -58,3 +58,9 @@ ios/Keyboard/Info.plist
 ios/Keyboard/AYIMEKeyboard.entitlements
 ios/App/Resources/RimeShared/
 ios/App/Resources/Legal/
+
+# Windows build output
+windows/build/
+build/
+stage/
+deps/

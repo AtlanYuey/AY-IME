@@ -1,0 +1,98 @@
+name: Windows
+
+on:
+  push:
+    paths:
+      - 'windows/**'
+      - 'data/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LIBRIME_VERSION: '1.18.0'
+
+jobs:
+  build:
+    name: Text service + server
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download librime (official Windows build, with lua/octagram/predict)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:LIBRIME_VERSION -R rime/librime -p 'rime-*-Windows-msvc-x64.7z' -D deps
+          $archive = Get-ChildItem deps -Filter 'rime-*-Windows-msvc-x64.7z' | Select-Object -First 1
+          7z x $archive.FullName -odeps/librime -y | Out-Null
+          $header = Get-ChildItem deps/librime -Recurse -Filter rime_api.h | Select-Object -First 1
+          $lib = Get-ChildItem deps/librime -Recurse -Filter rime.lib | Select-Object -First 1
+          $dll = Get-ChildItem deps/librime -Recurse -Filter rime.dll | Select-Object -First 1
+          if (-not $header -or -not $lib -or -not $dll) {
+            Get-ChildItem deps/librime -Recurse | Select-Object -ExpandProperty FullName
+            throw 'librime archive layout changed'
+          }
+          "RIME_INCLUDE_DIR=$($header.DirectoryName)" >> $env:GITHUB_ENV
+          "RIME_LIBRARY=$($lib.FullName)" >> $env:GITHUB_ENV
+          "RIME_BIN_DIR=$($dll.DirectoryName)" >> $env:GITHUB_ENV
+          Get-ChildItem $dll.DirectoryName -Filter *.dll | Select-Object Name, Length
+
+      - name: Build x64 (text service + server)
+        shell: pwsh
+        run: |
+          cmake -S windows -B build/x64 -A x64 "-DRIME_INCLUDE_DIR=$env:RIME_INCLUDE_DIR" "-DRIME_LIBRARY=$env:RIME_LIBRARY"
+          cmake --build build/x64 --config Release
+
+      - name: Build x86 text service
+        shell: pwsh
+        run: |
+          cmake -S windows -B build/x86 -A Win32 -DAYIME_BUILD_SERVER=OFF
+          cmake --build build/x86 --config Release
+
+      - name: Build arm64 text service
+        shell: pwsh
+        run: |
+          cmake -S windows -B build/arm64 -A ARM64 -DAYIME_BUILD_SERVER=OFF
+          cmake --build build/arm64 --config Release
+
+      - name: Rime data, fonts and licenses
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: windows/scripts/prepare-data.sh "$PWD/stage"
+
+      - name: Stage
+        shell: pwsh
+        run: |
+          Copy-Item build/x64/Release/AYIMEServer.exe stage/
+          Copy-Item build/x64/Release/AYIME.x64.dll stage/
+          Copy-Item build/x86/Release/AYIME.x86.dll stage/
+          Copy-Item build/arm64/Release/AYIME.arm64.dll stage/
+          Copy-Item "$env:RIME_BIN_DIR/*.dll" stage/
+          Copy-Item windows/resources/ayime.ico stage/
+          # librime is built against the dynamic Visual C++ runtime: ship it app-locally.
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Recurse -Directory -Filter 'Microsoft.VC*.CRT' |
+                 Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'onecore|debug' } |
+                 Select-Object -First 1
+          if ($crt) { Copy-Item "$($crt.FullName)/*.dll" stage/ }
+          $dumpbin = Get-ChildItem "$vs/VC/Tools/MSVC" -Recurse -Filter dumpbin.exe |
+                     Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          if ($dumpbin) {
+            foreach ($f in 'rime.dll', 'AYIMEServer.exe', 'AYIME.x64.dll') {
+              Write-Host "== $f"; & $dumpbin.FullName /nologo /dependents "stage/$f" | Select-String '\.dll'
+            }
+          }
+          Get-ChildItem stage | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AYIME-windows
+          path: stage/
+          if-no-files-found: error

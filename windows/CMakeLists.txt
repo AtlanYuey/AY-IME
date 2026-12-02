@@ -1,0 +1,70 @@
+# AY-IME for Windows.
+#
+#   AYIME.<arch>.dll   TSF text service (x86, x64, arm64: one configure per arch)
+#   AYIMEServer.exe    librime host + candidate window (x64; runs emulated on arm64)
+#
+# Configure the server with -DRIME_INCLUDE_DIR=... -DRIME_LIBRARY=.../rime.lib,
+# or -DAYIME_BUILD_SERVER=OFF to build only the text service.
+cmake_minimum_required(VERSION 3.25)
+project(AYIME VERSION 0.1.0 LANGUAGES CXX RC)
+
+option(AYIME_BUILD_SERVER "Build AYIMEServer.exe" ON)
+set(RIME_INCLUDE_DIR "" CACHE PATH "Directory containing rime_api.h")
+set(RIME_LIBRARY "" CACHE FILEPATH "rime.lib import library")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static CRT: the text service loads into every application and must not
+# depend on a particular Visual C++ runtime being installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+string(TOLOWER "${CMAKE_GENERATOR_PLATFORM}" _platform)
+if(_platform STREQUAL "win32")
+  set(AYIME_ARCH x86)
+elseif(_platform STREQUAL "arm64")
+  set(AYIME_ARCH arm64)
+else()
+  set(AYIME_ARCH x64)
+endif()
+
+add_compile_definitions(UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
+add_compile_options(/utf-8 /W4 /permissive- /Zc:__cplusplus /EHsc /sdl /guard:cf /MP
+                    /wd4100 /wd4201)
+add_link_options(/guard:cf /DYNAMICBASE /NXCOMPAT)
+if(NOT AYIME_ARCH STREQUAL "arm64")
+  add_link_options(/CETCOMPAT)
+endif()
+
+# ---------------------------------------------------------------- text service
+add_library(AYIME SHARED
+  tsf/Dll.cpp
+  tsf/TextService.cpp
+  tsf/PipeClient.cpp
+  tsf/KeyMap.cpp
+  tsf/DisplayAttribute.cpp
+  tsf/LangBarButton.cpp
+  tsf/AYIME.def
+  tsf/AYIME.rc)
+set_target_properties(AYIME PROPERTIES OUTPUT_NAME "AYIME.${AYIME_ARCH}")
+target_link_libraries(AYIME PRIVATE uuid ole32 oleaut32 advapi32 user32 gdi32)
+
+# ---------------------------------------------------------------- server
+if(AYIME_BUILD_SERVER)
+  if(NOT RIME_INCLUDE_DIR OR NOT RIME_LIBRARY)
+    message(FATAL_ERROR "Set RIME_INCLUDE_DIR and RIME_LIBRARY (or -DAYIME_BUILD_SERVER=OFF)")
+  endif()
+  add_executable(AYIMEServer WIN32
+    server/main.cpp
+    server/Server.cpp
+    server/RimeHost.cpp
+    server/CandidateWindow.cpp
+    server/Settings.cpp
+    server/Hotwords.cpp
+    server/Json.cpp
+    server/AYIMEServer.rc)
+  target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
+  target_link_libraries(AYIMEServer PRIVATE "${RIME_LIBRARY}"
+    d3d11 dxgi d2d1 dwrite dcomp dxguid shcore winhttp bcrypt shell32 ole32 advapi32 user32 gdi32)
+  # The manifest comes from AYIMEServer.rc.
+  target_link_options(AYIMEServer PRIVATE /MANIFEST:NO)
+endif()

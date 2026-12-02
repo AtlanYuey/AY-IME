@@ -32,14 +32,21 @@ enum RimeConfigWriter {
             + fuzzyPatch(settings.input.fuzzy)
         files["wanxiang_t9.custom.yaml"] = header + "patch:\n"
             + hotwordPatch(prism: "ay_hotwords_t9")
+        files["ay_hotwords.schema.yaml"] = hotwordSchema(id: "ay_hotwords", t9: false, fuzzy: fuzzyRules(settings.input.fuzzy))
+        files["ay_hotwords_t9.schema.yaml"] = hotwordSchema(id: "ay_hotwords_t9", t9: true, fuzzy: [])
 
         let joined = files.keys.sorted().map { "\($0)\n\(files[$0]!)" }.joined(separator: "\n")
         let hash = SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
         return Output(files: files, hash: hash)
     }
 
+    /// librime builds the dictionaries of a schema's own translator and of the
+    /// schemas it depends on, never those of extra translators; the hot-word
+    /// schemas exist only so the hot-word table and prisms get compiled.
     static func hotwordPatch(prism: String) -> String {
         """
+          schema/dependencies/+:
+            - \(prism)
           engine/translators/+:
             - script_translator@ay_hotwords
           ay_hotwords:
@@ -53,6 +60,33 @@ enum RimeConfigWriter {
               - xform/.*//
 
         """
+    }
+
+    /// Hot-word codes are toneless ("guo tai ban"). The 9-key prism also spells
+    /// every syllable in digits, like wanxiang_t9 does.
+    static func hotwordSchema(id: String, t9: Bool, fuzzy: [String]) -> String {
+        var algebra = ["derive/^([nl])ve$/$1ue/", "derive/^([jqxy])u$/$1v/"] + fuzzy
+        if t9 {
+            algebra += ["derive/^(.*)$/\\U$1/", "xlit/ABCDEFGHIJKLMNOPQRSTUVWXYZ/22233344455566677778889999/"]
+        }
+        let alphabet = t9 ? "zyxwvutsrqponmlkjihgfedcba9876543210" : "zyxwvutsrqponmlkjihgfedcba"
+        return header + """
+        schema:
+          schema_id: \(id)
+          name: AY 热词
+          version: "1"
+        engine:
+          translators:
+            - script_translator
+        translator:
+          dictionary: ay_hotwords
+          prism: \(id)
+        speller:
+          alphabet: \(alphabet)
+          delimiter: " '"
+          algebra:
+
+        """ + algebra.map { "    - \($0)\n" }.joined()
     }
 
     static func fuzzyRules(_ f: AYSettings.Fuzzy) -> [String] {

@@ -196,8 +196,13 @@ void Settings::Save() const {
 
 static const char* kHeader = "# \xE7\x94\xB1 AY-IME \xE6\xA0\xB9\xE6\x8D\xAE\xE8\xAE\xBE\xE7\xBD\xAE\xE8\x87\xAA\xE5\x8A\xA8\xE7\x94\x9F\xE6\x88\x90\xEF\xBC\x8C\xE6\x89\x8B\xE5\x8A\xA8\xE4\xBF\xAE\xE6\x94\xB9\xE4\xBC\x9A\xE8\xA2\xAB\xE8\xA6\x86\xE7\x9B\x96\xE3\x80\x82\n";
 
+// librime builds the dictionaries of a schema's own translator and of the schemas
+// it depends on, never those of extra translators; ay_hotwords.schema.yaml exists
+// only so the hot-word table and prism get compiled.
 static std::string HotwordPatch(const char* prism) {
     return std::string(
+        "  schema/dependencies/+:\n"
+        "    - ") + prism + "\n" +
         "  engine/translators/+:\n"
         "    - script_translator@ay_hotwords\n"
         "  ay_hotwords:\n"
@@ -212,7 +217,33 @@ static std::string HotwordPatch(const char* prism) {
         "\n";
 }
 
-static std::string FuzzyPatch(const Settings& s) {
+static std::vector<std::string> FuzzyRules(const Settings& s);
+
+// The schema that compiles the hot words for full pinyin. Its dictionary codes
+// are toneless ("guo tai ban"), so only the ü/u spellings and fuzzy rules apply.
+static std::string HotwordSchema(const Settings& s) {
+    std::string out = std::string(kHeader) +
+        "schema:\n"
+        "  schema_id: ay_hotwords\n"
+        "  name: AY \xE7\x83\xAD\xE8\xAF\x8D\n"   // AY 热词
+        "  version: \"1\"\n"
+        "engine:\n"
+        "  translators:\n"
+        "    - script_translator\n"
+        "translator:\n"
+        "  dictionary: ay_hotwords\n"
+        "  prism: ay_hotwords\n"
+        "speller:\n"
+        "  alphabet: zyxwvutsrqponmlkjihgfedcba\n"
+        "  delimiter: \" '\"\n"
+        "  algebra:\n"
+        "    - derive/^([nl])ve$/$1ue/\n"
+        "    - derive/^([jqxy])u$/$1v/\n";
+    for (auto& rule : FuzzyRules(s)) out += "    - " + rule + "\n";
+    return out;
+}
+
+static std::vector<std::string> FuzzyRules(const Settings& s) {
     std::vector<std::string> r;
     if (s.fuzzy_zh_z) { r.push_back("derive/^zh/z/"); r.push_back("derive/^z([^h])/zh$1/"); }
     if (s.fuzzy_ch_c) { r.push_back("derive/^ch/c/"); r.push_back("derive/^c([^h])/ch$1/"); }
@@ -223,6 +254,11 @@ static std::string FuzzyPatch(const Settings& s) {
     if (s.fuzzy_an_ang) { r.push_back("derive/ang(\\d?)$/an$1/"); r.push_back("derive/an(\\d?)$/ang$1/"); }
     if (s.fuzzy_en_eng) { r.push_back("derive/eng(\\d?)$/en$1/"); r.push_back("derive/en(\\d?)$/eng$1/"); }
     if (s.fuzzy_in_ing) { r.push_back("derive/ing(\\d?)$/in$1/"); r.push_back("derive/in(\\d?)$/ing$1/"); }
+    return r;
+}
+
+static std::string FuzzyPatch(const Settings& s) {
+    const std::vector<std::string> r = FuzzyRules(s);
     if (r.empty()) return "";
     std::string out = "  speller/algebra/+:\n";
     for (auto& x : r) out += "    - " + x + "\n";
@@ -282,6 +318,7 @@ RimeConfig RenderRimeConfig(const Settings& in) {
         "\n";
     c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + HotwordPatch("ay_hotwords") +
                                       FuzzyPatch(s) + KeyPatch(s);
+    c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;
     for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";
     c.hash = Sha256Hex(joined);

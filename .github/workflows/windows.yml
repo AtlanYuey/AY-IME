@@ -259,6 +259,10 @@ jobs:
           & tests/AYIMEPipeTest.exe 600 (Join-Path $PWD candidate.bmp)
           $code = $LASTEXITCODE
           if ($code) { Write-Host "::error::typing test failed ($code)" }
+          # The hot words are a separate dictionary; make sure deployment compiled it.
+          $build = Join-Path $env:APPDATA 'AY-IME\Rime\build'
+          Get-ChildItem $build -Filter 'ay_hotwords*' | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+          if (-not (Test-Path (Join-Path $build 'ay_hotwords.table.bin'))) { Write-Host '::error::hot words were not compiled'; $code = 1 }
           $alive = Get-Process AYIMEServer -ErrorAction SilentlyContinue
           Write-Host "server still running: $([bool]$alive)"
           if ($server -and $server.HasExited) { Write-Host "server exit code: $($server.ExitCode)" }

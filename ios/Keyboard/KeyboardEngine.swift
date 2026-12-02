@@ -17,6 +17,8 @@ final class KeyboardEngine {
     /// True while a dictionary merge runs; keys typed meanwhile are queued like during loading.
     private(set) var isSyncing = false
     private(set) var schema = ""
+    /// 繁体输出: the schema's s2t option, applied to every new session.
+    private(set) var traditional = false
     private var session: RimeSessionId = 0
     private var loadedStamp: Double = 0
     private let rime = RimeEngine.shared
@@ -46,6 +48,7 @@ final class KeyboardEngine {
         let oldSession = session
         session = 0
         let stamp = state.deployStamp
+        let traditional = self.traditional
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let rime = RimeEngine.shared
             if oldSession != 0 { rime.destroySession(oldSession) }
@@ -55,7 +58,7 @@ final class KeyboardEngine {
             let s = rime.createSession()
             if s != 0 {
                 rime.selectSchema(s, schema)
-                rime.setOption(s, "ascii_mode", false)
+                Self.applyOptions(rime, s, traditional: traditional)
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self.finishLoading(session: s, stamp: stamp, loadedSchema: schema) }
@@ -88,6 +91,7 @@ final class KeyboardEngine {
         session = 0
         let schema = self.schema
         let stamp = loadedStamp
+        let traditional = self.traditional
         let result: (ok: Bool, session: RimeSessionId) = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let rime = RimeEngine.shared
@@ -95,7 +99,7 @@ final class KeyboardEngine {
                 let s = rime.createSession()
                 if s != 0 {
                     rime.selectSchema(s, schema)
-                    rime.setOption(s, "ascii_mode", false)
+                    Self.applyOptions(rime, s, traditional: traditional)
                 }
                 cont.resume(returning: (ok, s))
             }
@@ -117,7 +121,22 @@ final class KeyboardEngine {
         self.schema = schema
         guard isReady, rime.currentSchema(session) != schema else { return }
         rime.selectSchema(session, schema)
-        rime.setOption(session, "ascii_mode", false)
+        Self.applyOptions(rime, session, traditional: traditional)
+    }
+
+    func setTraditional(_ on: Bool) {
+        traditional = on
+        guard isReady else { return }
+        Self.applyOptions(rime, session, traditional: on)
+    }
+
+    /// Options every session starts with. 万象 groups s2s / s2t / s2hk / s2tw; only s2t is used here.
+    nonisolated private static func applyOptions(_ rime: RimeEngine, _ s: RimeSessionId, traditional: Bool) {
+        rime.setOption(s, "ascii_mode", false)
+        rime.setOption(s, "s2s", !traditional)
+        rime.setOption(s, "s2t", traditional)
+        rime.setOption(s, "s2hk", false)
+        rime.setOption(s, "s2tw", false)
     }
 
     @discardableResult

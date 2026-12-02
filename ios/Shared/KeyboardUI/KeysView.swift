@@ -4,12 +4,15 @@ import UIKit
 ///
 /// Behaviour follows the system keyboard: a key fires on touch-up, a new touch
 /// commits the previous one immediately (fast two-thumb typing), the finger may
-/// slide onto a neighbouring key, delete repeats while held, a swipe up on keys
-/// with an alternate character types that character, and dragging the space bar
-/// moves the cursor.
+/// slide onto a neighbouring key, delete repeats while held (with a tick of
+/// feedback for every character), a swipe up or down on keys with an alternate
+/// character types that character, swiping up on delete clears everything before
+/// the cursor and swiping down brings it back, and dragging the space bar moves
+/// the cursor.
 final class KeysView: UIView {
     var onAction: ((KeyAction) -> Void)?
-    var onKeyDown: ((KeyModel) -> Void)?
+    var onKeyDown: ((KeyModel) -> Void)?           // feedback: every press and repeat
+    var onPress: ((KeyModel) -> Void)?             // a finger lands on a key
     var onGlobe: ((UIView, UIEvent?) -> Void)?
     var onCursorMove: ((Int) -> Void)?
     var onSideListSelect: ((Int) -> Void)?
@@ -31,7 +34,9 @@ final class KeysView: UIView {
         var cursorMode = false
         var lastCursorX: CGFloat = 0
         var fired = false
+        var deleteSwipe: DeleteSwipe = .none
     }
+    private enum DeleteSwipe { case none, up, down }
     private var tracked: [ObjectIdentifier: Tracked] = [:]
     private var globeTouch: ObjectIdentifier?
     private var repeatTimer: Timer?
@@ -150,6 +155,7 @@ final class KeysView: UIView {
 
             var t = Tracked(index: i, start: p)
             press(i)
+            onPress?(model)
             onKeyDown?(model)
             if model.action == .shift {
                 onAction?(.shift)
@@ -157,7 +163,7 @@ final class KeysView: UIView {
             } else if model.repeats {
                 onAction?(model.action)
                 t.fired = true
-                startRepeat(model.action)
+                startRepeat(model)
             }
             tracked[id] = t
         }
@@ -171,7 +177,21 @@ final class KeysView: UIView {
             let p = touch.location(in: self)
             let model = keyViews[t.index].model
 
-            if model.action == .space, cursorDragEnabled {
+            if model.action == .backspace {
+                let dy = p.y - t.start.y
+                let swipe: DeleteSwipe = dy < -26 ? .up : (dy > 26 ? .down : .none)
+                if swipe != t.deleteSwipe {
+                    t.deleteSwipe = swipe
+                    if swipe == .none {
+                        callout.hide()
+                        calloutOwner = nil
+                    } else {
+                        stopRepeat()
+                        onKeyDown?(model)
+                        showCallout(text: swipe == .up ? "清空" : "恢复", for: t.index, force: true)
+                    }
+                }
+            } else if model.action == .space, cursorDragEnabled {
                 if !t.cursorMode, abs(p.x - t.start.x) > 14 {
                     t.cursorMode = true
                     t.lastCursorX = p.x
@@ -184,7 +204,7 @@ final class KeysView: UIView {
                         t.lastCursorX += CGFloat(delta) * step
                     }
                 }
-            } else if let alt = model.alternate, t.start.y - p.y > 22 {
+            } else if let alt = model.alternate, abs(t.start.y - p.y) > 22 {
                 if !t.alternate {
                     t.alternate = true
                     showCallout(text: alt, for: t.index)
@@ -212,6 +232,11 @@ final class KeysView: UIView {
             }
             guard let t = tracked.removeValue(forKey: id) else { continue }
             if keyViews[t.index].model.repeats { stopRepeat() }
+            switch t.deleteSwipe {
+            case .up: onAction?(.clearAll)
+            case .down: onAction?(.restoreDeleted)
+            case .none: break
+            }
             if !t.fired, !t.cursorMode { fire(t) }
             release(t.index)
         }
@@ -276,8 +301,8 @@ final class KeysView: UIView {
         for (i, v) in keyViews.enumerated() where predicate(v) { release(i) }
     }
 
-    private func showCallout(text: String, for i: Int) {
-        guard calloutsEnabled else { return }
+    private func showCallout(text: String, for i: Int, force: Bool = false) {
+        guard calloutsEnabled || force else { return }
         callout.show(text: text, keyRect: keyViews[i].frame, container: bounds, style: style)
         calloutOwner = i
         bringSubviewToFront(callout)
@@ -285,16 +310,21 @@ final class KeysView: UIView {
 
     // MARK: key repeat
 
-    private func startRepeat(_ action: KeyAction) {
+    private func startRepeat(_ model: KeyModel) {
         stopRepeat()
         repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.beginFastRepeat(action) }
+            MainActor.assumeIsolated { self?.beginFastRepeat(model) }
         }
     }
 
-    private func beginFastRepeat(_ action: KeyAction) {
-        repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onAction?(action) }
+    /// Every repeated character gets the same tap of feedback as a key press.
+    private func beginFastRepeat(_ model: KeyModel) {
+        repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.onKeyDown?(model)
+                self.onAction?(model.action)
+            }
         }
     }
 

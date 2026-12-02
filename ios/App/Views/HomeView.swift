@@ -37,7 +37,7 @@ struct HomeView: View {
 
                 Section("设置") {
                     NavigationLink { AppearanceView() } label: {
-                        SettingsRow(title: "外观与字体", symbol: "paintpalette.fill", color: .indigo)
+                        SettingsRow(title: "外观与字体", symbol: "paintpalette.fill", color: .cyan)
                     }
                     NavigationLink { InputSettingsView() } label: {
                         SettingsRow(title: "输入", symbol: "character.cursor.ibeam", color: .green,

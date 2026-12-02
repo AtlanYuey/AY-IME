@@ -22,6 +22,8 @@ enum KeyAction: Sendable, Equatable {
     case toggleLanguage
     case nextKeyboard
     case reinput                // 九键 "重输": clear the composition
+    case clearAll               // swipe up on delete: everything before the cursor
+    case restoreDeleted         // swipe down on delete: bring back what was cleared
     case none
 }
 
@@ -34,7 +36,7 @@ struct KeyModel: Sendable, Equatable {
     var title = ""
     var subtitle = ""           // small text: digit on 九键 keys, swipe-up hint
     var symbol: String?         // SF Symbol name
-    var alternate: String?      // character produced by swiping up
+    var alternate: String?      // character produced by swiping up or down (shown as a hint)
     var role: Role = .character
     var callout = false         // balloon preview while pressed
     var repeats = false
@@ -83,14 +85,36 @@ enum KeyboardLayouts {
 
     // MARK: 26 键
 
+    /// Characters typed by swiping a letter key up or down, shown small above the letter.
+    static func hints(chinese: Bool) -> [Character: String] {
+        let rows: [(String, [String])] = [
+            ("qwertyuiop", ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]),
+            ("asdfghjkl", chinese
+                ? ["-", "/", "：", "；", "（", "）", "～", "“", "”"]
+                : ["-", "/", ":", ";", "(", ")", "~", "\"", "'"]),
+            ("zxcvbnm", chinese
+                ? ["@", "·", "#", "`", "？", "！", "…"]
+                : ["@", "&", "#", "`", "?", "!", "…"]),
+        ]
+        var map: [Character: String] = [:]
+        for (letters, symbols) in rows {
+            for (ch, sym) in zip(letters, symbols) { map[ch] = sym }
+        }
+        return map
+    }
+
     static func qwerty(_ c: LayoutContext) -> KeyboardLayout {
         var keys: [PlacedKey] = []
-        let upper = !c.chinese && c.shift != .off
+        // Chinese shows capitals like the reference keyboards; English follows Shift.
+        let upper = c.chinese || c.shift != .off
+        let hints = Self.hints(chinese: c.chinese)
 
         func letter(_ ch: Character, x: CGFloat, y: CGFloat) -> PlacedKey {
             let s = String(ch)
             let shown = upper ? s.uppercased() : s
-            return PlacedKey(model: KeyModel(action: .character(s), title: shown, callout: true),
+            let hint = hints[ch]
+            return PlacedKey(model: KeyModel(action: .character(s), title: shown, subtitle: hint ?? "",
+                                             alternate: hint, callout: true),
                              x: x, y: y, width: 1)
         }
 
@@ -151,16 +175,36 @@ enum KeyboardLayouts {
 
     // MARK: 数字 / 符号
 
+    /// 数字: a phone-style keypad with a scrolling symbol list on the left (like 九键).
     static func numbers(_ c: LayoutContext) -> KeyboardLayout {
-        let row1 = Array("1234567890").map(String.init)
-        let row2 = c.chinese
-            ? ["-", "/", "：", "；", "（", "）", "¥", "@", "“", "”"]
-            : ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""]
-        let row3 = c.chinese
-            ? ["。", "，", "、", "？", "！", "."]
-            : [".", ",", "?", "!", "'"]
-        return symbolGrid(c, row1: row1, row2: row2, row3: row3,
-                          switchKey: KeyModel(action: .page(.symbols), title: "#+=", role: .function))
+        var keys: [PlacedKey] = []
+        let d: CGFloat = 1.25
+        let right: CGFloat = 1 + 3 * d
+        func digit(_ s: String, col: Int, row: Int) -> PlacedKey {
+            PlacedKey(model: KeyModel(action: .character(s), title: s, role: .t9), x: 1 + CGFloat(col) * d,
+                      y: CGFloat(row), width: d)
+        }
+        for i in 0..<9 { keys.append(digit(String(i + 1), col: i % 3, row: i / 3)) }
+        keys.append(PlacedKey(model: backspace(), x: right, y: 0, width: 1))
+        keys.append(PlacedKey(model: KeyModel(action: .character("."), title: ".", role: .t9), x: right, y: 1, width: 1))
+        keys.append(PlacedKey(model: returnKey(c), x: right, y: 2, width: 1, height: 2))
+
+        keys.append(PlacedKey(model: KeyModel(action: .page(.symbols), title: "符", role: .function),
+                              x: 0, y: 3, width: 1))
+        let back = KeyModel(action: .page(.letters), title: "返回", role: .function)
+        keys.append(PlacedKey(model: back, x: 1, y: 3, width: d))
+        keys.append(digit("0", col: 1, row: 3))
+        keys.append(PlacedKey(model: KeyModel(action: .space, title: c.chinese ? "空格" : "space", role: .space),
+                              x: 1 + 2 * d, y: 3, width: d))
+        return KeyboardLayout(columns: 2 + 3 * d, rows: 4, keys: keys,
+                              sideList: CGRect(x: 0, y: 0, width: 1, height: 3), isT9: false)
+    }
+
+    /// Symbols listed beside the number keypad.
+    static func numberSymbols(chinese: Bool) -> [String] {
+        chinese
+            ? ["+", "-", "×", "÷", "=", "%", "@", "，", "。", "：", "/", "（", "）", "#", "*", "¥", "~"]
+            : ["+", "-", "*", "/", "=", "%", "@", ",", ":", "(", ")", "#", "$", "&", "~"]
     }
 
     static func symbols(_ c: LayoutContext) -> KeyboardLayout {

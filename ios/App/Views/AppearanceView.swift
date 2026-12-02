@@ -5,8 +5,8 @@ struct AppearanceView: View {
     @Environment(AppModel.self) private var model
 
     private static let accents: [(String, Color)] = [
-        ("system", .blue), ("#FF2D55", .pink), ("#AF52DE", .purple), ("#FF9500", .orange),
-        ("#34C759", .green), ("#30B0C7", .teal), ("#8E8E93", .gray),
+        ("system", .blue), ("#5AC8FA", .cyan), ("#30B0C7", .teal), ("#34C759", .green),
+        ("#FF9500", .orange), ("#FF3B30", .red), ("#8E8E93", .gray),
     ]
     private static let weights: [(Int, String)] = [(300, "细"), (400, "常规"), (500, "中等"), (600, "半粗"), (700, "粗")]
 

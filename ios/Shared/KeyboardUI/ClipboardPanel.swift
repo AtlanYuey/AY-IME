@@ -1,27 +1,37 @@
 import UIKit
 
-/// Covers the keys with the paired computer's recent clipboard (LAN sync).
-/// Tapping an item types it; the header can send this device's clipboard over.
+/// Clipboard overview covering the keys: text copied on this device and, once
+/// paired, the computer's recent clipboard (LAN sync). Tapping an item types it.
 final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     enum State: Equatable {
         case loading
         case ready
         case message(String)
     }
+    enum Source: Int { case local, computer }
 
     var onPick: ((String) -> Void)?
     var onClose: (() -> Void)?
     var onSend: (() -> Void)?
+    var onRemoveLocal: ((ClipItem) -> Void)?
+    var onClearLocal: (() -> Void)?
 
-    var headerHeight: CGFloat = 50 { didSet { setNeedsLayout() } }
+    var headerHeight: CGFloat = 52 { didSet { setNeedsLayout() } }
 
     private var style: KeyboardStyle
-    private var items: [ClipItem] = []
+    private var source: Source = .local
+    private var localItems: [ClipItem] = []
+    private var computerItems: [ClipItem] = []
+    private var computerName = ""
+    private var computerAvailable = false
+    private var fullAccess = true
     private var state: State = .loading
+    private let backdrop = UIVisualEffectView(effect: nil)
     private let header = UIView()
+    private let tabs = UISegmentedControl(items: ["本机", "电脑"])
     private let titleLabel = UILabel()
-    private let sendButton = UIButton(type: .system)
-    private let closeButton = UIButton(type: .system)
+    private let actionButton = UIButton(type: .system)
+    private let closeButton = RoundToolButton()
     private let headerLine = UIView()
     private let table = UITableView(frame: .zero, style: .plain)
     private let statusLabel = UILabel()
@@ -29,39 +39,42 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     private let toast = UILabel()
     private var toastToken = 0
 
+    private var items: [ClipItem] { source == .local ? localItems : computerItems }
+
     init(style: KeyboardStyle) {
         self.style = style
         super.init(frame: .zero)
+        addSubview(backdrop)
 
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.text = "剪贴板"
         header.addSubview(titleLabel)
+        tabs.selectedSegmentIndex = 0
+        tabs.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
+        header.addSubview(tabs)
 
-        var send = UIButton.Configuration.filled()
-        send.cornerStyle = .capsule
-        send.image = UIImage(systemName: "arrow.up.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-        send.imagePadding = 4
-        send.title = "发送本机剪贴板"
-        send.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+        var action = UIButton.Configuration.filled()
+        action.cornerStyle = .capsule
+        action.imagePadding = 4
+        action.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var a = attrs
             a.font = .systemFont(ofSize: 13, weight: .medium)
             return a
         }
-        send.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 11)
-        sendButton.configuration = send
-        sendButton.addTarget(self, action: #selector(sendTapped), for: .touchUpInside)
-        header.addSubview(sendButton)
+        action.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 12)
+        actionButton.configuration = action
+        actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
+        header.addSubview(actionButton)
 
-        closeButton.setImage(UIImage(systemName: "chevron.up",
-                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        closeButton.setSymbol("chevron.up")
         closeButton.accessibilityLabel = "收起剪贴板"
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         header.addSubview(closeButton)
         header.addSubview(headerLine)
         addSubview(header)
 
         table.backgroundColor = .clear
-        table.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+        table.separatorInset = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
         table.dataSource = self
         table.delegate = self
         table.rowHeight = UITableView.automaticDimension
@@ -85,6 +98,7 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         toast.alpha = 0
         addSubview(toast)
         applyStyle()
+        refresh()
     }
 
     /// Short status message near the bottom of the panel.
@@ -113,49 +127,97 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         table.reloadData()
     }
 
+    func update(local: [ClipItem], fullAccess: Bool) {
+        self.fullAccess = fullAccess
+        let changed = local != localItems
+        localItems = local
+        if changed && source == .local { table.reloadData() }
+        refresh()
+    }
+
+    func setComputer(available: Bool) {
+        computerAvailable = available
+        if !available && source == .computer {
+            source = .local
+            tabs.selectedSegmentIndex = 0
+            table.reloadData()
+        }
+        refresh()
+    }
+
     func update(computerName: String, items: [ClipItem], state: State) {
-        titleLabel.text = computerName.isEmpty ? "电脑剪贴板" : "来自「\(computerName)」"
-        let changed = items != self.items
-        self.items = items
+        self.computerName = computerName
+        let changed = items != computerItems
+        computerItems = items
         self.state = state
-        if changed { table.reloadData() }
-        switch state {
-        case .loading:
-            items.isEmpty ? spinner.startAnimating() : spinner.stopAnimating()
-            statusLabel.text = nil
-        case .ready:
+        if changed && source == .computer { table.reloadData() }
+        refresh()
+    }
+
+    private func refresh() {
+        tabs.isHidden = !computerAvailable
+        titleLabel.isHidden = computerAvailable
+        if computerAvailable {
+            tabs.setTitle(computerName.isEmpty ? "电脑" : computerName, forSegmentAt: 1)
+        }
+        switch source {
+        case .local:
+            actionButton.configuration?.title = "清空"
+            actionButton.configuration?.image = UIImage(systemName: "trash",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+            actionButton.isHidden = localItems.isEmpty
             spinner.stopAnimating()
-            statusLabel.text = items.isEmpty ? "在电脑上复制的文字会出现在这里" : nil
-        case .message(let text):
-            spinner.stopAnimating()
-            statusLabel.text = items.isEmpty ? text : nil
+            statusLabel.text = !fullAccess ? "开启「完全访问」后，复制过的文字会保存在这里"
+                : (localItems.isEmpty ? "复制的文字会出现在这里" : nil)
+        case .computer:
+            actionButton.configuration?.title = "发送本机剪贴板"
+            actionButton.configuration?.image = UIImage(systemName: "arrow.up.doc",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+            actionButton.isHidden = false
+            switch state {
+            case .loading:
+                computerItems.isEmpty ? spinner.startAnimating() : spinner.stopAnimating()
+                statusLabel.text = nil
+            case .ready:
+                spinner.stopAnimating()
+                statusLabel.text = computerItems.isEmpty ? "在电脑上复制的文字会出现在这里" : nil
+            case .message(let text):
+                spinner.stopAnimating()
+                statusLabel.text = computerItems.isEmpty ? text : nil
+            }
         }
         table.isHidden = items.isEmpty
         setNeedsLayout()
     }
 
     private func applyStyle() {
-        backgroundColor = style.panelBackground
+        backdrop.effect = UIBlurEffect(style: style.isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+        backgroundColor = style.panelBackground.withAlphaComponent(0.55)
         titleLabel.textColor = style.keyText
-        closeButton.tintColor = style.keyText
+        closeButton.apply(style: style)
         headerLine.backgroundColor = style.separator
-        sendButton.configuration?.baseBackgroundColor = style.functionKey
-        sendButton.configuration?.baseForegroundColor = style.keyText
+        actionButton.configuration?.baseBackgroundColor = style.isDark
+            ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.07)
+        actionButton.configuration?.baseForegroundColor = style.keyText
         table.separatorColor = style.separator
         statusLabel.textColor = style.secondaryText
         spinner.color = style.secondaryText
+        overrideUserInterfaceStyle = style.isDark ? .dark : .light
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
+        backdrop.frame = b
         header.frame = CGRect(x: 0, y: 0, width: b.width, height: headerHeight)
-        let close: CGFloat = 44
-        closeButton.frame = CGRect(x: b.width - close, y: 0, width: close, height: headerHeight)
-        let sendSize = sendButton.sizeThatFits(CGSize(width: 220, height: 32))
-        sendButton.frame = CGRect(x: closeButton.frame.minX - sendSize.width - 4, y: (headerHeight - 30) / 2,
-                                  width: sendSize.width, height: 30)
-        titleLabel.frame = CGRect(x: 16, y: 0, width: max(0, sendButton.frame.minX - 24), height: headerHeight)
+        let size = CandidateBar.toolSize
+        closeButton.frame = CGRect(x: b.width - 12 - size, y: (headerHeight - size) / 2, width: size, height: size)
+        let actionSize = actionButton.sizeThatFits(CGSize(width: 200, height: 32))
+        actionButton.frame = CGRect(x: closeButton.frame.minX - actionSize.width - 10, y: (headerHeight - 30) / 2,
+                                    width: actionSize.width, height: 30)
+        let leftWidth = max(0, actionButton.frame.minX - 28)
+        tabs.frame = CGRect(x: 16, y: (headerHeight - 32) / 2, width: min(220, leftWidth), height: 32)
+        titleLabel.frame = CGRect(x: 18, y: 0, width: leftWidth, height: headerHeight)
         let hair = 1 / max(traitCollection.displayScale, 1)
         headerLine.frame = CGRect(x: 0, y: headerHeight - hair, width: b.width, height: hair)
         let body = CGRect(x: 0, y: headerHeight, width: b.width, height: max(0, b.height - headerHeight))
@@ -180,7 +242,30 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         onPick?(items[indexPath.row].text)
     }
 
-    @objc private func sendTapped() { onSend?() }
+    func tableView(_ tableView: UITableView,
+                   trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard source == .local, indexPath.row < localItems.count else { return nil }
+        let remove = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, done in
+            guard let self, indexPath.row < self.localItems.count else { done(false); return }
+            let item = self.localItems.remove(at: indexPath.row)
+            self.onRemoveLocal?(item)
+            tableView.deleteRows(at: [indexPath], with: .automatic)
+            self.refresh()
+            done(true)
+        }
+        return UISwipeActionsConfiguration(actions: [remove])
+    }
+
+    @objc private func tabChanged() {
+        source = Source(rawValue: tabs.selectedSegmentIndex) ?? .local
+        table.reloadData()
+        refresh()
+    }
+
+    @objc private func actionTapped() {
+        if source == .local { onClearLocal?() } else { onSend?() }
+    }
+
     @objc private func closeTapped() { onClose?() }
 
     static func relativeTime(_ seconds: Double) -> String {

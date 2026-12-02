@@ -16,12 +16,13 @@ struct KeyboardStyle: Equatable {
     }()
 
     // Geometry ---------------------------------------------------------
-    var keyCornerRadius: CGFloat { Self.isModernDesign ? 8.5 : 5 }
+    var keyCornerRadius: CGFloat { Self.isModernDesign ? 9 : 7 }
     var rowGap: CGFloat { 11 * heightScale.squareRoot() }
     var keyGap: CGFloat { 6 }
-    var sideInset: CGFloat { 3 }
-    var topInset: CGFloat { 8 }
-    var bottomInset: CGFloat { 4 }
+    /// A little air at the edges, so the keys don't run into the screen corners.
+    var sideInset: CGFloat { 6 }
+    var topInset: CGFloat { 6 }
+    var bottomInset: CGFloat { 6 }
     var candidateBarHeight: CGFloat { 46 }
 
     func keysHeight(isLandscape: Bool) -> CGFloat {
@@ -43,7 +44,7 @@ struct KeyboardStyle: Equatable {
     var separator: UIColor { isDark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.1) }
     var popupFill: UIColor { isDark ? UIColor(white: 0.42, alpha: 1) : .white }
     var panelBackground: UIColor {
-        isDark ? UIColor(white: 0.17, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)
+        isDark ? UIColor(red: 0.11, green: 0.115, blue: 0.125, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)
     }
     /// Approximates the system keyboard backdrop, for previews inside the app.
     var previewBackground: UIColor {

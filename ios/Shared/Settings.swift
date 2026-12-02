@@ -25,6 +25,16 @@ struct AYSettings: Codable, Equatable, Sendable {
         var fuzzy = Fuzzy()
         var defaultLayout: Layout = .qwerty
         var spaceSelectsFirst = true
+        var traditional = false            // 繁体输出 (toolbar 繁 button)
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            fuzzy = (try? c.decode(Fuzzy.self, forKey: .fuzzy)) ?? Fuzzy()
+            defaultLayout = (try? c.decode(Layout.self, forKey: .defaultLayout)) ?? .qwerty
+            spaceSelectsFirst = (try? c.decode(Bool.self, forKey: .spaceSelectsFirst)) ?? true
+            traditional = (try? c.decode(Bool.self, forKey: .traditional)) ?? false
+        }
     }
 
     struct Fuzzy: Codable, Equatable, Sendable {

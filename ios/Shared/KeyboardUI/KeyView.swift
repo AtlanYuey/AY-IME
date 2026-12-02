@@ -106,12 +106,17 @@ final class KeyView: UIView {
 
         switch model.role {
         case .character:
-            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : 23, weight: .regular)
+            let hinted = model.alternate != nil && !model.subtitle.isEmpty
+            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : (hinted ? 21 : 23), weight: .regular)
             titleLabel.text = model.title
-            if model.alternate != nil {
-                subtitleLabel.font = .systemFont(ofSize: 10, weight: .regular)
+            if hinted {
+                subtitleLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
                 subtitleLabel.text = model.subtitle
             }
+        case .t9 where model.subtitle.isEmpty:
+            // Number keypad: one large digit or symbol.
+            titleLabel.font = .systemFont(ofSize: 25, weight: .regular)
+            titleLabel.text = model.title
         case .t9:
             titleLabel.font = .systemFont(ofSize: model.title.count > 2 ? 17 : 18, weight: .medium)
             titleLabel.text = model.title
@@ -150,9 +155,15 @@ final class KeyView: UIView {
         let b = cap.bounds
         imageView.frame = b
         switch model.role {
+        case .t9 where model.subtitle.isEmpty:
+            titleLabel.frame = b.insetBy(dx: 4, dy: 0).offsetBy(dx: 0, dy: -1)
         case .t9:
             subtitleLabel.frame = CGRect(x: 0, y: b.height * 0.16, width: b.width, height: 12)
             titleLabel.frame = CGRect(x: 4, y: b.height * 0.16 + 10, width: b.width - 8, height: b.height * 0.6)
+        case .character where model.alternate != nil && !model.subtitle.isEmpty && model.title.count == 1:
+            // Hint centred above the letter, as on the reference keyboards.
+            subtitleLabel.frame = CGRect(x: 2, y: 3, width: b.width - 4, height: 12)
+            titleLabel.frame = CGRect(x: 2, y: 9, width: b.width - 4, height: b.height - 11)
         case .character where model.alternate != nil:
             subtitleLabel.frame = CGRect(x: b.width - 14, y: 3, width: 12, height: 12)
             titleLabel.frame = b.insetBy(dx: 2, dy: 0)

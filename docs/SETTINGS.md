@@ -14,7 +14,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   "appearance": {
     "theme": "system",          // system | light | dark
     "fontFamily": "system",     // "system"：iOS 系统字体 / Windows 鸿蒙黑体；或导入字体的家族名
-    "fontSize": 20,             // 14…30（pt）
+    "fontSize": 20,             // iOS：14…30（pt）。Windows 用 windows.fontSize
     "fontWeight": 400,          // 100…900，按 100 取整
     "candidateCount": 6,        // 3…6（万象用 7890 输入声调，所以最多 6 个数字选词）
     "showPinyin": true,         // 候选上方显示正在输入的拼音
@@ -41,10 +41,11 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   },
   "windows": {                  // 仅 Windows
     "candidateLayout": "horizontal", // horizontal | vertical
-    "cornerRadius": 10,
+    "fontSize": 16,             // 10…32，候选字号（100% 缩放下的像素）
+    "cornerRadius": 10,         // 0…16
     "toggleKey": "shift",       // shift | ctrl | none：中英切换
     "pageKeys": ["minus_equal", "comma_period"], // 翻页键
-    "selectKeys": "semicolon_quote"             // 二三候选：; ' 或 none
+    "selectKeys": "none"        // 二三候选：semicolon_quote（; '）或 none
   }
 }
 ```
@@ -53,9 +54,24 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 
 设置里与输入有关的部分会被转换成 Rime 补丁文件，写入 Rime 用户目录：
 
-- `default.custom.yaml`：方案列表（`wanxiang`、`wanxiang_t9`）与 `menu/page_size`
-- `wanxiang.custom.yaml`：热词翻译器 `ay_hotwords` 与模糊音规则
-- `wanxiang_t9.custom.yaml`：九键的热词翻译器
+- `default.custom.yaml`：方案列表与 `menu/page_size`
+  （iOS：`wanxiang`、`wanxiang_t9`；Windows：只有 `wanxiang`）
+- `wanxiang.custom.yaml`：热词翻译器 `ay_hotwords` 与模糊音规则；
+  Windows 另外写入中英切换键（`ascii_composer`）和翻页、二三候选按键（`key_binder`）
+- `wanxiang_t9.custom.yaml`：九键的热词翻译器（仅 iOS）
 
 万象的原始文件从不修改，所以更新万象版本不会和这些设置冲突。
-两端的生成逻辑必须保持一致：`ios/Shared/RimeConfigWriter.swift` 与 Windows 版的 `ConfigWriter`。
+两端的生成逻辑必须保持一致：`ios/Shared/RimeConfigWriter.swift` 与 `windows/server/Settings.cpp`
+（`RenderRimeConfig`）。
+
+## Windows 端的其他文件
+
+都在 `%APPDATA%\AY-IME\` 下：
+
+| 文件 | 内容 |
+| --- | --- |
+| `settings.json` | 本文件；设置窗口与服务进程共用，服务进程监视它并立即应用 |
+| `state.json` | 已部署的词库版本、配置哈希、热词版本与上次检查时间 |
+| `Rime\` | Rime 用户目录：用户词库、生成的补丁、下载的热词 |
+| `Fonts\` | 导入的字体 |
+| `Logs\` | Rime 日志 |

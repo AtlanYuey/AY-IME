@@ -29,6 +29,8 @@ constexpr int kIconResource = 101;  // IDI_AYIME in AYIME.rc
 
 // Directory holding AYIME.<arch>.dll and AYIMEServer.exe.
 const wchar_t* ModuleDirectory();
+// Window classes outlive a DLL unless removed explicitly.
+void UnregisterRefreshClass();
 
 // Minimal IUnknown helper for the classes below.
 #define AYIME_DECLARE_REFCOUNT                                              \

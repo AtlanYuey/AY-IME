@@ -1,0 +1,697 @@
+#include "TextService.h"
+
+#include <algorithm>
+#include <functional>
+#include <new>
+#include <utility>
+
+#include "DisplayAttribute.h"
+#include "KeyMap.h"
+#include "LangBarButton.h"
+
+namespace ayime::tsf {
+using Microsoft::WRL::ComPtr;
+namespace k = proto::key;
+
+namespace {
+constexpr wchar_t kRefreshClass[] = L"AYIME.TextService.Refresh";
+
+class EditSession final : public ITfEditSession {
+public:
+    explicit EditSession(std::function<void(TfEditCookie)> fn) : fn_(std::move(fn)) { DllAddRef(); }
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == __uuidof(ITfEditSession)) {
+            *ppv = static_cast<ITfEditSession*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    AYIME_DECLARE_REFCOUNT
+    STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+        fn_(ec);
+        return S_OK;
+    }
+
+private:
+    ~EditSession() { DllRelease(); }
+    std::function<void(TfEditCookie)> fn_;
+};
+
+HRESULT RunEditSession(ITfContext* ctx, TfClientId id, DWORD flags, std::function<void(TfEditCookie)> fn) {
+    if (!ctx) return E_INVALIDARG;
+    auto* session = new (std::nothrow) EditSession(std::move(fn));
+    if (!session) return E_OUTOFMEMORY;
+    HRESULT result = E_FAIL;
+    HRESULT hr = ctx->RequestEditSession(id, session, flags, &result);
+    session->Release();
+    return FAILED(hr) ? hr : result;
+}
+
+// COM-less activation: msctf.dll (already loaded) creates the category manager.
+TfGuidAtom RegisterAtom(const GUID& guid) {
+    using CreateFn = HRESULT(WINAPI*)(ITfCategoryMgr**);
+    HMODULE msctf = GetModuleHandleW(L"msctf.dll");
+    if (!msctf) return TF_INVALID_GUIDATOM;
+    auto create = reinterpret_cast<CreateFn>(reinterpret_cast<void*>(GetProcAddress(msctf, "TF_CreateCategoryMgr")));
+    ComPtr<ITfCategoryMgr> mgr;
+    if (!create || FAILED(create(&mgr)) || !mgr) return TF_INVALID_GUIDATOM;
+    TfGuidAtom atom = TF_INVALID_GUIDATOM;
+    if (FAILED(mgr->RegisterGUID(guid, &atom))) return TF_INVALID_GUIDATOM;
+    return atom;
+}
+
+void SetSelection(TfEditCookie ec, ITfContext* ctx, ITfRange* range) {
+    TF_SELECTION sel{};
+    sel.range = range;
+    sel.style.ase = TF_AE_NONE;
+    sel.style.fInterimChar = FALSE;
+    ctx->SetSelection(ec, 1, &sel);
+}
+
+void ClearAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* range) {
+    ComPtr<ITfProperty> prop;
+    if (SUCCEEDED(ctx->GetProperty(GUID_PROP_ATTRIBUTE, &prop)) && prop) prop->Clear(ec, range);
+}
+
+DWORD ReadCompartmentOf(IUnknown* owner, const GUID& guid, DWORD fallback) {
+    ComPtr<ITfCompartmentMgr> mgr;
+    ComPtr<ITfCompartment> compartment;
+    if (!owner || FAILED(owner->QueryInterface(IID_PPV_ARGS(&mgr))) || FAILED(mgr->GetCompartment(guid, &compartment)))
+        return fallback;
+    VARIANT v;
+    VariantInit(&v);
+    if (compartment->GetValue(&v) != S_OK) return fallback;
+    const DWORD value = v.vt == VT_I4 ? DWORD(v.lVal) : fallback;
+    VariantClear(&v);
+    return value;
+}
+
+bool IsReleaseRelevant(uint32_t keysym) {
+    // Releases matter only for Shift / Ctrl, which toggle 中/英 when tapped alone.
+    return keysym == k::Shift_L || keysym == k::Shift_R || keysym == k::Control_L || keysym == k::Control_R;
+}
+}  // namespace
+
+TextService::TextService() { DllAddRef(); }
+TextService::~TextService() { DllRelease(); }
+
+STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppv) {
+    if (!ppv) return E_POINTER;
+    *ppv = nullptr;
+    if (riid == IID_IUnknown || riid == __uuidof(ITfTextInputProcessor) || riid == __uuidof(ITfTextInputProcessorEx))
+        *ppv = static_cast<ITfTextInputProcessorEx*>(this);
+    else if (riid == __uuidof(ITfThreadMgrEventSink))
+        *ppv = static_cast<ITfThreadMgrEventSink*>(this);
+    else if (riid == __uuidof(ITfThreadFocusSink))
+        *ppv = static_cast<ITfThreadFocusSink*>(this);
+    else if (riid == __uuidof(ITfKeyEventSink))
+        *ppv = static_cast<ITfKeyEventSink*>(this);
+    else if (riid == __uuidof(ITfCompositionSink))
+        *ppv = static_cast<ITfCompositionSink*>(this);
+    else if (riid == __uuidof(ITfTextLayoutSink))
+        *ppv = static_cast<ITfTextLayoutSink*>(this);
+    else if (riid == __uuidof(ITfCompartmentEventSink))
+        *ppv = static_cast<ITfCompartmentEventSink*>(this);
+    else if (riid == __uuidof(ITfDisplayAttributeProvider))
+        *ppv = static_cast<ITfDisplayAttributeProvider*>(this);
+    if (!*ppv) return E_NOINTERFACE;
+    AddRef();
+    return S_OK;
+}
+
+// ---------------------------------------------------------------- activation
+
+STDMETHODIMP TextService::Activate(ITfThreadMgr* tm, TfClientId id) { return ActivateEx(tm, id, 0); }
+
+STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* tm, TfClientId id, DWORD) {
+    if (!tm) return E_INVALIDARG;
+    threadMgr_ = tm;
+    clientId_ = id;
+
+    ComPtr<ITfSource> source;
+    if (SUCCEEDED(tm->QueryInterface(IID_PPV_ARGS(&source)))) {
+        source->AdviseSink(__uuidof(ITfThreadMgrEventSink), static_cast<ITfThreadMgrEventSink*>(this), &threadMgrCookie_);
+        source->AdviseSink(__uuidof(ITfThreadFocusSink), static_cast<ITfThreadFocusSink*>(this), &threadFocusCookie_);
+    }
+    ComPtr<ITfKeystrokeMgr> keys;
+    if (SUCCEEDED(tm->QueryInterface(IID_PPV_ARGS(&keys))))
+        keySinkAdvised_ = SUCCEEDED(keys->AdviseKeyEventSink(id, static_cast<ITfKeyEventSink*>(this), TRUE));
+
+    AdviseCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, openCloseCookie_);
+    AdviseCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, conversionCookie_);
+    WriteCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
+
+    inputAtom_ = RegisterAtom(kDisplayAttrInput);
+    CreateRefreshWindow();
+
+    langBar_ = new (std::nothrow) LangBarButton(this);
+    ComPtr<ITfLangBarItemMgr> items;
+    if (langBar_ && SUCCEEDED(tm->QueryInterface(IID_PPV_ARGS(&items)))) items->AddItem(langBar_);
+
+    ComPtr<ITfDocumentMgr> focus;
+    if (SUCCEEDED(tm->GetFocus(&focus)) && focus) FocusIn();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::Deactivate() {
+    if (composition_ && compositionContext_) {
+        ComPtr<ITfTextInputProcessorEx> self(this);
+        ComPtr<ITfContext> ctx = compositionContext_;
+        RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READWRITE,
+                       [this, self](TfEditCookie ec) { EndComposition(ec, true); });
+    }
+    composition_.Reset();
+    compositionContext_.Reset();
+    UnadviseLayout();
+    if (composing_) {
+        proto::Response r;
+        pipe_.Call(proto::Command::ClearComposition, r);
+        composing_ = false;
+    }
+    FocusOut();
+    pipe_.Close();
+    pending_ = PendingKey();
+
+    if (langBar_) {
+        ComPtr<ITfLangBarItemMgr> items;
+        if (threadMgr_ && SUCCEEDED(threadMgr_->QueryInterface(IID_PPV_ARGS(&items)))) items->RemoveItem(langBar_);
+        langBar_->Detach();
+        langBar_->Release();
+        langBar_ = nullptr;
+    }
+    if (threadMgr_) {
+        ComPtr<ITfKeystrokeMgr> keys;
+        if (keySinkAdvised_ && SUCCEEDED(threadMgr_->QueryInterface(IID_PPV_ARGS(&keys))))
+            keys->UnadviseKeyEventSink(clientId_);
+        keySinkAdvised_ = false;
+        ComPtr<ITfSource> source;
+        if (SUCCEEDED(threadMgr_->QueryInterface(IID_PPV_ARGS(&source)))) {
+            if (threadMgrCookie_ != TF_INVALID_COOKIE) source->UnadviseSink(threadMgrCookie_);
+            if (threadFocusCookie_ != TF_INVALID_COOKIE) source->UnadviseSink(threadFocusCookie_);
+        }
+        threadMgrCookie_ = threadFocusCookie_ = TF_INVALID_COOKIE;
+        UnadviseCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, openCloseCookie_);
+        UnadviseCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, conversionCookie_);
+    }
+    if (refreshWindow_) DestroyWindow(refreshWindow_);
+    refreshWindow_ = nullptr;
+    threadMgr_.Reset();
+    clientId_ = TF_CLIENTID_NULL;
+    return S_OK;
+}
+
+// ---------------------------------------------------------------- focus
+
+STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) {
+    if (focus) FocusIn();
+    else FocusOut();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnSetThreadFocus() {
+    ComPtr<ITfDocumentMgr> focus;
+    if (threadMgr_ && SUCCEEDED(threadMgr_->GetFocus(&focus)) && focus) FocusIn();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnKillThreadFocus() {
+    FocusOut();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnSetFocus(BOOL) { return S_OK; }
+
+void TextService::FocusIn() {
+    proto::Response r;
+    const uint32_t refresh = uint32_t(reinterpret_cast<uintptr_t>(refreshWindow_));
+    if (!pipe_.Call(proto::Command::FocusIn, r, refresh)) return;
+    SetAscii(r.asciiMode());
+    if (r.composing() && !composition_) {
+        // Rime still holds input from before, but the document no longer shows it.
+        proto::Response cleared;
+        pipe_.Call(proto::Command::ClearComposition, cleared);
+        composing_ = false;
+    } else {
+        composing_ = r.composing();
+    }
+    if (!r.commit.empty()) {
+        if (auto ctx = FocusContext()) {
+            r.flags &= ~uint32_t(proto::kComposing);
+            RequestApply(ctx.Get(), r);
+        }
+    } else if (composition_ && compositionContext_) {
+        RequestCaret(compositionContext_.Get());
+    }
+}
+
+void TextService::FocusOut() {
+    if (!pipe_.Connected()) return;
+    proto::Response r;
+    pipe_.Call(proto::Command::FocusOut, r);
+}
+
+ComPtr<ITfContext> TextService::FocusContext() {
+    ComPtr<ITfDocumentMgr> doc;
+    ComPtr<ITfContext> ctx;
+    if (threadMgr_ && SUCCEEDED(threadMgr_->GetFocus(&doc)) && doc) doc->GetTop(&ctx);
+    return ctx;
+}
+
+// ---------------------------------------------------------------- keys
+
+bool TextService::Enabled(ITfContext* ctx) {
+    if (!threadMgr_) return false;
+    if (ReadCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) == 0) return false;
+    if (ctx) {
+        // Password boxes and read-only views mark their context as disabled or empty.
+        if (ReadCompartmentOf(ctx, GUID_COMPARTMENT_KEYBOARD_DISABLED, 0)) return false;
+        if (ReadCompartmentOf(ctx, GUID_COMPARTMENT_EMPTYCONTEXT, 0)) return false;
+    }
+    return true;
+}
+
+bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
+    // TSF may ask "test" and then "do" for the same key: process it only once.
+    if (pending_.valid && pending_.vk == vk && pending_.lp == lp && pending_.up == up) return pending_.eaten;
+    pending_ = PendingKey();
+
+    const KeyInfo key = TranslateKey(vk, lp);
+    if (!key.keysym) return false;
+    if (up && !IsReleaseRelevant(key.keysym)) return false;
+    // Shortcuts such as Ctrl+C go straight to the application unless we're composing.
+    if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask))) return false;
+
+    PendingKey p;
+    p.valid = true;
+    p.up = up;
+    p.vk = vk;
+    p.lp = lp;
+    p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0));
+    p.eaten = p.ok && p.response.eaten();
+    pending_ = std::move(p);
+    return pending_.eaten;
+}
+
+void TextService::HandleKey(ITfContext* ctx, WPARAM vk, LPARAM lp, bool up, BOOL* eaten) {
+    *eaten = FALSE;
+    if (!Enabled(ctx)) {
+        pending_ = PendingKey();
+        return;
+    }
+    TestKey(vk, lp, up);
+    if (!pending_.valid) return;
+    PendingKey key = std::move(pending_);
+    pending_ = PendingKey();
+    *eaten = key.eaten;
+
+    if (!key.ok) {
+        // Server gone: drop a half-typed composition rather than leave it stuck.
+        if (composition_ && ctx) RequestApply(ctx, proto::Response());
+        composing_ = false;
+        return;
+    }
+    const proto::Response& r = key.response;
+    SetAscii(r.asciiMode());
+    const bool needsEdit = !r.commit.empty() || r.composing() || composing_ || composition_;
+    composing_ = r.composing();
+    if (needsEdit && ctx) RequestApply(ctx, r);
+}
+
+STDMETHODIMP TextService::OnTestKeyDown(ITfContext* ctx, WPARAM wp, LPARAM lp, BOOL* eaten) {
+    if (!eaten) return E_INVALIDARG;
+    *eaten = Enabled(ctx) && TestKey(wp, lp, false);
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnKeyDown(ITfContext* ctx, WPARAM wp, LPARAM lp, BOOL* eaten) {
+    if (!eaten) return E_INVALIDARG;
+    HandleKey(ctx, wp, lp, false, eaten);
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnTestKeyUp(ITfContext* ctx, WPARAM wp, LPARAM lp, BOOL* eaten) {
+    if (!eaten) return E_INVALIDARG;
+    *eaten = Enabled(ctx) && TestKey(wp, lp, true);
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnKeyUp(ITfContext* ctx, WPARAM wp, LPARAM lp, BOOL* eaten) {
+    if (!eaten) return E_INVALIDARG;
+    HandleKey(ctx, wp, lp, true, eaten);
+    return S_OK;
+}
+
+// ---------------------------------------------------------------- document edits
+
+void TextService::RequestApply(ITfContext* ctx, const proto::Response& r) {
+    ComPtr<ITfTextInputProcessorEx> self(this);
+    ComPtr<ITfContext> keep(ctx);
+    RunEditSession(ctx, clientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+                   [this, self, keep, r](TfEditCookie ec) { ApplyResponse(ec, keep.Get(), r); });
+}
+
+void TextService::RequestCaret(ITfContext* ctx) {
+    ComPtr<ITfTextInputProcessorEx> self(this);
+    ComPtr<ITfContext> keep(ctx);
+    RunEditSession(ctx, clientId_, TF_ES_ASYNCDONTCARE | TF_ES_READ,
+                   [this, self, keep](TfEditCookie ec) { ReportCaret(ec, keep.Get()); });
+}
+
+void TextService::ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::Response& r) {
+    if (composition_ && compositionContext_.Get() != ctx) {
+        // Focus moved to another document; that application ends the old composition.
+        composition_.Reset();
+        compositionContext_.Reset();
+        UnadviseLayout();
+    }
+    if (!r.commit.empty()) CommitText(ec, ctx, r.commit);
+    if (r.composing() && !r.preedit.empty()) ShowPreedit(ec, ctx, r.preedit, r.caret);
+    else if (composition_) EndComposition(ec, true);
+    if (r.composing()) ReportCaret(ec, ctx);
+}
+
+void TextService::CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstring& text) {
+    // Commit through a composition: some applications only accept IME text that way.
+    if (!composition_) {
+        ComPtr<ITfInsertAtSelection> insert;
+        ComPtr<ITfContextComposition> compose;
+        ComPtr<ITfRange> at;
+        ComPtr<ITfComposition> temp;
+        if (SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&insert))) &&
+            SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&compose))) &&
+            SUCCEEDED(insert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, nullptr, 0, &at)) && at &&
+            SUCCEEDED(compose->StartComposition(ec, at.Get(), static_cast<ITfCompositionSink*>(this), &temp)) && temp) {
+            ComPtr<ITfRange> range;
+            if (SUCCEEDED(temp->GetRange(&range))) {
+                range->SetText(ec, 0, text.c_str(), LONG(text.size()));
+                range->Collapse(ec, TF_ANCHOR_END);
+                SetSelection(ec, ctx, range.Get());
+            }
+            temp->EndComposition(ec);
+            return;
+        }
+        ComPtr<ITfRange> range;
+        if (insert && SUCCEEDED(insert->InsertTextAtSelection(ec, 0, text.c_str(), LONG(text.size()), &range)) && range) {
+            range->Collapse(ec, TF_ANCHOR_END);
+            SetSelection(ec, ctx, range.Get());
+        }
+        return;
+    }
+    ComPtr<ITfRange> range;
+    if (SUCCEEDED(composition_->GetRange(&range))) {
+        ClearAttribute(ec, ctx, range.Get());
+        range->SetText(ec, 0, text.c_str(), LONG(text.size()));
+        range->Collapse(ec, TF_ANCHOR_END);
+        SetSelection(ec, ctx, range.Get());
+    }
+    composition_->EndComposition(ec);
+    composition_.Reset();
+    compositionContext_.Reset();
+    UnadviseLayout();
+}
+
+void TextService::ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstring& preedit, uint32_t caret) {
+    if (!composition_) {
+        ComPtr<ITfInsertAtSelection> insert;
+        ComPtr<ITfContextComposition> compose;
+        ComPtr<ITfRange> at;
+        if (FAILED(ctx->QueryInterface(IID_PPV_ARGS(&insert))) || FAILED(ctx->QueryInterface(IID_PPV_ARGS(&compose))))
+            return;
+        if (FAILED(insert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, nullptr, 0, &at)) || !at) return;
+        ComPtr<ITfComposition> started;
+        if (FAILED(compose->StartComposition(ec, at.Get(), static_cast<ITfCompositionSink*>(this), &started)) || !started)
+            return;   // the candidate window still works without inline text
+        composition_ = started;
+        compositionContext_ = ctx;
+        AdviseLayout(ctx);
+    }
+    ComPtr<ITfRange> range;
+    if (FAILED(composition_->GetRange(&range))) return;
+    range->SetText(ec, TF_ST_CORRECTION, preedit.c_str(), LONG(preedit.size()));
+    SetInputAttribute(ec, ctx, range.Get());
+
+    ComPtr<ITfRange> cursor;
+    if (FAILED(range->Clone(&cursor))) return;
+    cursor->Collapse(ec, TF_ANCHOR_START);
+    const LONG pos = LONG(std::min<size_t>(caret, preedit.size()));
+    LONG moved = 0;
+    cursor->ShiftEnd(ec, pos, &moved, nullptr);
+    cursor->ShiftStart(ec, pos, &moved, nullptr);
+    SetSelection(ec, ctx, cursor.Get());
+}
+
+void TextService::EndComposition(TfEditCookie ec, bool clearText) {
+    if (!composition_) return;
+    ComPtr<ITfRange> range;
+    if (SUCCEEDED(composition_->GetRange(&range)) && compositionContext_) {
+        ClearAttribute(ec, compositionContext_.Get(), range.Get());
+        if (clearText) range->SetText(ec, 0, L"", 0);
+    }
+    composition_->EndComposition(ec);
+    composition_.Reset();
+    compositionContext_.Reset();
+    UnadviseLayout();
+}
+
+void TextService::SetInputAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* range) {
+    if (inputAtom_ == TF_INVALID_GUIDATOM) return;
+    ComPtr<ITfProperty> prop;
+    if (FAILED(ctx->GetProperty(GUID_PROP_ATTRIBUTE, &prop)) || !prop) return;
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_I4;
+    v.lVal = LONG(inputAtom_);
+    prop->SetValue(ec, range, &v);
+}
+
+void TextService::ReportCaret(TfEditCookie ec, ITfContext* ctx) {
+    ComPtr<ITfRange> range;
+    if (composition_ && compositionContext_.Get() == ctx) {
+        // The first character of the composition: candidates line up under it.
+        ComPtr<ITfRange> whole;
+        if (SUCCEEDED(composition_->GetRange(&whole)) && SUCCEEDED(whole->Clone(&range))) {
+            range->Collapse(ec, TF_ANCHOR_START);
+            LONG moved = 0;
+            range->ShiftEnd(ec, 1, &moved, nullptr);
+        }
+    } else {
+        TF_SELECTION sel{};
+        ULONG fetched = 0;
+        if (SUCCEEDED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) && fetched && sel.range)
+            range.Attach(sel.range);
+    }
+    if (!range) return;
+    ComPtr<ITfContextView> view;
+    if (FAILED(ctx->GetActiveView(&view)) || !view) return;
+    RECT rc{};
+    BOOL clipped = FALSE;
+    // TS_E_NOLAYOUT: the application hasn't laid out the text yet; OnLayoutChange follows.
+    if (view->GetTextExt(ec, range.Get(), &rc, &clipped) != S_OK) return;
+    if (rc.left == 0 && rc.top == 0 && rc.right == 0 && rc.bottom == 0) return;
+
+    // DPI-unaware applications report logical coordinates; the server works in physical pixels.
+    HWND hwnd = nullptr;
+    if (FAILED(view->GetWnd(&hwnd)) || !hwnd) hwnd = GetFocus();
+    if (hwnd) {
+        POINT a{rc.left, rc.top}, b{rc.right, rc.bottom};
+        if (LogicalToPhysicalPointForPerMonitorDPI(hwnd, &a) && LogicalToPhysicalPointForPerMonitorDPI(hwnd, &b))
+            rc = RECT{a.x, a.y, b.x, b.y};
+    }
+    proto::Response ignored;
+    pipe_.Call(proto::Command::SetCaretRect, ignored, 0, 0, &rc);
+}
+
+STDMETHODIMP TextService::OnLayoutChange(ITfContext* ctx, TfLayoutCode code, ITfContextView*) {
+    if (code == TF_LC_CHANGE && composition_ && ctx == compositionContext_.Get()) RequestCaret(ctx);
+    return S_OK;
+}
+
+void TextService::AdviseLayout(ITfContext* ctx) {
+    if (layoutContext_.Get() == ctx) return;
+    UnadviseLayout();
+    ComPtr<ITfSource> source;
+    if (SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&source))) &&
+        SUCCEEDED(source->AdviseSink(__uuidof(ITfTextLayoutSink), static_cast<ITfTextLayoutSink*>(this), &layoutCookie_)))
+        layoutContext_ = ctx;
+}
+
+void TextService::UnadviseLayout() {
+    if (layoutContext_ && layoutCookie_ != TF_INVALID_COOKIE) {
+        ComPtr<ITfSource> source;
+        if (SUCCEEDED(layoutContext_->QueryInterface(IID_PPV_ARGS(&source)))) source->UnadviseSink(layoutCookie_);
+    }
+    layoutContext_.Reset();
+    layoutCookie_ = TF_INVALID_COOKIE;
+}
+
+STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* composition) {
+    if (composition_ && composition == composition_.Get()) {
+        // The application ended it (click elsewhere, focus change): keep the text, drop the underline.
+        ComPtr<ITfRange> range;
+        if (compositionContext_ && SUCCEEDED(composition_->GetRange(&range)))
+            ClearAttribute(ec, compositionContext_.Get(), range.Get());
+        composition_.Reset();
+        compositionContext_.Reset();
+        UnadviseLayout();
+    }
+    if (composing_) {
+        proto::Response r;
+        pipe_.Call(proto::Command::ClearComposition, r);
+        composing_ = false;
+    }
+    return S_OK;
+}
+
+// ---------------------------------------------------------------- 中/英
+
+void TextService::SetAscii(bool ascii) {
+    ascii_ = ascii;
+    if (langBar_) langBar_->SetAscii(ascii);
+    const DWORD mode = ascii ? TF_CONVERSIONMODE_ALPHANUMERIC : TF_CONVERSIONMODE_NATIVE;
+    if (ReadCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION) != mode) {
+        updatingConversion_ = true;
+        WriteCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, mode);
+        updatingConversion_ = false;
+    }
+}
+
+void TextService::ToggleAsciiMode() {
+    proto::Response r;
+    if (!pipe_.Call(proto::Command::SetAsciiMode, r, ascii_ ? 0 : 1)) return;
+    SetAscii(r.asciiMode());
+    if (!r.commit.empty() || r.composing() != composing_) {
+        composing_ = r.composing();
+        ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
+        if (ctx) RequestApply(ctx.Get(), r);
+    }
+}
+
+void TextService::OpenSettings() {
+    proto::Response r;
+    pipe_.Call(proto::Command::OpenSettings, r);
+}
+
+void TextService::Redeploy() {
+    proto::Response r;
+    pipe_.Call(proto::Command::Deploy, r);
+}
+
+STDMETHODIMP TextService::OnChange(REFGUID guid) {
+    if (guid == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
+        if (ReadCompartment(guid) == 0 && (composing_ || composition_)) {
+            proto::Response r;
+            pipe_.Call(proto::Command::ClearComposition, r);
+            composing_ = false;
+            if (compositionContext_) RequestApply(compositionContext_.Get(), proto::Response());
+        }
+    } else if (guid == GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION && !updatingConversion_) {
+        // An application (or the touch keyboard) asked for a different input mode.
+        const DWORD mode = ReadCompartment(guid);
+        if (mode == DWORD(-1)) return S_OK;
+        const bool ascii = !(mode & TF_CONVERSIONMODE_NATIVE);
+        if (ascii != ascii_) {
+            proto::Response r;
+            if (pipe_.Call(proto::Command::SetAsciiMode, r, ascii ? 1 : 0)) {
+                ascii_ = r.asciiMode();
+                if (langBar_) langBar_->SetAscii(ascii_);
+            }
+        }
+    }
+    return S_OK;
+}
+
+DWORD TextService::ReadCompartment(const GUID& guid) {
+    return ReadCompartmentOf(threadMgr_.Get(), guid, DWORD(-1));
+}
+
+void TextService::WriteCompartment(const GUID& guid, DWORD value) {
+    ComPtr<ITfCompartmentMgr> mgr;
+    ComPtr<ITfCompartment> compartment;
+    if (!threadMgr_ || FAILED(threadMgr_->QueryInterface(IID_PPV_ARGS(&mgr))) ||
+        FAILED(mgr->GetCompartment(guid, &compartment)))
+        return;
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_I4;
+    v.lVal = LONG(value);
+    compartment->SetValue(clientId_, &v);
+}
+
+bool TextService::AdviseCompartment(const GUID& guid, DWORD& cookie) {
+    ComPtr<ITfCompartmentMgr> mgr;
+    ComPtr<ITfCompartment> compartment;
+    ComPtr<ITfSource> source;
+    if (!threadMgr_ || FAILED(threadMgr_->QueryInterface(IID_PPV_ARGS(&mgr))) ||
+        FAILED(mgr->GetCompartment(guid, &compartment)) || FAILED(compartment->QueryInterface(IID_PPV_ARGS(&source))))
+        return false;
+    return SUCCEEDED(source->AdviseSink(__uuidof(ITfCompartmentEventSink), static_cast<ITfCompartmentEventSink*>(this),
+                                        &cookie));
+}
+
+void TextService::UnadviseCompartment(const GUID& guid, DWORD& cookie) {
+    if (cookie == TF_INVALID_COOKIE) return;
+    ComPtr<ITfCompartmentMgr> mgr;
+    ComPtr<ITfCompartment> compartment;
+    ComPtr<ITfSource> source;
+    if (threadMgr_ && SUCCEEDED(threadMgr_->QueryInterface(IID_PPV_ARGS(&mgr))) &&
+        SUCCEEDED(mgr->GetCompartment(guid, &compartment)) && SUCCEEDED(compartment->QueryInterface(IID_PPV_ARGS(&source))))
+        source->UnadviseSink(cookie);
+    cookie = TF_INVALID_COOKIE;
+}
+
+// ---------------------------------------------------------------- display attributes
+
+STDMETHODIMP TextService::EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo** out) {
+    if (!out) return E_INVALIDARG;
+    *out = new (std::nothrow) EnumDisplayAttributeInfo();
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+STDMETHODIMP TextService::GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo** out) {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    if (guid != kDisplayAttrInput) return E_INVALIDARG;
+    *out = new (std::nothrow) DisplayAttributeInfo();
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+// ---------------------------------------------------------------- refresh window
+
+void TextService::CreateRefreshWindow() {
+    refreshMessage_ = RegisterWindowMessageW(proto::kRefreshMessage);
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = RefreshProc;
+    wc.hInstance = g_module;
+    wc.lpszClassName = kRefreshClass;
+    RegisterClassExW(&wc);   // fails harmlessly when another thread registered it
+    refreshWindow_ = CreateWindowExW(0, kRefreshClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, g_module, nullptr);
+    if (!refreshWindow_) return;
+    SetWindowLongPtrW(refreshWindow_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    // Elevated applications must still accept the refresh from the (non-elevated) server.
+    ChangeWindowMessageFilterEx(refreshWindow_, refreshMessage_, MSGFLT_ALLOW, nullptr);
+}
+
+LRESULT CALLBACK TextService::RefreshProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* self = reinterpret_cast<TextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self && msg == self->refreshMessage_ && msg != 0) {
+        self->OnRefresh();
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void TextService::OnRefresh() {
+    proto::Response r;
+    if (!pipe_.Call(proto::Command::Fetch, r)) return;
+    SetAscii(r.asciiMode());
+    composing_ = r.composing();
+    ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
+    if (ctx) RequestApply(ctx.Get(), r);
+}
+
+void UnregisterRefreshClass() { UnregisterClassW(kRefreshClass, g_module); }
+
+}  // namespace ayime::tsf

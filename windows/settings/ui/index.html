@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self' https://userfonts.ayime.local; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>月影输入法 设置</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#181C48"/><stop offset="1" stop-color="#583EAA"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.4">
+      <stop offset="0" stop-color="#968CE6" stop-opacity="0.55"/><stop offset="1" stop-color="#968CE6" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="crescent"><rect width="100" height="100" fill="#fff"/><circle cx="60.5" cy="34.5" r="23" fill="#000"/></mask>
+  </defs>
+  <symbol id="app-icon" viewBox="0 0 100 100">
+    <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#night)"/>
+    <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#glow)"/>
+    <circle cx="50" cy="42" r="25" fill="#FFF4D6" mask="url(#crescent)"/>
+    <rect x="35" y="76.5" width="30" height="2.2" rx="1.1" fill="#FFEEC8" opacity=".8"/>
+    <rect x="40" y="82.7" width="20" height="2.2" rx="1.1" fill="#FFEEC8" opacity=".6"/>
+    <rect x="44.5" y="88.9" width="11" height="2.2" rx="1.1" fill="#FFEEC8" opacity=".42"/>
+  </symbol>
+</svg>
+
+<div class="app" id="app">
+  <nav class="sidebar">
+    <div class="identity">
+      <svg class="icon"><use href="#app-icon"/></svg>
+      <div><div class="name">月影输入法</div><div class="sub" id="side-version">AY-IME</div></div>
+    </div>
+    <button class="nav active" data-page="general">
+      <span class="glyph" style="background:#8E8E93"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></span>通用
+    </button>
+    <button class="nav" data-page="appearance">
+      <span class="glyph" style="background:#AF52DE"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6h1.9A4.9 4.9 0 0 0 21 10.7C21 6.4 17 3 12 3Zm-5.5 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg></span>外观
+    </button>
+    <button class="nav" data-page="input">
+      <span class="glyph" style="background:#007AFF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></span>输入
+    </button>
+    <button class="nav" data-page="keys">
+      <span class="glyph" style="background:#FF9500"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6Z"/></svg></span>按键
+    </button>
+    <button class="nav" data-page="dictionary">
+      <span class="glyph" style="background:#34C759"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h6"/></svg></span>词库
+    </button>
+    <button class="nav" data-page="about">
+      <span class="glyph" style="background:#5E51D9"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></span>关于
+    </button>
+    <div class="spacer"></div>
+    <div class="foot">修改会自动保存并立即生效</div>
+  </nav>
+
+  <main class="content">
+    <!-- ============================================================ 通用 -->
+    <section class="page active" id="page-general">
+      <h1>通用</h1>
+      <p class="lede">月影输入法使用万象拼音词库，全拼输入。</p>
+
+      <div class="group">
+        <div class="card status-card">
+          <span class="dot" id="engine-dot"></span>
+          <div class="text">
+            <div class="title" id="engine-title">正在运行</div>
+            <div class="detail" id="engine-detail">输入法引擎已在后台就绪。</div>
+          </div>
+          <button class="button" id="engine-start" hidden>启动</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">开始使用</div>
+        <div class="card">
+          <div class="row">
+            <div class="text">
+              <div class="title">添加到系统</div>
+              <div class="detail">在「语言和区域」中，为「中文(简体，中国)」添加键盘「月影输入法」。</div>
+            </div>
+            <button class="button" data-open="inputSettings">打开语言设置</button>
+          </div>
+          <div class="row">
+            <div class="text">
+              <div class="title">切换输入法</div>
+              <div class="detail">按 <span class="kbd">Win</span> + <span class="kbd">空格</span> 在输入法之间切换。</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="text">
+              <div class="title">中 / 英切换</div>
+              <div class="detail">单击所选按键在中文与英文之间切换，任务栏会显示当前状态。</div>
+            </div>
+            <div class="segmented" data-bind="windows.toggleKey">
+              <button data-value="shift">Shift</button><button data-value="ctrl">Ctrl</button><button data-value="none">不使用</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ 外观 -->
+    <section class="page" id="page-appearance">
+      <h1>外观</h1>
+      <p class="lede">候选窗遵循 Apple 设计风格，所有修改实时预览。</p>
+
+      <div class="group">
+        <div class="preview-stage">
+          <div>
+            <div class="preview-doc">今晚的<span class="typed" id="preview-typed">yue ying</span></div>
+            <div class="candidates" id="preview">
+              <div class="pinyin" id="preview-pinyin">yue ying</div>
+              <div class="list" id="preview-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">颜色</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">外观</div></div>
+            <div class="segmented" data-bind="appearance.theme">
+              <button data-value="system">跟随系统</button><button data-value="light">浅色</button><button data-value="dark">深色</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">强调色</div><div class="detail">「跟随系统」使用 Windows 的主题色。</div></div>
+            <div class="swatches" id="accents"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">候选窗</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">排列方向</div></div>
+            <div class="segmented" data-bind="windows.candidateLayout">
+              <button data-value="horizontal">横排</button><button data-value="vertical">竖排</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">候选数量</div></div>
+            <div class="segmented" data-bind="appearance.candidateCount" data-type="number">
+              <button data-value="3">3</button><button data-value="4">4</button><button data-value="5">5</button><button data-value="6">6</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">圆角</div></div>
+            <div class="slider"><input type="range" min="0" max="16" step="1" data-bind="windows.cornerRadius"><span class="value"></span></div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">显示拼音</div><div class="detail">在候选上方显示正在输入的拼音。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="appearance.showPinyin"><span class="track"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">文字</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">字体</div></div>
+            <div class="select"><select id="font-select"></select></div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">字号</div></div>
+            <div class="slider"><input type="range" min="12" max="28" step="1" data-bind="windows.fontSize"><span class="value"></span></div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">字重</div></div>
+            <div class="segmented" data-bind="appearance.fontWeight" data-type="number">
+              <button data-value="300">细</button><button data-value="400">常规</button><button data-value="500">中等</button><button data-value="700">粗</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">导入的字体</div>
+        <div class="card font-list" id="user-fonts"></div>
+        <div class="footer"><button class="button" id="import-font">导入字体…</button>&nbsp; 支持 .ttf、.otf、.ttc，导入后可在上方选择。</div>
+      </div>
+    </section>
+
+    <!-- ============================================================ 输入 -->
+    <section class="page" id="page-input">
+      <h1>输入</h1>
+      <p class="lede">模糊音让发音相近的拼音互相匹配，例如输入 si 也能打出「是」。</p>
+
+      <div class="group">
+        <div class="header">声母</div>
+        <div class="card">
+          <div class="row"><div class="text"><div class="title">z = zh</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.zh_z"><span class="track"></span></label></div>
+          <div class="row"><div class="text"><div class="title">c = ch</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.ch_c"><span class="track"></span></label></div>
+          <div class="row"><div class="text"><div class="title">s = sh</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.sh_s"><span class="track"></span></label></div>
+          <div class="row"><div class="text"><div class="title">n = l</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.n_l"><span class="track"></span></label></div>
+          <div class="row"><div class="text"><div class="title">f = h</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.f_h"><span class="track"></span></label></div>
+          <div class="row"><div class="text"><div class="title">r = l</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.r_l"><span class="track"></span></label></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">韵母</div>
+        <div class="card">
+          <div class="row"><div class="text"><div class="title">an = ang</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.an_ang"><span class="track"></span></label></div>
+          <div class="row"><div class="text"><div class="title">en = eng</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.en_eng"><span class="track"></span></label></div>
+          <div class="row"><div class="text"><div class="title">in = ing</div></div><label class="switch"><input type="checkbox" data-bind="input.fuzzy.in_ing"><span class="track"></span></label></div>
+        </div>
+        <div class="footer">修改后词库会在后台重新整理，期间可以照常打字。</div>
+      </div>
+
+      <div class="group">
+        <div class="header">选词</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">空格上屏首选</div><div class="detail">按空格输入第一个候选。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="input.spaceSelectsFirst"><span class="track"></span></label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ 按键 -->
+    <section class="page" id="page-keys">
+      <h1>按键</h1>
+      <p class="lede">翻页与快速选词的快捷键。数字键 1–6 始终可以选择对应候选。</p>
+
+      <div class="group">
+        <div class="header">翻页</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">减号与等号</div><div class="detail"><span class="kbd">-</span> 上一页　<span class="kbd">=</span> 下一页</div></div>
+            <label class="switch"><input type="checkbox" id="page-minus"><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">逗号与句号</div><div class="detail"><span class="kbd">,</span> 上一页　<span class="kbd">.</span> 下一页（仅在有候选时）</div></div>
+            <label class="switch"><input type="checkbox" id="page-comma"><span class="track"></span></label>
+          </div>
+        </div>
+        <div class="footer"><span class="kbd">PgUp</span> <span class="kbd">PgDn</span> 与方向键也可以翻页。</div>
+      </div>
+
+      <div class="group">
+        <div class="header">快速选词</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">第二、三候选</div><div class="detail">用分号与引号直接选择第二、第三个候选。</div></div>
+            <div class="segmented" data-bind="windows.selectKeys">
+              <button data-value="none">不使用</button><button data-value="semicolon_quote">；与 ＇</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ 词库 -->
+    <section class="page" id="page-dictionary">
+      <h1>词库</h1>
+      <p class="lede">每日热词来自搜狗细胞词库，在后台静默更新，无需重新安装。</p>
+
+      <div class="group">
+        <div class="header">每日热词</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">自动更新</div><div class="detail">每 6 小时检查一次，有新词时自动加入。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="hotwords.autoUpdate"><span class="track"></span></label>
+          </div>
+          <div class="row"><div class="text"><div class="title">热词版本</div></div><span class="value" id="hot-version">—</span></div>
+          <div class="row"><div class="text"><div class="title">上次检查</div></div><span class="value" id="hot-checked">—</span></div>
+          <div class="row"><div class="text"></div><button class="button" id="hot-check">立即检查更新</button></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">词库</div>
+        <div class="card">
+          <div class="row"><div class="text"><div class="title">词库版本</div></div><span class="value" id="data-version">—</span></div>
+          <div class="row"><div class="text"><div class="title">上次整理</div></div><span class="value" id="deploy-time">—</span></div>
+          <div class="row">
+            <div class="text"><div class="title">重新部署</div><div class="detail">遇到异常时可手动重新整理词库。</div></div>
+            <button class="button" id="deploy">重新部署</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">个人词库</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">用户文件夹</div><div class="detail">你的用词习惯保存在这里，卸载时不会删除。</div></div>
+            <button class="button" data-open="userFolder">打开</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ 关于 -->
+    <section class="page" id="page-about">
+      <div class="about-hero">
+        <svg class="icon"><use href="#app-icon"/></svg>
+        <h2>月影输入法</h2>
+        <p id="about-version">AY-IME</p>
+      </div>
+
+      <div class="group">
+        <div class="card">
+          <div class="row link" data-url="https://github.com/AtlanYuey/AY-IME"><div class="text"><div class="title">项目主页</div></div><span class="chevron">›</span></div>
+          <div class="row link" data-url="https://github.com/AtlanYuey/AY-IME/issues"><div class="text"><div class="title">问题反馈</div></div><span class="chevron">›</span></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">开源许可</div>
+        <div class="card">
+          <div class="row link" data-doc="../legal/LICENSE.txt" data-doc-title="月影输入法 · MIT 许可证"><div class="text"><div class="title">月影输入法</div><div class="detail">MIT License</div></div><span class="chevron">›</span></div>
+          <div class="row link" data-doc="../legal/THIRD_PARTY_NOTICES.md" data-doc-title="第三方组件"><div class="text"><div class="title">第三方组件</div><div class="detail">librime、万象拼音、HarmonyOS Sans 等</div></div><span class="chevron">›</span></div>
+        </div>
+        <div class="footer">HarmonyOS Sans 字体版权归华为终端有限公司所有。</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="sheet-backdrop" id="sheet">
+  <div class="sheet">
+    <header><span id="sheet-title"></span><button class="button" id="sheet-close">完成</button></header>
+    <pre id="sheet-body"></pre>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

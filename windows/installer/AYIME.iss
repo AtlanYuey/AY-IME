@@ -78,12 +78,17 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Name: "{autoprograms}\月影输入法 设置"; Filename: "{app}\AYIMESettings.exe"; IconFilename: "{app}\ayime.ico"; Check: HasSettingsApp
 
 [Run]
+; LAN sync (off until the user turns it on): allowed on private networks, blocked on public ones.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AY-IME LAN sync"""; Flags: runhidden; StatusMsg: "正在设置局域网同步…"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=allow program=""{app}\AYIMEServer.exe"" protocol=TCP profile=private enable=yes"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=block program=""{app}\AYIMEServer.exe"" protocol=TCP profile=public enable=yes"; Flags: runhidden
 Filename: "{app}\AYIMEServer.exe"; Flags: nowait runasoriginaluser; StatusMsg: "正在启动月影输入法…"
 Filename: "{app}\AYIMESettings.exe"; Description: "打开月影输入法设置"; Flags: nowait postinstall runasoriginaluser skipifsilent skipifdoesntexist
 Filename: "ms-settings:regionlanguage"; Description: "打开「语言和区域」以添加输入法"; Flags: shellexec nowait postinstall runasoriginaluser skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\AYIMEServer.exe"; Parameters: "/quit"; Flags: runhidden waituntilterminated; RunOnceId: "StopServer"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AY-IME LAN sync"""; Flags: runhidden; RunOnceId: "FirewallRule"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\tsf"

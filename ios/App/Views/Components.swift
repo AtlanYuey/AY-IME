@@ -1,0 +1,103 @@
+import SwiftUI
+import UIKit
+
+/// Coloured rounded-square icon, as used in the Settings app.
+struct SettingsIcon: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 29, height: 29)
+            .background(color.gradient, in: .rect(cornerRadius: 7, style: .continuous))
+    }
+}
+
+struct SettingsRow: View {
+    let title: String
+    let symbol: String
+    let color: Color
+    var detail: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIcon(symbol: symbol, color: color)
+            Text(title)
+            Spacer()
+            if let detail {
+                Text(detail).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Live keyboard preview that follows the current settings.
+struct KeyboardPreview: View {
+    let settings: AYSettings
+    var layout: AYSettings.Layout? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var style: KeyboardStyle {
+        let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+        return KeyboardStyle.make(settings: settings, traits: traits, keyboardAppearance: nil)
+    }
+
+    var body: some View {
+        let style = self.style
+        PreviewRepresentable(settings: settings, style: style, layout: layout ?? settings.input.defaultLayout)
+            .frame(height: KeyboardRootView.barHeight + style.keysHeight(isLandscape: false))
+            .background(Color(style.previewBackground))
+            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            .animation(.smooth(duration: 0.25), value: settings.keyboard.heightScale)
+            .accessibilityLabel("键盘预览")
+    }
+}
+
+private struct PreviewRepresentable: UIViewRepresentable {
+    let settings: AYSettings
+    let style: KeyboardStyle
+    let layout: AYSettings.Layout
+
+    static let demo = RimeSnapshot(
+        preedit: "yue ying",
+        input: "yueying",
+        candidates: ["月影", "月影输入法", "越影", "月", "越", "约", "悦", "阅", "乐"].enumerated().map {
+            RimeCandidateItem(index: $0.offset, text: $0.element, comment: "")
+        },
+        highlighted: 0)
+
+    private func context() -> LayoutContext {
+        var c = LayoutContext()
+        c.t9 = layout == .t9
+        c.returnTitle = "确认"
+        return c
+    }
+
+    func makeUIView(context: Context) -> KeyboardRootView {
+        let view = KeyboardRootView(style: style, layout: KeyboardLayouts.make(self.context()))
+        let feedback = KeyFeedback()
+        feedback.configure(settings.keyboard, fullAccess: true)
+        context.coordinator.feedback = feedback
+        view.keys.onKeyDown = { model in feedback.keyDown(model) }
+        view.keys.calloutsEnabled = settings.keyboard.keyPopup
+        view.keys.sideList.setItems(T9Pinyin.choices(forDigits: "98"))
+        view.update(snapshot: Self.demo)
+        return view
+    }
+
+    func updateUIView(_ view: KeyboardRootView, context: Context) {
+        view.update(style: style, layout: KeyboardLayouts.make(self.context()), showPinyin: settings.appearance.showPinyin)
+        view.keys.calloutsEnabled = settings.keyboard.keyPopup
+        context.coordinator.feedback?.configure(settings.keyboard, fullAccess: true)
+        view.keys.sideList.setItems(T9Pinyin.choices(forDigits: "98"))
+        view.update(snapshot: Self.demo)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var feedback: KeyFeedback?
+    }
+}

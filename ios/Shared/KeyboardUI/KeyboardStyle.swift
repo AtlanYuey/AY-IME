@@ -45,6 +45,10 @@ struct KeyboardStyle: Equatable {
     var panelBackground: UIColor {
         isDark ? UIColor(white: 0.17, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)
     }
+    /// Approximates the system keyboard backdrop, for previews inside the app.
+    var previewBackground: UIColor {
+        isDark ? UIColor(white: 0.17, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
+    }
     var highlightFill: UIColor { accent.withAlphaComponent(isDark ? 0.28 : 0.14) }
 
     static func make(settings: AYSettings, traits: UITraitCollection, keyboardAppearance: UIKeyboardAppearance?) -> KeyboardStyle {

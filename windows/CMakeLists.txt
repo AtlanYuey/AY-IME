@@ -98,6 +98,9 @@ if(AYIME_BUILD_SERVER)
   # Types "nihao" into a running server (CI smoke test of the installed copy).
   add_executable(AYIMEPipeTest tests/PipeTest.cpp)
   target_link_libraries(AYIMEPipeTest PRIVATE advapi32 user32 gdi32)
+  # Types into Notepad through TSF with real key events and takes screenshots (CI).
+  add_executable(AYIMETypeTest tests/TypeTest.cpp)
+  target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32)
 endif()
 
 # ---------------------------------------------------------------- settings app

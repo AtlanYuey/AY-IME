@@ -156,7 +156,8 @@ jobs:
           New-Item -ItemType Directory -Force tests | Out-Null
           Copy-Item stage/AYIME.x86.dll, stage/AYIME.x64.dll, stage/AYIME.arm64x.dll tests/
           Copy-Item build/x64/Release/AYIMELoadTest.x64.exe, build/x86/Release/AYIMELoadTest.x86.exe, `
-                    build/arm64/Release/AYIMELoadTest.arm64.exe, build/x64/Release/AYIMEPipeTest.exe tests/
+                    build/arm64/Release/AYIMELoadTest.arm64.exe, build/x64/Release/AYIMEPipeTest.exe, `
+                    build/x64/Release/AYIMETypeTest.exe tests/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -279,6 +280,22 @@ jobs:
           if ($server -and $server.HasExited) { Write-Host "server exit code: $($server.ExitCode)" }
           if ($code -or -not $alive) { exit 1 }
 
+      - name: Type in Notepad
+        # Exploratory: real key events through TSF, with a screenshot after every step.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $tip = '0804:{EF5FF7C8-38F6-4EAC-8E1D-223132245FEA}{613ACB2B-0E8D-4C55-B276-7E02EBD15EBE}'
+          $list = New-WinUserLanguageList en-US
+          $list.Add('zh-CN')
+          $list[1].InputMethodTips.Clear()
+          $list[1].InputMethodTips.Add($tip)
+          Set-WinUserLanguageList $list -Force
+          Set-WinDefaultInputMethodOverride -InputTip $tip
+          Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips | Out-String | Write-Host
+          & tests/AYIMETypeTest.exe (Join-Path $PWD typing)
+          if ($LASTEXITCODE) { Write-Host '::warning::typing in Notepad did not produce 你好' }
+
       - name: Logs
         if: always()
         shell: pwsh
@@ -299,6 +316,7 @@ jobs:
           if (Test-Path $logs) { Copy-Item $logs collected/ -Recurse }
           if (Test-Path install.log) { Copy-Item install.log collected/ }
           Copy-Item candidate*.bmp collected/ -ErrorAction SilentlyContinue
+          if (Test-Path typing) { Copy-Item typing collected/ -Recurse }
 
       - uses: actions/upload-artifact@v7
         if: always()

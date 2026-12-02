@@ -53,3 +53,61 @@ jobs:
             ios/Vendor/CRime.xcframework.zip
             ios/Vendor/CRime.version.txt
           retention-days: 14
+
+  app:
+    name: App (unsigned IPA)
+    needs: librime
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: CRime.xcframework
+          path: ios/Vendor
+
+      - name: Unpack librime
+        run: |
+          cd ios/Vendor
+          ditto -x -k CRime.xcframework.zip .
+          ls CRime.xcframework
+
+      - name: Bundle Rime data
+        run: bash ios/scripts/prepare-data.sh
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen || true
+          cd ios && xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          cd ios
+          xcodebuild -project AYIME.xcodeproj -scheme AYIME \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee build.log | grep -E 'error:|warning: .*(Swift 6|concurrency)|\*\* BUILD' || true
+          grep -q '\*\* BUILD SUCCEEDED \*\*' build.log
+
+      - name: Show errors
+        if: failure()
+        run: grep -n -B2 -A6 'error:' ios/build.log | head -200 || true
+
+      - name: Package IPA
+        run: |
+          cd ios
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/AYIME.app Payload/
+          zip -qry AYIME-unsigned.ipa Payload
+          du -sh AYIME-unsigned.ipa Payload/AYIME.app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AYIME-unsigned-ipa
+          path: ios/AYIME-unsigned.ipa
+          retention-days: 14

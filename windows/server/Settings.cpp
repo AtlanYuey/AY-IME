@@ -1,0 +1,296 @@
+#include "Settings.h"
+
+#include <windows.h>
+#include <bcrypt.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <vector>
+
+#include "Json.h"
+
+namespace ayime {
+namespace fs = std::filesystem;
+
+fs::path Settings::Directory() {
+    PWSTR path = nullptr;
+    fs::path dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &path))) {
+        dir = fs::path(path) / L"AY-IME";
+        CoTaskMemFree(path);
+    }
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    return dir;
+}
+
+fs::path Settings::FilePath() { return Directory() / L"settings.json"; }
+
+static std::string ReadFile(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+Settings Settings::Load() {
+    Settings s;
+    json::Value root;
+    std::string text = ReadFile(FilePath());
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF) text.erase(0, 3);  // BOM
+    if (text.empty() || !json::Parse(text, root)) return s;
+
+    if (auto a = root.get("appearance")) {
+        if (auto v = a->get("theme")) s.theme = v->asString(s.theme);
+        if (auto v = a->get("fontFamily")) s.fontFamily = v->asString(s.fontFamily);
+        if (auto v = a->get("fontSize")) s.fontSize = v->asNumber(s.fontSize);
+        if (auto v = a->get("fontWeight")) s.fontWeight = int(v->asNumber(s.fontWeight));
+        if (auto v = a->get("candidateCount")) s.candidateCount = int(v->asNumber(s.candidateCount));
+        if (auto v = a->get("showPinyin")) s.showPinyin = v->asBool(s.showPinyin);
+        if (auto v = a->get("accent")) s.accent = v->asString(s.accent);
+    }
+    if (auto in = root.get("input")) {
+        if (auto f = in->get("fuzzy")) {
+            auto b = [&](const char* k, bool& field) { if (auto v = f->get(k)) field = v->asBool(field); };
+            b("zh_z", s.fuzzy_zh_z); b("ch_c", s.fuzzy_ch_c); b("sh_s", s.fuzzy_sh_s);
+            b("n_l", s.fuzzy_n_l); b("f_h", s.fuzzy_f_h); b("r_l", s.fuzzy_r_l);
+            b("an_ang", s.fuzzy_an_ang); b("en_eng", s.fuzzy_en_eng); b("in_ing", s.fuzzy_in_ing);
+        }
+        if (auto v = in->get("spaceSelectsFirst")) s.spaceSelectsFirst = v->asBool(s.spaceSelectsFirst);
+    }
+    if (auto h = root.get("hotwords")) {
+        if (auto v = h->get("autoUpdate")) s.hotwordsAutoUpdate = v->asBool(s.hotwordsAutoUpdate);
+    }
+    if (auto w = root.get("windows")) {
+        if (auto v = w->get("candidateLayout")) s.candidateLayout = v->asString(s.candidateLayout);
+        if (auto v = w->get("cornerRadius")) s.cornerRadius = int(v->asNumber(s.cornerRadius));
+        if (auto v = w->get("toggleKey")) s.toggleKey = v->asString(s.toggleKey);
+        if (auto v = w->get("pageKeys"); v && v->type == json::Value::Type::Array) {
+            s.pageMinusEqual = s.pageCommaPeriod = false;
+            for (auto& k : v->array) {
+                if (k.asString("") == "minus_equal") s.pageMinusEqual = true;
+                if (k.asString("") == "comma_period") s.pageCommaPeriod = true;
+            }
+        }
+        if (auto v = w->get("selectKeys")) s.selectKeys = v->asString(s.selectKeys);
+    }
+    return s.Sanitized();
+}
+
+Settings Settings::Sanitized() const {
+    Settings s = *this;
+    s.fontSize = std::clamp(s.fontSize, 10.0, 32.0);
+    s.fontWeight = std::clamp(s.fontWeight / 100 * 100, 100, 900);
+    s.candidateCount = std::clamp(s.candidateCount, 3, 6);
+    s.cornerRadius = std::clamp(s.cornerRadius, 0, 16);
+    if (s.theme != "light" && s.theme != "dark") s.theme = "system";
+    if (s.candidateLayout != "vertical") s.candidateLayout = "horizontal";
+    if (s.toggleKey != "ctrl" && s.toggleKey != "none") s.toggleKey = "shift";
+    if (s.selectKeys != "semicolon_quote") s.selectKeys = "none";
+    return s;
+}
+
+void Settings::Save() const {
+    // Keep keys we do not know about (e.g. iOS-only ones) by editing the parsed tree.
+    json::Value root;
+    std::string text = ReadFile(FilePath());
+    if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) {
+        root = json::Value();
+        root.type = json::Value::Type::Object;
+    }
+    auto obj = [](json::Value& parent, const char* key) -> json::Value& {
+        json::Value& v = parent.object[key];
+        if (v.type != json::Value::Type::Object) { v = json::Value(); v.type = json::Value::Type::Object; }
+        return v;
+    };
+    auto str = [](json::Value& o, const char* k, const std::string& v) {
+        json::Value x; x.type = json::Value::Type::String; x.string = v; o.object[k] = x;
+    };
+    auto num = [](json::Value& o, const char* k, double v) {
+        json::Value x; x.type = json::Value::Type::Number; x.number = v; o.object[k] = x;
+    };
+    auto boo = [](json::Value& o, const char* k, bool v) {
+        json::Value x; x.type = json::Value::Type::Bool; x.boolean = v; o.object[k] = x;
+    };
+    Settings s = Sanitized();
+    { json::Value x; x.type = json::Value::Type::Number; x.number = 1; root.object["version"] = x; }
+    auto& a = obj(root, "appearance");
+    str(a, "theme", s.theme); str(a, "fontFamily", s.fontFamily); num(a, "fontSize", s.fontSize);
+    num(a, "fontWeight", s.fontWeight); num(a, "candidateCount", s.candidateCount);
+    boo(a, "showPinyin", s.showPinyin); str(a, "accent", s.accent);
+    auto& in = obj(root, "input");
+    auto& f = obj(in, "fuzzy");
+    boo(f, "zh_z", s.fuzzy_zh_z); boo(f, "ch_c", s.fuzzy_ch_c); boo(f, "sh_s", s.fuzzy_sh_s);
+    boo(f, "n_l", s.fuzzy_n_l); boo(f, "f_h", s.fuzzy_f_h); boo(f, "r_l", s.fuzzy_r_l);
+    boo(f, "an_ang", s.fuzzy_an_ang); boo(f, "en_eng", s.fuzzy_en_eng); boo(f, "in_ing", s.fuzzy_in_ing);
+    boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
+    boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
+    auto& w = obj(root, "windows");
+    str(w, "candidateLayout", s.candidateLayout); num(w, "cornerRadius", s.cornerRadius);
+    str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
+    json::Value pages; pages.type = json::Value::Type::Array;
+    if (s.pageMinusEqual) { json::Value x; x.type = json::Value::Type::String; x.string = "minus_equal"; pages.array.push_back(x); }
+    if (s.pageCommaPeriod) { json::Value x; x.type = json::Value::Type::String; x.string = "comma_period"; pages.array.push_back(x); }
+    w.object["pageKeys"] = pages;
+
+    std::string out;
+    std::function<void(const json::Value&, int)> dump = [&](const json::Value& v, int indent) {
+        std::string pad(indent * 2, ' ');
+        switch (v.type) {
+            case json::Value::Type::Null: out += "null"; break;
+            case json::Value::Type::Bool: out += v.boolean ? "true" : "false"; break;
+            case json::Value::Type::Number: {
+                char buf[32];
+                if (v.number == static_cast<double>(static_cast<long long>(v.number))) snprintf(buf, sizeof buf, "%lld", (long long)v.number);
+                else snprintf(buf, sizeof buf, "%.4g", v.number);
+                out += buf;
+                break;
+            }
+            case json::Value::Type::String: out += json::Quote(v.string); break;
+            case json::Value::Type::Array: {
+                out += "[";
+                for (size_t i = 0; i < v.array.size(); ++i) {
+                    if (i) out += ", ";
+                    dump(v.array[i], indent + 1);
+                }
+                out += "]";
+                break;
+            }
+            case json::Value::Type::Object: {
+                out += "{\n";
+                size_t i = 0;
+                for (auto& [k, child] : v.object) {
+                    out += pad + "  " + json::Quote(k) + ": ";
+                    dump(child, indent + 1);
+                    out += (++i < v.object.size()) ? ",\n" : "\n";
+                }
+                out += pad + "}";
+                break;
+            }
+        }
+    };
+    dump(root, 0);
+    out += "\n";
+    fs::path tmp = FilePath();
+    tmp += L".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        f << out;
+    }
+    MoveFileExW(tmp.c_str(), FilePath().c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+// ---------------------------------------------------------------- Rime patches
+
+static const char* kHeader = "# \xE7\x94\xB1 AY-IME \xE6\xA0\xB9\xE6\x8D\xAE\xE8\xAE\xBE\xE7\xBD\xAE\xE8\x87\xAA\xE5\x8A\xA8\xE7\x94\x9F\xE6\x88\x90\xEF\xBC\x8C\xE6\x89\x8B\xE5\x8A\xA8\xE4\xBF\xAE\xE6\x94\xB9\xE4\xBC\x9A\xE8\xA2\xAB\xE8\xA6\x86\xE7\x9B\x96\xE3\x80\x82\n";
+
+static std::string HotwordPatch(const char* prism) {
+    return std::string(
+        "  engine/translators/+:\n"
+        "    - script_translator@ay_hotwords\n"
+        "  ay_hotwords:\n"
+        "    dictionary: ay_hotwords\n"
+        "    prism: ") + prism + "\n"
+        "    enable_user_dict: false\n"
+        "    enable_sentence: false\n"
+        "    enable_completion: false\n"
+        "    initial_quality: 2.6\n"
+        "    comment_format:\n"
+        "      - xform/.*//\n"
+        "\n";
+}
+
+static std::string FuzzyPatch(const Settings& s) {
+    std::vector<std::string> r;
+    if (s.fuzzy_zh_z) { r.push_back("derive/^zh/z/"); r.push_back("derive/^z([^h])/zh$1/"); }
+    if (s.fuzzy_ch_c) { r.push_back("derive/^ch/c/"); r.push_back("derive/^c([^h])/ch$1/"); }
+    if (s.fuzzy_sh_s) { r.push_back("derive/^sh/s/"); r.push_back("derive/^s([^h])/sh$1/"); }
+    if (s.fuzzy_n_l) { r.push_back("derive/^n/l/"); r.push_back("derive/^l/n/"); }
+    if (s.fuzzy_f_h) { r.push_back("derive/^f/h/"); r.push_back("derive/^h/f/"); }
+    if (s.fuzzy_r_l) { r.push_back("derive/^r/l/"); r.push_back("derive/^l/r/"); }
+    if (s.fuzzy_an_ang) { r.push_back("derive/ang(\\d?)$/an$1/"); r.push_back("derive/an(\\d?)$/ang$1/"); }
+    if (s.fuzzy_en_eng) { r.push_back("derive/eng(\\d?)$/en$1/"); r.push_back("derive/en(\\d?)$/eng$1/"); }
+    if (s.fuzzy_in_ing) { r.push_back("derive/ing(\\d?)$/in$1/"); r.push_back("derive/in(\\d?)$/ing$1/"); }
+    if (r.empty()) return "";
+    std::string out = "  speller/algebra/+:\n";
+    for (auto& x : r) out += "    - " + x + "\n";
+    return out;
+}
+
+static std::string KeyPatch(const Settings& s) {
+    const char* shift = s.toggleKey == "shift" ? "commit_code" : "noop";
+    const char* ctrl = s.toggleKey == "ctrl" ? "commit_code" : "noop";
+    std::string out = std::string(
+        "  ascii_composer/switch_key/Shift_L: ") + shift + "\n"
+        "  ascii_composer/switch_key/Shift_R: " + shift + "\n"
+        "  ascii_composer/switch_key/Control_L: " + ctrl + "\n"
+        "  ascii_composer/switch_key/Control_R: " + ctrl + "\n";
+    std::vector<std::string> b;
+    if (s.pageCommaPeriod) {
+        b.push_back("{when: has_menu, accept: comma, send: Page_Up}");
+        b.push_back("{when: has_menu, accept: period, send: Page_Down}");
+    }
+    if (s.selectKeys == "semicolon_quote") {
+        b.push_back("{when: has_menu, accept: semicolon, send: 2}");
+        b.push_back("{when: has_menu, accept: apostrophe, send: 3}");
+    }
+    if (!b.empty()) {
+        out += "  key_binder/bindings/+:\n";
+        for (auto& x : b) out += "    - " + x + "\n";
+    }
+    return out;
+}
+
+static std::string Sha256Hex(const std::string& data) {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    unsigned char digest[32] = {};
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0) {
+        if (BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) == 0) {
+            BCryptHashData(hash, (PUCHAR)data.data(), (ULONG)data.size(), 0);
+            BCryptFinishHash(hash, digest, sizeof digest, 0);
+            BCryptDestroyHash(hash);
+        }
+        BCryptCloseAlgorithmProvider(alg, 0);
+    }
+    static const char* hex = "0123456789abcdef";
+    std::string out;
+    for (unsigned char c : digest) { out += hex[c >> 4]; out += hex[c & 15]; }
+    return out;
+}
+
+RimeConfig RenderRimeConfig(const Settings& in) {
+    Settings s = in.Sanitized();
+    RimeConfig c;
+    c.files["default.custom.yaml"] = std::string(kHeader) +
+        "patch:\n"
+        "  schema_list:\n"
+        "    - schema: wanxiang\n"
+        "  menu/page_size: " + std::to_string(s.candidateCount) + "\n"
+        "\n";
+    c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + HotwordPatch("ay_hotwords") +
+                                      FuzzyPatch(s) + KeyPatch(s);
+    std::string joined;
+    for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";
+    c.hash = Sha256Hex(joined);
+    return c;
+}
+
+std::string WriteRimeConfig(const Settings& s, const fs::path& userDir) {
+    RimeConfig c = RenderRimeConfig(s);
+    std::error_code ec;
+    fs::create_directories(userDir, ec);
+    for (auto& [name, content] : c.files) {
+        fs::path p = userDir / fs::path(std::u8string(name.begin(), name.end()));
+        if (ReadFile(p) == content) continue;
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f << content;
+    }
+    return c.hash;
+}
+
+}  // namespace ayime

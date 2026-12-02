@@ -1,0 +1,52 @@
+// User settings shared with the iOS edition (see docs/SETTINGS.md) and the
+// Rime patch files generated from them.
+#pragma once
+
+#include <filesystem>
+#include <map>
+#include <string>
+
+namespace ayime {
+
+struct Settings {
+    // appearance
+    std::string theme = "system";        // system | light | dark
+    std::string fontFamily = "system";   // system = HarmonyOS Sans
+    double fontSize = 16;                // Windows candidate size (pt at 96 dpi)
+    int fontWeight = 400;
+    int candidateCount = 6;
+    bool showPinyin = true;
+    std::string accent = "system";
+    // input
+    bool fuzzy_zh_z = false, fuzzy_ch_c = false, fuzzy_sh_s = false;
+    bool fuzzy_n_l = false, fuzzy_f_h = false, fuzzy_r_l = false;
+    bool fuzzy_an_ang = false, fuzzy_en_eng = false, fuzzy_in_ing = false;
+    bool spaceSelectsFirst = true;
+    // hot words
+    bool hotwordsAutoUpdate = true;
+    // windows
+    std::string candidateLayout = "horizontal";  // horizontal | vertical
+    int cornerRadius = 10;
+    std::string toggleKey = "shift";             // shift | ctrl | none
+    bool pageMinusEqual = true;
+    bool pageCommaPeriod = true;
+    std::string selectKeys = "none";             // none | semicolon_quote
+
+    static std::filesystem::path Directory();     // %APPDATA%\AY-IME
+    static std::filesystem::path FilePath();
+    static Settings Load();
+    void Save() const;
+    Settings Sanitized() const;
+};
+
+// Renders the Rime patch files for `s`. Must match ios/Shared/RimeConfigWriter.swift
+// for the shared parts.
+struct RimeConfig {
+    std::map<std::string, std::string> files;  // file name -> UTF-8 content
+    std::string hash;                          // SHA-256 of all files
+};
+RimeConfig RenderRimeConfig(const Settings& s);
+// Writes changed files into `userDir`; returns the config hash.
+std::string WriteRimeConfig(const Settings& s, const std::filesystem::path& userDir);
+
+}  // namespace ayime

@@ -5,6 +5,7 @@
 //   AYIMEPipeTest.exe [timeout seconds]   exit code 0 when the commit is 你好
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -80,8 +81,9 @@ int wmain(int argc, wchar_t** argv) {
     const DWORD timeoutMs = (argc > 1 ? _wtoi(argv[1]) : 300) * 1000;
     const ULONGLONG deadline = GetTickCount64() + timeoutMs;
 
+    // The pipe opens as soon as the server is up (before the schema is deployed).
     Connection pipe;
-    if (!pipe.Open(timeoutMs)) return 1;
+    if (!pipe.Open(std::min<DWORD>(timeoutMs, 60 * 1000))) return 1;
     proto::Response r;
     if (!pipe.Send(proto::Command::Hello, proto::kVersion, 0, r)) return 1;
     std::printf("connected, flags 0x%08x\n", r.flags);

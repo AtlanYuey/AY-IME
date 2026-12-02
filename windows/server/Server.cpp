@@ -649,10 +649,14 @@ void Server::WatchSettings() {
 LRESULT CALLBACK Server::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCCREATE) {
         auto cs = reinterpret_cast<CREATESTRUCTW*>(lp);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+        auto server = static_cast<Server*>(cs->lpCreateParams);
+        // Handle() passes hwnd_ to DefWindowProc, and creation messages arrive before
+        // CreateWindowEx returns: without this, WM_NCCREATE fails and so does the window.
+        if (server) server->hwnd_ = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(server));
     }
     auto self = reinterpret_cast<Server*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (self) return self->Handle(msg, wp, lp);
+    if (self && self->hwnd_ == hwnd) return self->Handle(msg, wp, lp);
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 

@@ -646,7 +646,7 @@ void TextService::UnadviseCompartment(const GUID& guid, DWORD& cookie) {
 
 STDMETHODIMP TextService::EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo** out) {
     if (!out) return E_INVALIDARG;
-    *out = new (std::nothrow) EnumDisplayAttributeInfo();
+    *out = new (std::nothrow) ::ayime::tsf::EnumDisplayAttributeInfo();
     return *out ? S_OK : E_OUTOFMEMORY;
 }
 

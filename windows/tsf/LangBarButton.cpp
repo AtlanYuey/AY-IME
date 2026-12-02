@@ -1,5 +1,7 @@
 #include "LangBarButton.h"
 
+#include <olectl.h>
+
 #include <cstring>
 
 #include "TextService.h"

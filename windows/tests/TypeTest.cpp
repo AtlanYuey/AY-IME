@@ -216,11 +216,7 @@ int wmain(int argc, wchar_t** argv) {
     Tap('2');
     Shot(L"after-select-2");
 
-    Type("wo");
-    Tap(VK_SPACE);
-    Type("ai");
-    Tap(VK_SPACE);
-    Type("ni");
+    Type("woaini");
     Tap(VK_SPACE);
     Shot(L"after-woaini");
 

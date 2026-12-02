@@ -231,7 +231,10 @@ jobs:
         run: |
           $setup = Get-ChildItem setup -Filter *.exe | Select-Object -First 1
           $log = Join-Path $PWD install.log
-          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -Wait -PassThru
+          # Not -Wait: that also waits for the engine the installer starts, which keeps running.
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -PassThru
+          $null = $p.Handle   # keeps the handle so ExitCode is available afterwards
+          if (-not $p.WaitForExit(600000)) { Get-Content $log -Tail 40; throw 'setup did not finish in 10 minutes' }
           Write-Host "setup exit code: $($p.ExitCode)"
           if ($p.ExitCode) { Get-Content $log; throw 'setup failed' }
           $app = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |

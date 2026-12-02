@@ -1,0 +1,601 @@
+// AYIMESettings.exe — the settings window.
+//
+// A native frame (Mica backdrop, rounded corners, dark title bar on Windows 11)
+// around a WebView2 page drawn in the iOS / macOS settings style. The page only
+// edits %APPDATA%\AY-IME\settings.json; AYIMEServer watches that file and applies
+// changes immediately, so nothing here talks to the engine directly.
+#include <windows.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <dwrite_3.h>
+#include <wrl/client.h>
+
+#include <WebView2.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "../common/Utf.h"
+#include "../server/Json.h"
+#include "resource.h"
+
+namespace fs = std::filesystem;
+using Microsoft::WRL::ComPtr;
+using namespace ayime;
+
+namespace {
+constexpr wchar_t kClass[] = L"AYIME.Settings";
+constexpr wchar_t kTitle[] = L"月影输入法 设置";
+constexpr wchar_t kHost[] = L"ayime.local";
+constexpr wchar_t kUserFontsHost[] = L"userfonts.ayime.local";
+constexpr wchar_t kStartUrl[] = L"https://ayime.local/settings/index.html";
+constexpr wchar_t kRuntimeUrl[] = L"https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+constexpr int kWidth = 980, kHeight = 700, kMinWidth = 720, kMinHeight = 520;  // DIPs
+
+// ---------------------------------------------------------------- COM callbacks
+
+template <class I, class... A>
+class Handler final : public I {
+public:
+    Handler(REFIID iid, std::function<HRESULT(A...)> fn) : iid_(iid), fn_(std::move(fn)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == iid_) {
+            *ppv = static_cast<I*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&ref_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const LONG r = InterlockedDecrement(&ref_);
+        if (!r) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(A... args) override { return fn_(args...); }
+
+private:
+    LONG ref_ = 1;
+    IID iid_;
+    std::function<HRESULT(A...)> fn_;
+};
+
+template <class M> struct InvokeArgs;
+template <class C, class... A> struct InvokeArgs<HRESULT (STDMETHODCALLTYPE C::*)(A...)> {
+    template <class I> using Impl = Handler<I, A...>;
+};
+
+template <class I, class F> ComPtr<I> Callback(REFIID iid, F&& fn) {
+    using Impl = typename InvokeArgs<decltype(&I::Invoke)>::template Impl<I>;
+    ComPtr<I> p;
+    p.Attach(new Impl(iid, std::forward<F>(fn)));
+    return p;
+}
+
+std::wstring TakeString(LPWSTR s) {
+    std::wstring out = s ? s : L"";
+    if (s) CoTaskMemFree(s);
+    return out;
+}
+
+// ---------------------------------------------------------------- files
+
+fs::path KnownFolder(REFKNOWNFOLDERID id) {
+    PWSTR path = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_CREATE, nullptr, &path))) out = path;
+    CoTaskMemFree(path);
+    return out;
+}
+
+std::string ReadText(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::string s = ss.str();
+    if (s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB) s.erase(0, 3);
+    return s;
+}
+
+bool WriteTextAtomic(const fs::path& p, const std::string& text) {
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    fs::path tmp = p;
+    tmp += L".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f << text;
+        if (!f) return false;
+    }
+    return MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+// Raw JSON text if it parses as an object, otherwise "{}".
+std::string ObjectOrEmpty(const std::string& text) {
+    json::Value v;
+    return (!text.empty() && json::Parse(text, v) && v.type == json::Value::Type::Object) ? text : "{}";
+}
+
+std::string Q(const std::wstring& s) { return json::Quote(WideToUtf8(s)); }
+
+bool SystemIsDark() {
+    DWORD value = 1, size = sizeof(value);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return value == 0;
+}
+
+// ---------------------------------------------------------------- app
+
+struct App {
+    HINSTANCE instance = nullptr;
+    HWND hwnd = nullptr;
+    fs::path installDir, dataDir, userFontsDir;
+    ComPtr<ICoreWebView2Environment> env;
+    ComPtr<ICoreWebView2Controller> controller;
+    ComPtr<ICoreWebView2> webview;
+    bool mica = false;
+    bool dark = false;
+} g;
+
+void ApplyFrame() {
+    g.dark = SystemIsDark();
+    const BOOL dark = g.dark;
+    DwmSetWindowAttribute(g.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+    const int corners = 2;  // DWMWCP_ROUND
+    DwmSetWindowAttribute(g.hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
+    const int backdrop = 2;  // DWMSBT_MAINWINDOW (Mica), Windows 11 22H2+
+    g.mica = SUCCEEDED(DwmSetWindowAttribute(g.hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop)));
+    if (g.mica) {
+        const MARGINS margins{-1, -1, -1, -1};
+        DwmExtendFrameIntoClientArea(g.hwnd, &margins);
+    }
+}
+
+void Post(const std::string& json) {
+    if (g.webview) g.webview->PostWebMessageAsJson(Utf8ToWide(json).c_str());
+}
+
+void OpenExternal(const std::wstring& target) {
+    ShellExecuteW(g.hwnd, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void RunServer(const wchar_t* args) {
+    const fs::path exe = g.installDir / L"AYIMEServer.exe";
+    ShellExecuteW(nullptr, L"open", exe.c_str(), args, g.installDir.c_str(), SW_HIDE);
+}
+
+// Font families of a collection, with their Chinese display names where available.
+void CollectFamilies(IDWriteFontCollection* collection, std::map<std::wstring, std::wstring>& out) {
+    const UINT32 count = collection->GetFontFamilyCount();
+    for (UINT32 i = 0; i < count; ++i) {
+        ComPtr<IDWriteFontFamily> family;
+        ComPtr<IDWriteLocalizedStrings> names;
+        if (FAILED(collection->GetFontFamily(i, &family)) || FAILED(family->GetFamilyNames(&names))) continue;
+        auto get = [&](const wchar_t* locale) -> std::wstring {
+            UINT32 index = 0, length = 0;
+            BOOL exists = FALSE;
+            if (FAILED(names->FindLocaleName(locale, &index, &exists)) || !exists) return L"";
+            if (FAILED(names->GetStringLength(index, &length))) return L"";
+            std::wstring s(length + 1, L'\0');
+            if (FAILED(names->GetString(index, s.data(), length + 1))) return L"";
+            s.resize(length);
+            return s;
+        };
+        std::wstring en = get(L"en-us");
+        if (en.empty()) {
+            UINT32 length = 0;
+            if (SUCCEEDED(names->GetStringLength(0, &length))) {
+                en.assign(length + 1, L'\0');
+                names->GetString(0, en.data(), length + 1);
+                en.resize(length);
+            }
+        }
+        if (en.empty() || en[0] == L'@') continue;  // vertical-writing aliases
+        std::wstring zh = get(L"zh-cn");
+        out[en] = zh.empty() ? en : zh;
+    }
+}
+
+std::string FontsJson() {
+    ComPtr<IDWriteFactory5> dwrite;
+    std::map<std::wstring, std::wstring> system;
+    std::string user = "[";
+    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                                      reinterpret_cast<IUnknown**>(dwrite.GetAddressOf())))) {
+        ComPtr<IDWriteFontCollection1> sys;
+        if (SUCCEEDED(dwrite->GetSystemFontCollection(FALSE, &sys, FALSE))) CollectFamilies(sys.Get(), system);
+
+        std::error_code ec;
+        bool first = true;
+        for (const auto& entry : fs::directory_iterator(g.userFontsDir, ec)) {
+            if (!entry.is_regular_file()) continue;
+            std::wstring ext = entry.path().extension().wstring();
+            std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
+            if (ext != L".ttf" && ext != L".otf" && ext != L".ttc") continue;
+            ComPtr<IDWriteFontSetBuilder1> builder;
+            ComPtr<IDWriteFontFile> file;
+            ComPtr<IDWriteFontSet> set;
+            ComPtr<IDWriteFontCollection1> collection;
+            std::map<std::wstring, std::wstring> families;
+            if (SUCCEEDED(dwrite->CreateFontSetBuilder(&builder)) &&
+                SUCCEEDED(dwrite->CreateFontFileReference(entry.path().c_str(), nullptr, &file)) &&
+                SUCCEEDED(builder->AddFontFile(file.Get())) && SUCCEEDED(builder->CreateFontSet(&set)) &&
+                SUCCEEDED(dwrite->CreateFontCollectionFromFontSet(set.Get(), &collection)))
+                CollectFamilies(collection.Get(), families);
+            for (const auto& [en, local] : families) {
+                user += (first ? "" : ",");
+                user += "{\"file\":" + Q(entry.path().filename().wstring()) + ",\"family\":" + Q(en) +
+                        ",\"display\":" + Q(local) + "}";
+                first = false;
+            }
+        }
+    }
+    user += "]";
+    std::string sys = "[";
+    bool first = true;
+    for (const auto& [en, local] : system) {
+        sys += (first ? "" : ",");
+        sys += "{\"family\":" + Q(en) + ",\"display\":" + Q(local) + "}";
+        first = false;
+    }
+    sys += "]";
+    return "\"fonts\":" + sys + ",\"userFonts\":" + user;
+}
+
+std::string StatusJson() {
+    const std::string state = ObjectOrEmpty(ReadText(g.dataDir / L"state.json"));
+    const bool running = FindWindowW(L"AYIME.Server", nullptr) != nullptr;
+    return std::string("\"state\":") + state + ",\"serverRunning\":" + (running ? "true" : "false");
+}
+
+std::wstring InstalledVersion() {
+    wchar_t buf[64];
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\AY-IME", L"Version", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                     nullptr, buf, &size) == ERROR_SUCCESS)
+        return buf;
+    return L"开发版";
+}
+
+void SendInit() {
+    const bool bundled = fs::exists(g.installDir / L"fonts" / L"HarmonyOS_Sans_SC_Regular.ttf");
+    std::string msg = "{\"type\":\"init\",\"settings\":" + ObjectOrEmpty(ReadText(g.dataDir / L"settings.json")) +
+                      "," + FontsJson() + "," + StatusJson() + ",\"version\":" + Q(InstalledVersion()) +
+                      ",\"bundledFont\":" + (bundled ? "true" : "false") + ",\"mica\":" + (g.mica ? "true" : "false") +
+                      ",\"dark\":" + (g.dark ? "true" : "false") + "}";
+    Post(msg);
+}
+
+void ImportFonts() {
+    ComPtr<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return;
+    const COMDLG_FILTERSPEC types[] = {{L"字体文件", L"*.ttf;*.otf;*.ttc"}};
+    dialog->SetFileTypes(1, types);
+    dialog->SetTitle(L"导入字体");
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
+    if (FAILED(dialog->Show(g.hwnd))) return;
+    ComPtr<IShellItemArray> items;
+    if (FAILED(dialog->GetResults(&items))) return;
+    DWORD count = 0;
+    items->GetCount(&count);
+    std::error_code ec;
+    fs::create_directories(g.userFontsDir, ec);
+    for (DWORD i = 0; i < count; ++i) {
+        ComPtr<IShellItem> item;
+        PWSTR path = nullptr;
+        if (FAILED(items->GetItemAt(i, &item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) continue;
+        const fs::path src = TakeString(path);
+        fs::copy_file(src, g.userFontsDir / src.filename(), fs::copy_options::overwrite_existing, ec);
+    }
+    Post("{\"type\":\"fonts\"," + FontsJson() + "}");
+}
+
+void RemoveFont(const std::wstring& name) {
+    // Only plain file names inside the user font folder.
+    if (name.empty() || name.find_first_of(L"\\/:") != std::wstring::npos || name == L"." || name == L"..") return;
+    std::error_code ec;
+    fs::remove(g.userFontsDir / name, ec);
+    Post("{\"type\":\"fonts\"," + FontsJson() + "}");
+}
+
+void HandleMessage(const std::wstring& raw) {
+    json::Value msg;
+    if (!json::Parse(WideToUtf8(raw), msg) || msg.type != json::Value::Type::Object) return;
+    auto str = [&](const char* key) {
+        const json::Value* v = msg.get(key);
+        return v ? v->asString("") : std::string();
+    };
+    const std::string cmd = str("cmd");
+    if (cmd == "init") {
+        SendInit();
+    } else if (cmd == "save") {
+        const std::string text = str("text");
+        json::Value parsed;
+        const bool ok = json::Parse(text, parsed) && parsed.type == json::Value::Type::Object &&
+                        WriteTextAtomic(g.dataDir / L"settings.json", text);
+        Post(std::string("{\"type\":\"saved\",\"ok\":") + (ok ? "true" : "false") + "}");
+    } else if (cmd == "status") {
+        Post("{\"type\":\"status\"," + StatusJson() + "}");
+    } else if (cmd == "deploy") {
+        RunServer(L"/deploy");
+    } else if (cmd == "hotwords") {
+        RunServer(L"/hotwords");
+    } else if (cmd == "startServer") {
+        RunServer(L"");
+    } else if (cmd == "importFont") {
+        ImportFonts();
+    } else if (cmd == "removeFont") {
+        RemoveFont(Utf8ToWide(str("file")));
+    } else if (cmd == "open") {
+        const std::string target = str("target");
+        if (target == "userFolder") OpenExternal((g.dataDir / L"Rime").wstring());
+        else if (target == "fontsFolder") OpenExternal(g.userFontsDir.wstring());
+        else if (target == "inputSettings") OpenExternal(L"ms-settings:regionlanguage");
+        else if (target == "url") {
+            const std::wstring url = Utf8ToWide(str("url"));
+            if (url.rfind(L"https://", 0) == 0) OpenExternal(url);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- WebView2
+
+void ResizeWebView() {
+    if (!g.controller) return;
+    RECT rc;
+    GetClientRect(g.hwnd, &rc);
+    g.controller->put_Bounds(rc);
+}
+
+HRESULT OnController(HRESULT hr, ICoreWebView2Controller* controller) {
+    if (FAILED(hr) || !controller) return hr;
+    g.controller = controller;
+    g.controller->get_CoreWebView2(&g.webview);
+
+    ComPtr<ICoreWebView2Controller2> controller2;
+    if (SUCCEEDED(controller->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(controller2.GetAddressOf())))) {
+        // Transparent over Mica; otherwise the page paints its own background.
+        const COREWEBVIEW2_COLOR clear{0, 0, 0, 0};
+        const COREWEBVIEW2_COLOR solid = g.dark ? COREWEBVIEW2_COLOR{255, 0, 0, 0} : COREWEBVIEW2_COLOR{255, 242, 242, 247};
+        controller2->put_DefaultBackgroundColor(g.mica ? clear : solid);
+    }
+
+    ComPtr<ICoreWebView2Settings> settings;
+    if (SUCCEEDED(g.webview->get_Settings(&settings))) {
+#ifdef NDEBUG
+        settings->put_AreDevToolsEnabled(FALSE);
+#endif
+        settings->put_AreDefaultContextMenusEnabled(FALSE);
+        settings->put_IsStatusBarEnabled(FALSE);
+        settings->put_IsZoomControlEnabled(FALSE);
+        ComPtr<ICoreWebView2Settings3> settings3;
+        if (SUCCEEDED(settings->QueryInterface(IID_ICoreWebView2Settings3, reinterpret_cast<void**>(settings3.GetAddressOf()))))
+            settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+    }
+
+    ComPtr<ICoreWebView2_3> webview3;
+    if (SUCCEEDED(g.webview->QueryInterface(IID_ICoreWebView2_3, reinterpret_cast<void**>(webview3.GetAddressOf())))) {
+        webview3->SetVirtualHostNameToFolderMapping(kHost, g.installDir.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
+        std::error_code ec;
+        fs::create_directories(g.userFontsDir, ec);
+        webview3->SetVirtualHostNameToFolderMapping(kUserFontsHost, g.userFontsDir.c_str(),
+                                                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+    }
+
+    EventRegistrationToken token{};
+    g.webview->add_WebMessageReceived(
+        Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+            IID_ICoreWebView2WebMessageReceivedEventHandler,
+            [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                LPWSTR json = nullptr;
+                if (SUCCEEDED(args->get_WebMessageAsJson(&json))) HandleMessage(TakeString(json));
+                return S_OK;
+            }).Get(),
+        &token);
+
+    // Stay on our own page; links open in the default browser.
+    g.webview->add_NavigationStarting(
+        Callback<ICoreWebView2NavigationStartingEventHandler>(
+            IID_ICoreWebView2NavigationStartingEventHandler,
+            [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                LPWSTR uri = nullptr;
+                args->get_Uri(&uri);
+                const std::wstring url = TakeString(uri);
+                if (url.rfind(L"https://ayime.local/", 0) != 0) {
+                    args->put_Cancel(TRUE);
+                    if (url.rfind(L"https://", 0) == 0) OpenExternal(url);
+                }
+                return S_OK;
+            }).Get(),
+        &token);
+    g.webview->add_NewWindowRequested(
+        Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+            IID_ICoreWebView2NewWindowRequestedEventHandler,
+            [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+                LPWSTR uri = nullptr;
+                args->get_Uri(&uri);
+                const std::wstring url = TakeString(uri);
+                if (url.rfind(L"https://", 0) == 0) OpenExternal(url);
+                args->put_Handled(TRUE);
+                return S_OK;
+            }).Get(),
+        &token);
+
+    ResizeWebView();
+    g.webview->Navigate(kStartUrl);
+    return S_OK;
+}
+
+HRESULT OnEnvironment(HRESULT hr, ICoreWebView2Environment* env) {
+    if (FAILED(hr) || !env) {
+        const int choice = MessageBoxW(g.hwnd,
+                                       L"设置界面需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）。\n\n"
+                                       L"是否打开微软官网下载？",
+                                       kTitle, MB_YESNO | MB_ICONINFORMATION);
+        if (choice == IDYES) OpenExternal(kRuntimeUrl);
+        DestroyWindow(g.hwnd);
+        return S_OK;
+    }
+    g.env = env;
+    return env->CreateCoreWebView2Controller(
+        g.hwnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                    IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, OnController)
+                    .Get());
+}
+
+void CreateWebView() {
+    const fs::path userData = KnownFolder(FOLDERID_LocalAppData) / L"AY-IME" / L"WebView2";
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
+        nullptr, userData.c_str(), nullptr,
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+            IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, OnEnvironment)
+            .Get());
+    if (FAILED(hr)) OnEnvironment(hr, nullptr);
+}
+
+// ---------------------------------------------------------------- window
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE:
+            g.hwnd = hwnd;
+            ApplyFrame();
+            CreateWebView();
+            return 0;
+        case WM_SIZE:
+            ResizeWebView();
+            if (g.controller) g.controller->put_IsVisible(wp != SIZE_MINIMIZED);
+            return 0;
+        case WM_MOVE:
+            if (g.controller) g.controller->NotifyParentWindowPositionChanged();
+            return 0;
+        case WM_DPICHANGED: {
+            const RECT* r = reinterpret_cast<const RECT*>(lp);
+            SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
+        case WM_GETMINMAXINFO: {
+            const UINT dpi = GetDpiForWindow(hwnd);
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+            mmi->ptMinTrackSize.x = MulDiv(kMinWidth, int(dpi), 96);
+            mmi->ptMinTrackSize.y = MulDiv(kMinHeight, int(dpi), 96);
+            return 0;
+        }
+        case WM_SETTINGCHANGE:
+            if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
+                ApplyFrame();
+                Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "}");
+            }
+            return 0;
+        case WM_ACTIVATE:
+            // Refresh status (hot words, engine) whenever the window comes back.
+            if (LOWORD(wp) != WA_INACTIVE) Post("{\"type\":\"status\"," + StatusJson() + "}");
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            // Black is "transparent" where the frame extends into the client area (Mica shows through).
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            HBRUSH brush = CreateSolidBrush(g.mica || g.dark ? RGB(0, 0, 0) : RGB(242, 242, 247));
+            FillRect(dc, &ps.rcPaint, brush);
+            DeleteObject(brush);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_DESTROY:
+            g.controller.Reset();
+            g.webview.Reset();
+            g.env.Reset();
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+fs::path ModuleDir(HINSTANCE instance) {
+    wchar_t path[MAX_PATH * 2];
+    GetModuleFileNameW(instance, path, DWORD(std::size(path)));
+    return fs::path(path).parent_path();
+}
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    // One settings window at a time.
+    HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\AYIME.Settings");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (HWND existing = FindWindowW(kClass, nullptr)) {
+            if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
+        }
+        return 0;
+    }
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+
+    g.instance = instance;
+    g.installDir = ModuleDir(instance);
+    if (!fs::exists(g.installDir / L"settings" / L"index.html") && fs::exists(g.installDir.parent_path() / L"settings"))
+        g.installDir = g.installDir.parent_path();
+    g.dataDir = KnownFolder(FOLDERID_RoamingAppData) / L"AY-IME";
+    g.userFontsDir = g.dataDir / L"Fonts";
+
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kClass;
+    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_AYIME));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_AYIME), IMAGE_ICON,
+                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+    RegisterClassExW(&wc);
+
+    // Centre on the monitor under the cursor, sized for its DPI.
+    POINT cursor;
+    GetCursorPos(&cursor);
+    HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(monitor, &mi);
+    UINT dpiX = 96, dpiY = 96;
+    using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+    if (HMODULE shcore = LoadLibraryW(L"shcore.dll")) {
+        if (auto fn = reinterpret_cast<GetDpiForMonitorFn>(reinterpret_cast<void*>(GetProcAddress(shcore, "GetDpiForMonitor"))))
+            fn(monitor, 0, &dpiX, &dpiY);
+    }
+    const RECT work = mi.rcWork;
+    const int w = std::min<int>(MulDiv(kWidth, int(dpiX), 96), work.right - work.left);
+    const int h = std::min<int>(MulDiv(kHeight, int(dpiX), 96), work.bottom - work.top);
+    const int x = work.left + (work.right - work.left - w) / 2;
+    const int y = work.top + (work.bottom - work.top - h) / 2;
+
+    HWND hwnd = CreateWindowExW(0, kClass, kTitle, WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr,
+                                nullptr, instance, nullptr);
+    if (!hwnd) return 1;
+    ShowWindow(hwnd, show);
+    UpdateWindow(hwnd);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    CoUninitialize();
+    if (single) CloseHandle(single);
+    return 0;
+}

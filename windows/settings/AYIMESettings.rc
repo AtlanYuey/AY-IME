@@ -1,0 +1,31 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_AYIME ICON "..\\resources\\ayime.ico"
+1 RT_MANIFEST "AYIMESettings.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "AtlanYuey"
+      VALUE "FileDescription", "AY-IME Settings"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "InternalName", "AYIMESettings"
+      VALUE "LegalCopyright", "MIT License"
+      VALUE "OriginalFilename", "AYIMESettings.exe"
+      VALUE "ProductName", "AY-IME"
+      VALUE "ProductVersion", "0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END

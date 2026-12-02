@@ -26,6 +26,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     private let table = UITableView(frame: .zero, style: .plain)
     private let statusLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
+    private let toast = UILabel()
+    private var toastToken = 0
 
     init(style: KeyboardStyle) {
         self.style = style
@@ -73,7 +75,31 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         addSubview(statusLabel)
         spinner.hidesWhenStopped = true
         addSubview(spinner)
+
+        toast.font = .systemFont(ofSize: 13, weight: .medium)
+        toast.textAlignment = .center
+        toast.textColor = .white
+        toast.backgroundColor = UIColor(white: 0.12, alpha: 0.88)
+        toast.layer.cornerCurve = .continuous
+        toast.layer.masksToBounds = true
+        toast.alpha = 0
+        addSubview(toast)
         applyStyle()
+    }
+
+    /// Short status message near the bottom of the panel.
+    func flash(_ text: String) {
+        toast.text = text
+        let width = min(bounds.width - 32, toast.intrinsicContentSize.width + 28)
+        toast.frame = CGRect(x: (bounds.width - width) / 2, y: bounds.height - 48, width: width, height: 32)
+        toast.layer.cornerRadius = 16
+        toastToken += 1
+        let token = toastToken
+        UIView.animate(withDuration: 0.2) { self.toast.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.toastToken == token else { return }
+            UIView.animate(withDuration: 0.3) { self.toast.alpha = 0 }
+        }
     }
 
     @available(*, unavailable)

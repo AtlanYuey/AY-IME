@@ -9,6 +9,7 @@ final class KeyboardViewController: UIInputViewController {
     private var settings = AYSettings()
     private var root: KeyboardRootView?
     private let engine = KeyboardEngine()
+    private let sync = KeyboardSync()
     private let feedback = KeyFeedback()
     private var heightConstraint: NSLayoutConstraint?
 
@@ -60,6 +61,11 @@ final class KeyboardViewController: UIInputViewController {
 
         feedback.configure(settings.keyboard, fullAccess: hasFullAccess)
         engine.onStatusChange = { [weak self] in self?.engineStatusChanged() }
+        sync.onChange = { [weak self] in self?.syncChanged() }
+        sync.mergeDictionary = { [weak self] in
+            guard let self else { return false }
+            return await self.mergeDictionaryWhenIdle()
+        }
 
         DarwinNotificationBridge.observe(.settingsChanged)
         DarwinNotificationBridge.observe(.deployed)
@@ -84,6 +90,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         if engine.isStale { engine.reload(hasAccess: hasAccess) }
         else { engine.start(schema: schemaID, hasAccess: hasAccess) }
+        sync.keyboardAppeared(settings: settings, hasAccess: hasAccess)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -93,6 +100,8 @@ final class KeyboardViewController: UIInputViewController {
             refreshSnapshot()
         }
         root?.setExpanded(false, animated: false)
+        root?.setClipboardOpen(false, animated: false)
+        sync.dismissSuggestion()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -125,6 +134,21 @@ final class KeyboardViewController: UIInputViewController {
             switch item {
             case .toggleLayout: self.toggleLayout()
             case .dismiss: self.dismissKeyboard()
+            case .clipboard: self.openClipboard()
+            case .suggestion: self.pasteSuggestion()
+            }
+        }
+        root.clipboard.onPick = { [weak self] text in
+            guard let self else { return }
+            self.insert(text)
+            self.root?.setClipboardOpen(false, animated: true)
+            self.updateAutoShift()
+        }
+        root.clipboard.onSend = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                let message = await self.sync.sendPasteboard()
+                self.root?.clipboard.flash(message)
             }
         }
         root.panel.onSelect = { [weak self] index in self?.selectCandidate(index) }
@@ -163,7 +187,9 @@ final class KeyboardViewController: UIInputViewController {
                     showPinyin: settings.appearance.showPinyin)
         root.keys.calloutsEnabled = settings.keyboard.keyPopup
         root.keys.cursorDragEnabled = !isComposing
-        root.bar.setToolbar(t9: layoutKind == .t9, message: bannerMessage())
+        root.bar.setToolbar(t9: layoutKind == .t9, message: bannerMessage(),
+                            clipboard: sync.isPaired && settings.sync.clipboard,
+                            suggestion: sync.suggestion?.text)
         refreshSideList()
     }
 
@@ -175,6 +201,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func bannerMessage() -> String? {
         if !hasFullAccess { return "开启「完全访问」后可使用中文输入" }
+        if engine.isSyncing { return nil }
         switch engine.status {
         case .noAccess: return "无法读取共享数据，请重新开启「完全访问」"
         case .notDeployed: return "请先打开「月影输入法」App 完成初始化"
@@ -221,9 +248,47 @@ final class KeyboardViewController: UIInputViewController {
         refreshLayout()
     }
 
+    // MARK: sync
+
+    private func syncChanged() {
+        refreshLayout()
+        if let root, root.isClipboardOpen {
+            root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
+        }
+    }
+
+    private func openClipboard() {
+        guard let root else { return }
+        sync.dismissSuggestion()
+        root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
+        root.setClipboardOpen(true, animated: true)
+        sync.reloadClipboard()
+    }
+
+    private func pasteSuggestion() {
+        guard let item = sync.suggestion else { return }
+        if isComposing { commitHighlighted() }
+        insert(item.text)
+        sync.dismissSuggestion()
+        updateAutoShift()
+    }
+
+    /// Waits for the current word to be finished, then lets librime merge the
+    /// computer's dictionary snapshot.
+    private func mergeDictionaryWhenIdle() async -> Bool {
+        for _ in 0..<80 where isComposing {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard !isComposing, engine.isReady else { return false }
+        let ok = await engine.syncUserData()
+        refreshSnapshot()
+        return ok
+    }
+
     // MARK: actions
 
     private func handle(_ action: KeyAction) {
+        if sync.suggestion != nil { sync.dismissSuggestion() }
         switch action {
         case .character(let s): typeCharacter(s)
         case .t9Digit(let d):

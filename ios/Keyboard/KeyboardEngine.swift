@@ -14,6 +14,8 @@ final class KeyboardEngine {
     }
 
     private(set) var status: Status = .idle
+    /// True while a dictionary merge runs; keys typed meanwhile are queued like during loading.
+    private(set) var isSyncing = false
     private(set) var schema = ""
     private var session: RimeSessionId = 0
     private var loadedStamp: Double = 0
@@ -75,6 +77,32 @@ final class KeyboardEngine {
         guard status != .loading else { return }
         if status == .ready { status = .idle }
         start(schema: schema, hasAccess: hasAccess)
+    }
+
+    /// Merges the computer's dictionary snapshots (Rime/sync) and reopens the session.
+    /// Call only while nothing is being composed.
+    func syncUserData() async -> Bool {
+        guard status == .ready else { return false }
+        isSyncing = true
+        status = .loading
+        session = 0
+        let schema = self.schema
+        let stamp = loadedStamp
+        let result: (ok: Bool, session: RimeSessionId) = await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let rime = RimeEngine.shared
+                let ok = rime.syncUserData()
+                let s = rime.createSession()
+                if s != 0 {
+                    rime.selectSchema(s, schema)
+                    rime.setOption(s, "ascii_mode", false)
+                }
+                cont.resume(returning: (ok, s))
+            }
+        }
+        isSyncing = false
+        finishLoading(session: result.session, stamp: stamp, loadedSchema: schema)
+        return result.ok
     }
 
     private func set(_ s: Status) {

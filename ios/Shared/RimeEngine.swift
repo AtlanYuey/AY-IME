@@ -90,8 +90,12 @@ final class RimeEngine: @unchecked Sendable {
         return true
     }
 
+    /// librime's sync_user_data: merges the snapshots in `<user>/sync`, exports our own,
+    /// and closes every session. Blocks until done.
     func syncUserData() -> Bool {
-        api.pointee.sync_user_data!() != 0
+        guard isInitialized, api.pointee.sync_user_data!() != 0 else { return false }
+        api.pointee.join_maintenance_thread!()
+        return true
     }
 
     func shutDown() {

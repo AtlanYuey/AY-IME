@@ -8,6 +8,7 @@ struct AYSettings: Codable, Equatable, Sendable {
     var input = Input()
     var keyboard = Keyboard()
     var hotwords = Hotwords()
+    var sync = Sync()
 
     struct Appearance: Codable, Equatable, Sendable {
         var theme: Theme = .system
@@ -52,6 +53,13 @@ struct AYSettings: Codable, Equatable, Sendable {
         var autoUpdate = true
     }
 
+    /// LAN sync with the computer (docs/SYNC.md); only used once paired.
+    struct Sync: Codable, Equatable, Sendable {
+        var enabled = true
+        var clipboard = true
+        var dictionary = true
+    }
+
     enum Theme: String, Codable, CaseIterable, Sendable { case system, light, dark }
     enum Layout: String, Codable, CaseIterable, Sendable { case qwerty, t9 }
     enum HapticStrength: String, Codable, CaseIterable, Sendable { case light, medium, rigid }
@@ -65,6 +73,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         input = (try? c.decode(Input.self, forKey: .input)) ?? Input()
         keyboard = (try? c.decode(Keyboard.self, forKey: .keyboard)) ?? Keyboard()
         hotwords = (try? c.decode(Hotwords.self, forKey: .hotwords)) ?? Hotwords()
+        sync = (try? c.decode(Sync.self, forKey: .sync)) ?? Sync()
     }
 
     static func load() -> AYSettings {

@@ -12,6 +12,7 @@
 #include "../common/Pipe.h"
 #include "../common/Utf.h"
 #include "Json.h"
+#include "Log.h"
 #include "resource.h"
 
 namespace ayime {
@@ -66,6 +67,7 @@ Server::Server(HINSTANCE instance) : instance_(instance) {
 int Server::Run() {
     HANDLE single = CreateMutexW(nullptr, TRUE, proto::kServerMutex);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        log::Write("already running");
         if (single) CloseHandle(single);
         return 0;
     }
@@ -76,12 +78,17 @@ int Server::Run() {
     wc.lpszClassName = kWindowClass;
     RegisterClassExW(&wc);
     hwnd_ = CreateWindowExW(0, kWindowClass, L"AY-IME", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, instance_, this);
-    if (!hwnd_) return 1;
+    if (!hwnd_) {
+        log::Write("CreateWindow failed: " + std::to_string(GetLastError()));
+        return 1;
+    }
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     refreshMessage_ = RegisterWindowMessageW(proto::kRefreshMessage);
 
+    log::Write(L"install dir: " + installDir_.wstring());
     settings_ = Settings::Load();
-    candidates_.Create(instance_, installDir_ / L"fonts", Settings::Directory() / L"Fonts");
+    if (!candidates_.Create(instance_, installDir_ / L"fonts", Settings::Directory() / L"Fonts"))
+        log::Write("candidate window: graphics device unavailable");
     candidates_.ApplySettings(settings_);
     candidates_.onSelect = [this](int i) { SelectByMouse(i); };
     candidates_.onPage = [this](bool backward) { PageByMouse(backward); };
@@ -91,6 +98,7 @@ int Server::Run() {
     ApplySync(settings_);
 
     StartDeploy(false);
+    log::Write("ready for connections");
     std::thread([this] { AcceptLoop(); }).detach();
     std::thread([this] { ControlLoop(); }).detach();
     std::thread([this] { WatchSettings(); }).detach();
@@ -434,13 +442,19 @@ void Server::DeployOnce(bool force) {
     const bool full = force || state.dataVersion != bundledDataVersion_ || state.deployedConfigHash != hash;
 
     RimeHost::Paths paths{dataDir_, userDir_, Settings::Directory() / L"Logs"};
+    log::Write(std::string("deploy: ") + (full ? "full" : "quick"));
+    const auto started = std::chrono::steady_clock::now();
     bool ok = false;
     {
         std::lock_guard lock(mutex_);
         ok = rime_.Start(paths);
     }
+    if (!ok) log::Write(L"deploy: librime did not start (data " + dataDir_.wstring() + L")");
     // ready_ is false, so nothing else touches librime while it compiles.
     if (ok) ok = rime_.Deploy(full);
+    log::Write(std::string("deploy: ") + (ok ? "ok" : "FAILED") + " in " +
+               std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                                   std::chrono::steady_clock::now() - started).count()) + " s");
     if (ok) {
         state = EngineState::Load();
         state.dataVersion = bundledDataVersion_;

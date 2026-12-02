@@ -7,6 +7,7 @@
 #include <string>
 
 #include "../common/Protocol.h"
+#include "Log.h"
 #include "Server.h"
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
@@ -37,7 +38,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    ayime::log::Init();
+    ayime::log::Write(L"start: " + args);
     int code = ayime::Server(instance).Run();
+    ayime::log::Write("exit: " + std::to_string(code));
     CoUninitialize();
     return code;
 }

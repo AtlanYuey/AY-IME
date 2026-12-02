@@ -156,7 +156,7 @@ jobs:
           New-Item -ItemType Directory -Force tests | Out-Null
           Copy-Item stage/AYIME.x86.dll, stage/AYIME.x64.dll, stage/AYIME.arm64x.dll tests/
           Copy-Item build/x64/Release/AYIMELoadTest.x64.exe, build/x86/Release/AYIMELoadTest.x86.exe, `
-                    build/arm64/Release/AYIMELoadTest.arm64.exe tests/
+                    build/arm64/Release/AYIMELoadTest.arm64.exe, build/x64/Release/AYIMEPipeTest.exe tests/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -204,3 +204,83 @@ jobs:
             Register "$env:WINDIR\System32\regsvr32.exe" $arm64x @('/u')
             Register "$env:WINDIR\SysWOW64\regsvr32.exe" $x86 @('/u')
           }
+
+  # Installs the real setup program and types "nihao" into the running engine,
+  # on x64 and on Windows on ARM (where the x64 server runs emulated).
+  smoke-test:
+    name: Install and type (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: AYIME-windows-setup
+          path: setup
+      - uses: actions/download-artifact@v7
+        with:
+          name: AYIME-windows-tests
+          path: tests
+
+      - name: Install, start the engine and type nihao
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem setup -Filter *.exe | Select-Object -First 1
+          $log = Join-Path $PWD install.log
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -Wait -PassThru
+          Write-Host "setup exit code: $($p.ExitCode)"
+          if ($p.ExitCode) { Get-Content $log; throw 'setup failed' }
+          $app = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+                  Where-Object { $_.DisplayName -like '*AY-IME*' -or $_.DisplayName -like '*月影*' } |
+                  Select-Object -First 1).InstallLocation
+          if (-not $app) { $app = Join-Path $env:ProgramFiles 'AY-IME' }
+          Write-Host "installed to $app"
+          Get-ChildItem $app | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+          Start-Sleep -Seconds 5
+          $server = Get-Process AYIMEServer -ErrorAction SilentlyContinue
+          if (-not $server) {
+            Write-Host 'Server not running after install; starting it'
+            $server = Start-Process (Join-Path $app AYIMEServer.exe) -WorkingDirectory $app -PassThru
+            Start-Sleep -Seconds 5
+          }
+          Get-Process AYIMEServer -ErrorAction SilentlyContinue | Format-Table Id, StartTime, WorkingSet | Out-String | Write-Host
+
+          & tests/AYIMEPipeTest.exe 600
+          $code = $LASTEXITCODE
+          if ($code) { Write-Host "::error::typing test failed ($code)" }
+          $alive = Get-Process AYIMEServer -ErrorAction SilentlyContinue
+          Write-Host "server still running: $([bool]$alive)"
+          if ($server -and $server.HasExited) { Write-Host "server exit code: $($server.ExitCode)" }
+          if ($code -or -not $alive) { exit 1 }
+
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          $logs = Join-Path $env:APPDATA 'AY-IME\Logs'
+          if (Test-Path $logs) {
+            Get-ChildItem $logs -Recurse | Select-Object FullName, Length | Format-Table | Out-String | Write-Host
+            Get-ChildItem $logs -File -Recurse | Where-Object { $_.Extension -ne '.dmp' } | ForEach-Object {
+              Write-Host "===== $($_.Name)"; Get-Content $_.FullName -Tail 80
+            }
+          } else { Write-Host "no log folder at $logs" }
+          Write-Host '===== application errors'
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddHours(-1) } `
+            -ErrorAction SilentlyContinue | Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message |
+            Out-String | Write-Host
+          if (Test-Path install.log) { Write-Host '===== install.log (tail)'; Get-Content install.log -Tail 40 }
+          New-Item -ItemType Directory -Force collected | Out-Null
+          if (Test-Path $logs) { Copy-Item $logs collected/ -Recurse }
+          if (Test-Path install.log) { Copy-Item install.log collected/ }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: AYIME-smoke-logs-${{ matrix.os }}
+          path: collected/
+          retention-days: 7

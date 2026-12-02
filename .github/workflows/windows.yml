@@ -148,6 +148,7 @@ jobs:
         with:
           name: AYIME-windows-files
           path: stage/
+          if-no-files-found: error
 
       - name: Collect load tests
         shell: pwsh
@@ -203,4 +204,3 @@ jobs:
             Register "$env:WINDIR\System32\regsvr32.exe" $arm64x @('/u')
             Register "$env:WINDIR\SysWOW64\regsvr32.exe" $x86 @('/u')
           }
-          if-no-files-found: error

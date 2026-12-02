@@ -90,8 +90,12 @@ DWORD ReadCompartmentOf(IUnknown* owner, const GUID& guid, DWORD fallback) {
 }
 
 bool IsReleaseRelevant(uint32_t keysym) {
-    // Releases matter only for Shift / Ctrl, which toggle 中/英 when tapped alone.
-    return keysym == k::Shift_L || keysym == k::Shift_R || keysym == k::Control_L || keysym == k::Control_R;
+    // Shift / Ctrl toggle 中/英 when tapped alone. 万象's backspace guard eats Backspace
+    // after a held Backspace has emptied the input, until it sees the key released;
+    // without the release it kept eating every later Backspace, so committed text
+    // could no longer be deleted.
+    return keysym == k::Shift_L || keysym == k::Shift_R || keysym == k::Control_L || keysym == k::Control_R ||
+           keysym == k::BackSpace;
 }
 }  // namespace
 
@@ -293,6 +297,14 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     if (up && !IsReleaseRelevant(key.keysym)) return false;
     // Shortcuts such as Ctrl+C go straight to the application unless we're composing.
     if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask))) return false;
+
+    if (!up && key.keysym == k::BackSpace && !(lp & (1 << 30))) {
+        // A fresh press (not auto-repeat), so the key was released since the last one even
+        // if that release never reached us (focus moved, another window took it): tell Rime,
+        // so its backspace guard does not keep eating presses.
+        proto::Response ignored;
+        pipe_.Call(proto::Command::ProcessKey, ignored, key.keysym, key.mask | k::ReleaseMask);
+    }
 
     PendingKey p;
     p.valid = true;

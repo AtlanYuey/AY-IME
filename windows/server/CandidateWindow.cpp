@@ -267,11 +267,10 @@ void CandidateWindow::Layout() {
     auto commentFormat = MakeFormat(size * 0.72f, 400);
     if (!textFormat || !labelFormat || !commentFormat) return;
 
-    // Spacing grows with the corner radius: a very round card gets more room at its
-    // edges and pill-shaped highlights, so text never crowds the curve.
-    const float radius = float(settings_.cornerRadius);
-    const float edgeY = std::max(5.f, radius * 0.3f + 2.f);
-    const float edgeX = std::max(6.f, radius * 0.45f + 3.f);
+    // One inset on every side, as in macOS menus: the highlight sits the same distance
+    // from the card's top, bottom and leading edge, and its corners are concentric with
+    // the card's (radius = card radius - inset, a capsule once the card is one).
+    const float inset = std::max(4.f, std::round(size * 0.25f));
     const float gap = 2, labelGap = std::round(size * 0.3f);
     float lineHeight = size * 1.33f;
     {
@@ -282,11 +281,14 @@ void CandidateWindow::Layout() {
             lineHeight = m.height;
         }
     }
-    const float padY = std::round(4 + size * 0.06f);
+    const float padY = std::round(3 + size * 0.12f);
     const float itemHeight = lineHeight + 2 * padY;
-    pillRadius_ = std::clamp(radius - edgeY, 4.f, itemHeight / 2);
-    const float padX = std::max(8.f, std::round(pillRadius_ * 0.5f + 4));
-    textInset_ = edgeX + padX;
+    const float cardRadius = std::min(float(settings_.cornerRadius), itemHeight / 2 + inset);
+    pillRadius_ = std::clamp(cardRadius - inset, 3.f, itemHeight / 2);
+    // Text clears the highlight's curve; a capsule needs a little more room at its ends.
+    const float padX = std::round(std::max(size * 0.5f, pillRadius_ * 0.6f + 2));
+    textInset_ = inset + padX;
+    const float edgeX = inset, edgeY = inset;
 
     float top = edgeY;
     float preeditWidth = 0;
@@ -297,7 +299,7 @@ void CandidateWindow::Layout() {
         preedit_->GetMetrics(&m);
         preeditAt_ = D2D1::Point2F(edgeX + padX, top + 2);
         preeditWidth = m.widthIncludingTrailingWhitespace + 2 * (edgeX + padX);
-        top += m.height + 4;
+        top += m.height + 2;
     }
 
     const bool vertical = settings_.candidateLayout == "vertical";
@@ -444,7 +446,8 @@ void CandidateWindow::Render() {
     if (FAILED(dc_->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap))) return;
     dc_->SetDpi(float(dpi_), float(dpi_));
 
-    const float radius = modeTip_ ? 12.f : float(settings_.cornerRadius);
+    // A radius beyond half the card's height would just be a capsule.
+    const float radius = std::min({modeTip_ ? 12.f : float(settings_.cornerRadius), card_.height / 2, card_.width / 2});
     // The highlight follows the window's curve (concentric corners), set in Layout().
     const float pillRadius = pillRadius_;
     const D2D1_ROUNDED_RECT card =

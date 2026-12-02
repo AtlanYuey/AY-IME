@@ -243,6 +243,15 @@ int wmain(int argc, wchar_t** argv) {
     Tap(VK_OEM_PERIOD);
     Shot(L"after-period");
 
+    // Backspace empties a composition, then keeps deleting committed text.
+    Type("wo");
+    Tap(VK_BACK);
+    Tap(VK_BACK);
+    Shot(L"composition-emptied");
+    Tap(VK_BACK);
+    Tap(VK_BACK);
+    Shot(L"after-backspace");
+
     Chord(VK_CONTROL, 'A');
     Chord(VK_CONTROL, 'C');
     Sleep(500);
@@ -260,7 +269,12 @@ int wmain(int argc, wchar_t** argv) {
     expect(L"我爱你");
     expect(L"2026 ");
     expect(L"shurufa");   // Enter commits the raw input
-    expect(L"今天天气很好");
+    expect(L"今天天气很");
+    // 。 and 好 deleted after the composition was emptied.
+    if (text.size() < 5 || text.compare(text.size() - 5, 5, L"今天天气很") != 0) {
+        std::printf("FAILED: Backspace did not delete committed text\n");
+        ok = false;
+    }
     if (ok) std::printf("OK: typed in Notepad\n");
     return ok ? 0 : 1;
 }

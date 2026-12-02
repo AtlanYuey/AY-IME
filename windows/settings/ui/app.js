@@ -218,15 +218,19 @@ function renderPreview() {
   box.classList.toggle("vertical", get("windows.candidateLayout") === "vertical");
   const radius = Number(get("windows.cornerRadius"));
   box.style.borderRadius = `${radius}px`;
-  // Same spacing rules as the real window (CandidateWindow::Layout).
+  // Same spacing rules as the real window (CandidateWindow::Layout): one inset on every
+  // side and a highlight concentric with the card.
   const size = Number(get("windows.fontSize"));
-  const edgeY = Math.max(5, radius * 0.3 + 2), edgeX = Math.max(6, radius * 0.45 + 3);
-  const padY = Math.round(4 + size * 0.06);
-  const pill = Math.min(Math.max(radius - edgeY, 4), (size * 1.33 + 2 * padY) / 2);
-  const padX = Math.max(8, Math.round(pill * 0.5 + 4));
-  box.style.padding = `${edgeY}px ${edgeX}px`;
+  const inset = Math.max(4, Math.round(size * 0.25));
+  const padY = Math.round(3 + size * 0.12);
+  const itemH = size * 1.33 + 2 * padY;
+  const cardRadius = Math.min(radius, itemH / 2 + inset);
+  const pill = Math.min(Math.max(cardRadius - inset, 3), itemH / 2);
+  const padX = Math.round(Math.max(size * 0.5, pill * 0.6 + 2));
+  box.style.padding = `${inset}px`;
   box.style.setProperty("--c-pill", `${pill}px`);
   box.style.setProperty("--c-pad", `${padY}px ${padX}px`);
+  box.style.setProperty("--c-pad-x", `${padX}px`);
   const accent = get("appearance.accent");
   box.style.setProperty("--c-accent", accent === "system" ? "var(--accent-base)" : accent);
   const family = get("appearance.fontFamily");

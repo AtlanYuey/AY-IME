@@ -14,8 +14,8 @@ struct Settings {
     std::string fontFamily = "system";   // system = HarmonyOS Sans
     double fontSize = 16;                // windows.fontSize: candidate size in DIPs (px at 100%)
     int fontWeight = 400;
-    int candidateCount = 6;
-    bool showPinyin = true;
+    int candidateCount = 9;              // windows.candidateCount: page size, 3…9
+    bool showPinyin = false;             // windows.showPinyin: pinyin row inside the candidate window
     std::string accent = "system";
     // input
     bool fuzzy_zh_z = false, fuzzy_ch_c = false, fuzzy_sh_s = false;

@@ -15,6 +15,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private var chinese = true
     private var page: KeyboardPage = .letters
+    private var symbolsReturn: KeyboardPage = .numbers
     private var shift: ShiftState = .off
     private var shiftIsAuto = false
     private var lastShiftTap: CFTimeInterval = 0
@@ -192,6 +193,7 @@ final class KeyboardViewController: UIInputViewController {
         var c = LayoutContext()
         c.chinese = chinese
         c.page = page
+        c.symbolsReturn = symbolsReturn
         c.shift = shift
         c.t9 = layoutKind == .t9
         c.needsGlobe = needsInputModeSwitchKey
@@ -212,6 +214,7 @@ final class KeyboardViewController: UIInputViewController {
                     showPinyin: settings.appearance.showPinyin)
         root.keys.calloutsEnabled = settings.keyboard.keyPopup
         root.keys.cursorDragEnabled = !isComposing
+        root.bar.toolbarAlignment = settings.keyboard.toolbarAlignment
         root.bar.setToolbar(t9: layoutKind == .t9, traditional: settings.input.traditional,
                             editing: root.isEditing, clipboardOpen: root.isClipboardOpen,
                             message: bannerMessage(), suggestion: sync.suggestion?.text)
@@ -623,6 +626,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func switchPage(_ p: KeyboardPage) {
         if p != .letters && chinese && isComposing { commitHighlighted() }
+        if p == .symbols && page != .symbols { symbolsReturn = page }
         page = p
         if p == .letters { updateAutoShift() }
         refreshLayout()

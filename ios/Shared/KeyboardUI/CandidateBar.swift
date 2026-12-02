@@ -13,6 +13,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
 
     private var style: KeyboardStyle
     private var showPinyin = true
+    var toolbarAlignment: AYSettings.ToolbarAlignment = .center {
+        didSet { if toolbarAlignment != oldValue { setNeedsLayout() } }
+    }
     private(set) var candidates: [RimeCandidateItem] = []
     private var highlighted = 0
     private var composing = false
@@ -219,13 +222,20 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         let edge: CGFloat = 12
         logo.frame = CGRect(x: edge, y: (b.height - 26) / 2, width: 26, height: 26)
         dismissButton.frame = CGRect(x: b.width - edge - size, y: y, width: size, height: size)
-        // Round buttons spread over the space between the mark and the dismiss button.
+        // Round buttons in a group, centred on the bar or packed next to the hide button.
         let buttons = [layoutButton, traditionalButton, clipboardButton, editButton]
         let start = logo.frame.maxX + 14
-        let end = dismissButton.frame.minX - 14
-        let spacing = min(22, max(8, (end - start - CGFloat(buttons.count) * size) / CGFloat(buttons.count)))
+        let end = dismissButton.frame.minX - 12
+        let spacing = min(12, max(6, (end - start - CGFloat(buttons.count) * size) / CGFloat(buttons.count)))
+        let group = CGFloat(buttons.count) * size + CGFloat(buttons.count - 1) * spacing
+        var x: CGFloat
+        switch toolbarAlignment {
+        case .center: x = (b.width - group) / 2
+        case .trailing: x = end - group
+        }
+        x = min(max(x, start), end - group)
         for (i, button) in buttons.enumerated() {
-            button.frame = CGRect(x: start + CGFloat(i) * (size + spacing), y: y, width: size, height: size)
+            button.frame = CGRect(x: x + CGFloat(i) * (size + spacing), y: y, width: size, height: size)
         }
         let middle = CGRect(x: start, y: 0, width: max(0, end - start), height: b.height)
         messageLabel.frame = middle
@@ -386,20 +396,17 @@ final class MoonMark: UIView {
     }
 }
 
-/// A single candidate: text on a rounded highlight when it is the current one.
+/// A single candidate. The current one is told apart by colour only, no box.
 final class CandidateCell: UICollectionViewCell {
     static let reuseID = "CandidateCell"
     private let label = UILabel()
-    private let pill = UIView()
     private var style: KeyboardStyle?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        pill.layer.cornerCurve = .continuous
-        pill.layer.cornerRadius = 8
-        contentView.addSubview(pill)
         label.textAlignment = .center
         contentView.addSubview(label)
+        contentView.layer.cornerCurve = .continuous
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -412,8 +419,8 @@ final class CandidateCell: UICollectionViewCell {
         label.text = text
         label.font = font
         label.textColor = highlighted ? style.accent : style.keyText
-        pill.backgroundColor = highlighted ? style.highlightFill : .clear
         accessibilityLabel = text
+        accessibilityTraits = highlighted ? [.button, .selected] : .button
     }
 
     override var isHighlighted: Bool {
@@ -427,6 +434,5 @@ final class CandidateCell: UICollectionViewCell {
         super.layoutSubviews()
         contentView.layer.cornerRadius = 8
         label.frame = contentView.bounds
-        pill.frame = contentView.bounds.insetBy(dx: 2, dy: 5)
     }
 }

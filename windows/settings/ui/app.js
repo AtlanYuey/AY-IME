@@ -16,12 +16,12 @@ const DEFAULTS = {
   },
   hotwords: { autoUpdate: true },
   sync: { enabled: false, clipboard: true, dictionary: true },
-  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true },
+  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, candidateCount: 9, showPinyin: false },
 };
 
 const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];
 const ACCENT_NAMES = { system: "跟随 Windows 主题色", "#0A84FF": "蓝色", "#3FA9F5": "天蓝", "#30B0C7": "青色", "#34C759": "绿色", "#FF9500": "橙色", "#FF3B30": "红色", "#8E8E93": "石墨" };
-const SAMPLE = ["月影", "越影", "月", "悦", "越", "约"];
+const SAMPLE = ["月影", "越影", "月", "悦", "越", "约", "乐", "阅", "跃"];
 
 let doc = structuredClone(DEFAULTS);
 let systemFonts = [];
@@ -218,18 +218,26 @@ function renderPreview() {
   box.classList.toggle("vertical", get("windows.candidateLayout") === "vertical");
   const radius = Number(get("windows.cornerRadius"));
   box.style.borderRadius = `${radius}px`;
-  box.style.setProperty("--c-radius", `${Math.max(radius, 6)}px`);
+  // Same spacing rules as the real window (CandidateWindow::Layout).
+  const size = Number(get("windows.fontSize"));
+  const edgeY = Math.max(5, radius * 0.3 + 2), edgeX = Math.max(6, radius * 0.45 + 3);
+  const padY = Math.round(4 + size * 0.06);
+  const pill = Math.min(Math.max(radius - edgeY, 4), (size * 1.33 + 2 * padY) / 2);
+  const padX = Math.max(8, Math.round(pill * 0.5 + 4));
+  box.style.padding = `${edgeY}px ${edgeX}px`;
+  box.style.setProperty("--c-pill", `${pill}px`);
+  box.style.setProperty("--c-pad", `${padY}px ${padX}px`);
   const accent = get("appearance.accent");
   box.style.setProperty("--c-accent", accent === "system" ? "var(--accent-base)" : accent);
   const family = get("appearance.fontFamily");
   box.style.fontFamily = family === "system" ? '"HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif' : `"${family}", "HarmonyOS Sans SC", sans-serif`;
   box.style.fontSize = `${get("windows.fontSize")}px`;
   box.style.fontWeight = String(get("appearance.fontWeight"));
-  $("#preview-pinyin").hidden = !get("appearance.showPinyin");
+  $("#preview-pinyin").hidden = !get("windows.showPinyin");
 
   const list = $("#preview-list");
   list.textContent = "";
-  SAMPLE.slice(0, Number(get("appearance.candidateCount"))).forEach((word, i) => {
+  SAMPLE.slice(0, Number(get("windows.candidateCount"))).forEach((word, i) => {
     const item = document.createElement("div");
     item.className = "item" + (i === 0 ? " hl" : "");
     item.innerHTML = '<span class="n"></span><span class="w"></span>';

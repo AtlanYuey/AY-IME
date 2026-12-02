@@ -244,7 +244,6 @@ void CandidateWindow::Layout() {
     items_.clear();
     preedit_.Reset();
     const float size = float(settings_.fontSize);
-    const float pad = 6, padX = 8, padY = 4, gap = 2, labelGap = 5;
 
     if (modeTip_) {
         auto f = MakeFormat(size * 1.15f, 500);
@@ -258,28 +257,51 @@ void CandidateWindow::Layout() {
         item.textAt = D2D1::Point2F((side - m.widthIncludingTrailingWhitespace) / 2, (side - m.height) / 2);
         items_.push_back(std::move(item));
         card_ = D2D1::SizeF(side, side);
+        pillRadius_ = 8;
+        textInset_ = 0;
         return;
     }
 
     auto textFormat = MakeFormat(size, settings_.fontWeight);
-    auto labelFormat = MakeFormat(size * 0.78f, 400);
+    auto labelFormat = MakeFormat(size * 0.75f, 400);
     auto commentFormat = MakeFormat(size * 0.72f, 400);
     if (!textFormat || !labelFormat || !commentFormat) return;
 
-    float top = pad;
+    // Spacing grows with the corner radius: a very round card gets more room at its
+    // edges and pill-shaped highlights, so text never crowds the curve.
+    const float radius = float(settings_.cornerRadius);
+    const float edgeY = std::max(5.f, radius * 0.3f + 2.f);
+    const float edgeX = std::max(6.f, radius * 0.45f + 3.f);
+    const float gap = 2, labelGap = std::round(size * 0.3f);
+    float lineHeight = size * 1.33f;
+    {
+        ComPtr<IDWriteTextLayout> probe;
+        if (SUCCEEDED(dwrite_->CreateTextLayout(L"\x6C49", 1, textFormat.Get(), 400, 200, &probe))) {
+            DWRITE_TEXT_METRICS m{};
+            probe->GetMetrics(&m);
+            lineHeight = m.height;
+        }
+    }
+    const float padY = std::round(4 + size * 0.06f);
+    const float itemHeight = lineHeight + 2 * padY;
+    pillRadius_ = std::clamp(radius - edgeY, 4.f, itemHeight / 2);
+    const float padX = std::max(8.f, std::round(pillRadius_ * 0.5f + 4));
+    textInset_ = edgeX + padX;
+
+    float top = edgeY;
     float preeditWidth = 0;
     if (settings_.showPinyin && !state_.preedit.empty()) {
         auto f = MakeFormat(size * 0.8f, 400);
         dwrite_->CreateTextLayout(state_.preedit.c_str(), UINT32(state_.preedit.size()), f.Get(), 4096, 512, &preedit_);
         DWRITE_TEXT_METRICS m{};
         preedit_->GetMetrics(&m);
-        preeditAt_ = D2D1::Point2F(pad + padX, top);
-        preeditWidth = m.widthIncludingTrailingWhitespace + 2 * (pad + padX);
-        top += m.height + 3;
+        preeditAt_ = D2D1::Point2F(edgeX + padX, top + 2);
+        preeditWidth = m.widthIncludingTrailingWhitespace + 2 * (edgeX + padX);
+        top += m.height + 4;
     }
 
     const bool vertical = settings_.candidateLayout == "vertical";
-    float x = pad, y = top, maxRight = 0, rowHeight = 0;
+    float x = edgeX, y = top, maxRight = 0;
     std::vector<float> widths;
     for (size_t i = 0; i < state_.candidates.size(); ++i) {
         const auto& c = state_.candidates[i];
@@ -295,18 +317,25 @@ void CandidateWindow::Layout() {
         item.label->GetMetrics(&lm);
         item.text->GetMetrics(&tm);
         if (item.comment) item.comment->GetMetrics(&cm);
-        float h = padY * 2 + std::max({lm.height, tm.height, cm.height});
-        float w = padX + lm.widthIncludingTrailingWhitespace + labelGap + tm.widthIncludingTrailingWhitespace +
-                  (item.comment ? labelGap + cm.widthIncludingTrailingWhitespace : 0) + padX;
+        const float h = std::max(itemHeight, padY * 2 + std::max({lm.height, tm.height, cm.height}));
+        const float w = padX + lm.widthIncludingTrailingWhitespace + labelGap + tm.widthIncludingTrailingWhitespace +
+                        (item.comment ? labelGap + cm.widthIncludingTrailingWhitespace : 0) + padX;
         item.rect = D2D1::RectF(x, y, x + w, y + h);
         float cx = x + padX;
-        item.labelAt = D2D1::Point2F(cx, y + (h - lm.height) / 2 + (tm.height - lm.height) * 0.12f);
+        // Numbers share the candidates' baseline.
+        DWRITE_LINE_METRICS lineL{}, lineT{};
+        UINT32 n = 0;
+        item.label->GetLineMetrics(&lineL, 1, &n);
+        item.text->GetLineMetrics(&lineT, 1, &n);
+        const float textTop = y + (h - tm.height) / 2;
+        item.labelAt = D2D1::Point2F(cx, textTop + lineT.baseline - lineL.baseline);
         cx += lm.widthIncludingTrailingWhitespace + labelGap;
-        item.textAt = D2D1::Point2F(cx, y + (h - tm.height) / 2);
+        item.textAt = D2D1::Point2F(cx, textTop);
         cx += tm.widthIncludingTrailingWhitespace + labelGap;
-        item.commentAt = D2D1::Point2F(cx, y + (h - cm.height) / 2);
+        DWRITE_LINE_METRICS lineC{};
+        if (item.comment) item.comment->GetLineMetrics(&lineC, 1, &n);
+        item.commentAt = D2D1::Point2F(cx, textTop + lineT.baseline - lineC.baseline);
         maxRight = std::max(maxRight, x + w);
-        rowHeight = std::max(rowHeight, h);
         widths.push_back(w);
         if (vertical) y += h + gap;
         else x += w + gap;
@@ -317,13 +346,14 @@ void CandidateWindow::Layout() {
         float widest = 0;
         for (float w : widths) widest = std::max(widest, w);
         for (auto& item : items_) item.rect.right = item.rect.left + widest;
-        maxRight = pad + widest;
+        maxRight = edgeX + widest;
         y -= gap;
+    } else if (!items_.empty()) {
+        y += items_[0].rect.bottom - items_[0].rect.top;
     } else {
-        y += rowHeight;
+        y = top - 4;
     }
-    if (items_.empty()) y = top - 3;
-    card_ = D2D1::SizeF(std::max(maxRight + pad, preeditWidth), y + pad);
+    card_ = D2D1::SizeF(std::max(maxRight + edgeX, preeditWidth), y + edgeY);
 }
 
 void CandidateWindow::Place(const RECT& caret) {
@@ -337,7 +367,8 @@ void CandidateWindow::Place(const RECT& caret) {
     const int w = int(std::ceil((card_.width + 2 * margin_) * s));
     const int h = int(std::ceil((card_.height + 2 * margin_) * s));
     const int m = int(margin_ * s);
-    int x = caret.left - m - (modeTip_ ? 0 : int(14 * s));
+    // The first candidate's number lines up with the caret.
+    int x = caret.left - m - int(textInset_ * s);
     int y = caret.bottom + int(3 * s) - m;
     if (y + h - m > mi.rcWork.bottom) y = caret.top - h + m - int(3 * s);
     x = std::clamp(x, int(mi.rcWork.left) - m, std::max(int(mi.rcWork.left) - m, int(mi.rcWork.right) - w + m));
@@ -414,8 +445,8 @@ void CandidateWindow::Render() {
     dc_->SetDpi(float(dpi_), float(dpi_));
 
     const float radius = modeTip_ ? 12.f : float(settings_.cornerRadius);
-    // The highlight follows the window's curve, a little tighter (concentric corners).
-    const float pillRadius = std::max(4.f, radius - 5.f);
+    // The highlight follows the window's curve (concentric corners), set in Layout().
+    const float pillRadius = pillRadius_;
     const D2D1_ROUNDED_RECT card =
         D2D1::RoundedRect(D2D1::RectF(margin_, margin_, margin_ + card_.width, margin_ + card_.height), radius, radius);
 

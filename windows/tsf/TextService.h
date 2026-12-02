@@ -86,8 +86,7 @@ private:
         bool ok = false;     // the server answered
         bool up = false;
         WPARAM vk = 0;
-        LPARAM lp = 0;
-        LONG time = 0;       // GetMessageTime(): tells two presses of the same key apart
+        ULONGLONG at = 0;    // GetTickCount64() when the key was first seen
         bool eaten = false;
         proto::Response response;
     };

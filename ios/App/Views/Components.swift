@@ -82,6 +82,7 @@ private struct PreviewRepresentable: UIViewRepresentable {
         context.coordinator.feedback = feedback
         view.keys.onKeyDown = { model in feedback.keyDown(model) }
         view.keys.calloutsEnabled = settings.keyboard.keyPopup
+        view.bar.toolbarAlignment = settings.keyboard.toolbarAlignment
         view.keys.sideList.setItems(T9Pinyin.choices(forDigits: "98"))
         view.update(snapshot: Self.demo)
         return view

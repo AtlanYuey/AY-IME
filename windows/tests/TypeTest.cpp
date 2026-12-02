@@ -4,7 +4,8 @@
 //
 //   AYIMETypeTest.exe <output folder>
 //
-// Prints the final document text. Exit code 0 when the first phrase came out as 你好.
+// Prints the final document text. Exit code 0 when every phrase came out as expected
+// (each key reached the engine exactly once).
 #include <windows.h>
 #include <msctf.h>
 
@@ -131,14 +132,26 @@ HWND FindNotepad() {
     return nullptr;
 }
 
-void Foreground(HWND w) {
-    // The foreground lock lets a process that just sent input take the foreground.
-    Key(VK_MENU, true);
-    Key(VK_MENU, false);
+bool Foreground(HWND w) {
     ShowWindow(w, SW_SHOWNORMAL);
-    SetWindowPos(w, nullptr, 120, 80, 900, 560, SWP_NOZORDER);
-    SetForegroundWindow(w);
-    Sleep(800);
+    SetWindowPos(w, HWND_TOP, 120, 80, 900, 560, 0);
+    for (int i = 0; i < 20 && GetForegroundWindow() != w; ++i) {
+        // The foreground lock lets the thread that owns the foreground, or one that just
+        // sent input, hand it over: join that thread's input queue and tap Alt.
+        HWND current = GetForegroundWindow();
+        const DWORD them = current ? GetWindowThreadProcessId(current, nullptr) : 0;
+        const DWORD us = GetCurrentThreadId();
+        if (them && them != us) AttachThreadInput(us, them, TRUE);
+        Key(VK_MENU, true);
+        Key(VK_MENU, false);
+        BringWindowToTop(w);
+        SetForegroundWindow(w);
+        SetFocus(w);
+        if (them && them != us) AttachThreadInput(us, them, FALSE);
+        Sleep(300);
+    }
+    Sleep(500);
+    return GetForegroundWindow() == w;
 }
 
 void ActivateProfile() {
@@ -239,7 +252,19 @@ int wmain(int argc, wchar_t** argv) {
     Sleep(500);
     const std::wstring text = ClipboardText();
     std::printf("document: [%s]\n", Utf8(text).c_str());
-    const bool ok = text.rfind(L"你好", 0) == 0;
-    std::printf(ok ? "OK: typed in Notepad\n" : "FAILED: document does not start with 你好\n");
+    bool ok = true;
+    auto expect = [&](const wchar_t* part, bool atStart = false) {
+        const size_t at = text.find(part);
+        if (at == std::wstring::npos || (atStart && at != 0)) {
+            std::printf("FAILED: expected [%s]%s\n", Utf8(part).c_str(), atStart ? " at the start" : "");
+            ok = false;
+        }
+    };
+    expect(L"你好", true);
+    expect(L"我爱你");
+    expect(L"2026 ");
+    expect(L"shurufa");   // Enter commits the raw input
+    expect(L"今天天气很好");
+    if (ok) std::printf("OK: typed in Notepad\n");
     return ok ? 0 : 1;
 }

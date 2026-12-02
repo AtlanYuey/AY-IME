@@ -107,10 +107,10 @@ final class KeyView: UIView {
         switch model.role {
         case .character:
             let hinted = model.alternate != nil && !model.subtitle.isEmpty
-            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : (hinted ? 21 : 23), weight: .regular)
+            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : (hinted ? 22 : 24), weight: .medium)
             titleLabel.text = model.title
             if hinted {
-                subtitleLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
+                subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
                 subtitleLabel.text = model.subtitle
             }
         case .t9 where model.subtitle.isEmpty:
@@ -123,14 +123,16 @@ final class KeyView: UIView {
             subtitleLabel.font = .systemFont(ofSize: 10, weight: .regular)
             subtitleLabel.text = model.subtitle
         case .language:
-            let s = NSMutableAttributedString(string: model.title, attributes: [
-                .font: UIFont.systemFont(ofSize: 17, weight: .medium), .foregroundColor: text,
-            ])
-            s.append(NSAttributedString(string: "/" + model.subtitle, attributes: [
-                .font: UIFont.systemFont(ofSize: 12, weight: .regular), .foregroundColor: style.secondaryText,
-            ]))
-            titleLabel.attributedText = s
-        case .function, .space, .returnKey:
+            // 中 up-left, 英 down-right: the current language is the big one.
+            titleLabel.font = .systemFont(ofSize: 17, weight: .medium)
+            titleLabel.text = model.title
+            subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
+            subtitleLabel.text = model.subtitle
+        case .space:
+            titleLabel.font = .systemFont(ofSize: 15, weight: .regular)
+            titleLabel.textColor = style.secondaryText
+            titleLabel.text = model.title
+        case .function, .returnKey:
             titleLabel.font = .systemFont(ofSize: 16, weight: .regular)
             titleLabel.text = model.title
         }
@@ -170,6 +172,9 @@ final class KeyView: UIView {
         case .character:
             // Letters sit slightly above centre, like the system keyboard.
             titleLabel.frame = b.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: -1)
+        case .language:
+            titleLabel.frame = CGRect(x: b.midX - 17, y: b.midY - 17, width: 22, height: 22)
+            subtitleLabel.frame = CGRect(x: b.midX - 1, y: b.midY + 1, width: 18, height: 16)
         default:
             titleLabel.frame = b.insetBy(dx: 4, dy: 0)
         }

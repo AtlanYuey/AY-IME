@@ -48,8 +48,6 @@ Settings Settings::Load() {
         if (auto v = a->get("theme")) s.theme = v->asString(s.theme);
         if (auto v = a->get("fontFamily")) s.fontFamily = v->asString(s.fontFamily);
         if (auto v = a->get("fontWeight")) s.fontWeight = int(v->asNumber(s.fontWeight));
-        if (auto v = a->get("candidateCount")) s.candidateCount = int(v->asNumber(s.candidateCount));
-        if (auto v = a->get("showPinyin")) s.showPinyin = v->asBool(s.showPinyin);
         if (auto v = a->get("accent")) s.accent = v->asString(s.accent);
     }
     if (auto in = root.get("input")) {
@@ -83,6 +81,10 @@ Settings Settings::Load() {
         }
         if (auto v = w->get("selectKeys")) s.selectKeys = v->asString(s.selectKeys);
         if (auto v = w->get("grammarModel")) s.grammarModel = v->asBool(s.grammarModel);
+        // appearance.candidateCount / showPinyin are the iOS values; Windows has its own,
+        // since the candidate window numbers 1–9 like the system IME and keeps pinyin inline.
+        if (auto v = w->get("candidateCount")) s.candidateCount = int(v->asNumber(s.candidateCount));
+        if (auto v = w->get("showPinyin")) s.showPinyin = v->asBool(s.showPinyin);
     }
     return s.Sanitized();
 }
@@ -91,7 +93,8 @@ Settings Settings::Sanitized() const {
     Settings s = *this;
     s.fontSize = std::clamp(s.fontSize, 10.0, 32.0);
     s.fontWeight = std::clamp(s.fontWeight / 100 * 100, 100, 900);
-    s.candidateCount = std::clamp(s.candidateCount, 3, 6);
+    // 9 per page: 万象's 7/8/9 tone keys then select candidates while the menu is open.
+    s.candidateCount = std::clamp(s.candidateCount, 3, 9);
     s.cornerRadius = std::clamp(s.cornerRadius, 0, 24);
     if (s.theme != "light" && s.theme != "dark") s.theme = "system";
     if (s.candidateLayout != "vertical") s.candidateLayout = "horizontal";
@@ -126,8 +129,7 @@ void Settings::Save() const {
     { json::Value x; x.type = json::Value::Type::Number; x.number = 1; root.object["version"] = x; }
     auto& a = obj(root, "appearance");
     str(a, "theme", s.theme); str(a, "fontFamily", s.fontFamily);
-    num(a, "fontWeight", s.fontWeight); num(a, "candidateCount", s.candidateCount);
-    boo(a, "showPinyin", s.showPinyin); str(a, "accent", s.accent);
+    num(a, "fontWeight", s.fontWeight); str(a, "accent", s.accent);
     auto& in = obj(root, "input");
     auto& f = obj(in, "fuzzy");
     boo(f, "zh_z", s.fuzzy_zh_z); boo(f, "ch_c", s.fuzzy_ch_c); boo(f, "sh_s", s.fuzzy_sh_s);
@@ -142,6 +144,7 @@ void Settings::Save() const {
     num(w, "cornerRadius", s.cornerRadius);
     str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
     boo(w, "grammarModel", s.grammarModel);
+    num(w, "candidateCount", s.candidateCount); boo(w, "showPinyin", s.showPinyin);
     json::Value pages; pages.type = json::Value::Type::Array;
     if (s.pageMinusEqual) { json::Value x; x.type = json::Value::Type::String; x.string = "minus_equal"; pages.array.push_back(x); }
     if (s.pageCommaPeriod) { json::Value x; x.type = json::Value::Type::String; x.string = "comma_period"; pages.array.push_back(x); }

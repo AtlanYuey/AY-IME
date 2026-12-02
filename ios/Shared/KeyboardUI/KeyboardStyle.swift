@@ -16,25 +16,26 @@ struct KeyboardStyle: Equatable {
     }()
 
     // Geometry ---------------------------------------------------------
-    var keyCornerRadius: CGFloat { Self.isModernDesign ? 9 : 7 }
-    var rowGap: CGFloat { 11 * heightScale.squareRoot() }
-    var keyGap: CGFloat { 6 }
-    /// A little air at the edges, so the keys don't run into the screen corners.
-    var sideInset: CGFloat { 6 }
-    var topInset: CGFloat { 6 }
-    var bottomInset: CGFloat { 6 }
+    // Proportions follow the reference keyboard: big keys, narrow gutters.
+    var keyCornerRadius: CGFloat { Self.isModernDesign ? 8 : 7 }
+    var rowGap: CGFloat { 10 * heightScale.squareRoot() }
+    var keyGap: CGFloat { 5.5 }
+    var sideInset: CGFloat { 4 }
+    var topInset: CGFloat { 4 }
+    var bottomInset: CGFloat { 5 }
     var candidateBarHeight: CGFloat { 46 }
 
     func keysHeight(isLandscape: Bool) -> CGFloat {
-        (isLandscape ? 160 : 216) * heightScale
+        (isLandscape ? 164 : 228) * heightScale
     }
 
     // Colours ----------------------------------------------------------
+    // Dark: light grey letter keys on darker function keys, as in the reference.
     var letterKey: UIColor {
-        isDark ? UIColor(white: 1, alpha: 0.30) : .white
+        isDark ? UIColor(white: 1, alpha: 0.29) : .white
     }
     var functionKey: UIColor {
-        isDark ? UIColor(white: 1, alpha: 0.15) : UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1)
+        isDark ? UIColor(white: 1, alpha: 0.11) : UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1)
     }
     var keyShadow: UIColor {
         isDark ? UIColor(white: 0, alpha: 0.45) : UIColor(red: 0.53, green: 0.54, blue: 0.56, alpha: 1)

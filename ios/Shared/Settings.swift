@@ -57,6 +57,20 @@ struct AYSettings: Codable, Equatable, Sendable {
         var hapticStrength: HapticStrength = .light
         var sound = true
         var keyPopup = true
+        /// Where the round toolbar buttons sit between the mark and the hide button.
+        var toolbarAlignment: ToolbarAlignment = .center
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Keyboard()
+            heightScale = (try? c.decode(Double.self, forKey: .heightScale)) ?? d.heightScale
+            haptics = (try? c.decode(Bool.self, forKey: .haptics)) ?? d.haptics
+            hapticStrength = (try? c.decode(HapticStrength.self, forKey: .hapticStrength)) ?? d.hapticStrength
+            sound = (try? c.decode(Bool.self, forKey: .sound)) ?? d.sound
+            keyPopup = (try? c.decode(Bool.self, forKey: .keyPopup)) ?? d.keyPopup
+            toolbarAlignment = (try? c.decode(ToolbarAlignment.self, forKey: .toolbarAlignment)) ?? d.toolbarAlignment
+        }
     }
 
     struct Hotwords: Codable, Equatable, Sendable {
@@ -73,6 +87,7 @@ struct AYSettings: Codable, Equatable, Sendable {
     enum Theme: String, Codable, CaseIterable, Sendable { case system, light, dark }
     enum Layout: String, Codable, CaseIterable, Sendable { case qwerty, t9 }
     enum HapticStrength: String, Codable, CaseIterable, Sendable { case light, medium, rigid }
+    enum ToolbarAlignment: String, Codable, CaseIterable, Sendable { case center, trailing }
 
     // Tolerate missing keys so older files keep working after updates.
     init() {}

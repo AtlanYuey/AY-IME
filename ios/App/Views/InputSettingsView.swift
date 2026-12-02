@@ -83,6 +83,18 @@ struct KeyboardFeelView: View {
                 Text("震动需要开启「完全访问」。按键音会跟随手机的静音开关。")
             }
 
+            Section {
+                Picker("工具栏按钮", selection: $model.settings.keyboard.toolbarAlignment) {
+                    Text("居中").tag(AYSettings.ToolbarAlignment.center)
+                    Text("靠右").tag(AYSettings.ToolbarAlignment.trailing)
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("工具栏按钮")
+            } footer: {
+                Text("键盘顶部的圆形按钮（九键切换、繁、剪贴板、编辑）的摆放位置。")
+            }
+
             Section("键盘高度") {
                 VStack {
                     Slider(value: $model.settings.keyboard.heightScale, in: 0.85...1.25, step: 0.05) {

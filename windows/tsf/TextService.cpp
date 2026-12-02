@@ -274,10 +274,17 @@ bool TextService::Enabled(ITfContext* ctx) {
 }
 
 bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
-    // TSF may ask "test" and then "do" for the same key event: process it only once.
-    // Separate presses of one key share vk and lParam, so the message time is compared too.
-    const LONG time = GetMessageTime();
-    if (pending_.valid && pending_.vk == vk && pending_.lp == lp && pending_.up == up && pending_.time == time)
+    // TSF asks "test" and then "do" for the same key event: send it to Rime only once.
+    // The two calls can come from different message contexts (Windows 11 Notepad tests
+    // while peeking at the queue and handles the key later), so lParam and
+    // GetMessageTime() differ between them and cannot pair them. Instead the answer is
+    // kept until OnKeyDown/OnKeyUp takes it; any other key, or a stale answer, starts
+    // over. Pairing on the message time sent every letter to Rime twice.
+    // An eaten key is always followed by OnKeyDown/Up; one Rime let through may not be,
+    // so that answer is only trusted for a moment.
+    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG keep = pending_.eaten ? 1500 : 300;
+    if (pending_.valid && pending_.vk == vk && pending_.up == up && now - pending_.at < keep)
         return pending_.eaten;
     pending_ = PendingKey();
 
@@ -291,8 +298,7 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     p.valid = true;
     p.up = up;
     p.vk = vk;
-    p.lp = lp;
-    p.time = time;
+    p.at = now;
     p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0));
     p.eaten = p.ok && p.response.eaten();
     pending_ = std::move(p);

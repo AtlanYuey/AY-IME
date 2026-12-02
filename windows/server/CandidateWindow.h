@@ -96,6 +96,8 @@ private:
     D2D1_POINT_2F preeditAt_{};
     D2D1_SIZE_F card_{};
     float margin_ = 18;  // room for the shadow around the card
+    float pillRadius_ = 6;
+    float textInset_ = 14;   // card edge to the first candidate's number
     int hover_ = -1;
 
     // Colours

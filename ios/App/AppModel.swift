@@ -10,6 +10,14 @@ final class AppModel {
         case idle, deploying, failed(String)
     }
 
+    enum PairingPhase: Equatable {
+        case ready, working, done, needsPermission, failed(String)
+    }
+
+    enum SyncConnection: Equatable {
+        case unknown, checking, online, offline(String)
+    }
+
     nonisolated static let hotwordsTaskID = "com.atlanyuey.ayime.hotwords"
 
     var settings: AYSettings {
@@ -21,6 +29,13 @@ final class AppModel {
     private(set) var isUpdatingHotwords = false
     private(set) var hotwordMessage: String?
     private(set) var keyboardSeen = false
+
+    private(set) var syncState = SyncStore.load()
+    private(set) var syncConnection: SyncConnection = .unknown
+    private(set) var pairingPhase: PairingPhase = .ready
+    private(set) var clipboardMessage: String?
+    /// Set when a pairing QR code opened the app; drives the confirmation sheet.
+    var pendingPairing: PairingLink?
 
     private var deployTask: Task<Void, Never>?
     private var deployAgain = false
@@ -42,6 +57,7 @@ final class AppModel {
 
     func onBecameActive() {
         engineState = EngineState.load()
+        syncState = SyncStore.load()
         refreshKeyboardStatus()
         if needsDeploy, deployState != .deploying {
             Task { await deploy() }
@@ -145,6 +161,84 @@ final class AppModel {
         let request = BGAppRefreshTaskRequest(identifier: hotwordsTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
         try? BGTaskScheduler.shared.submit(request)
+    }
+
+    // MARK: sync
+
+    func handleOpenURL(_ url: URL) {
+        guard let link = PairingLink(url: url) else { return }
+        pairingPhase = .ready
+        pendingPairing = link
+    }
+
+    func reloadSyncState() {
+        syncState = SyncStore.load()
+    }
+
+    func pair(_ link: PairingLink) async {
+        guard pairingPhase != .working else { return }
+        pairingPhase = .working
+        if await LocalNetworkProbe.check() == .denied {
+            pairingPhase = .needsPermission
+            return
+        }
+        var failure: Error?
+        for attempt in 0..<2 {
+            do {
+                _ = try await SyncClient.pair(link, deviceName: UIDevice.current.model)
+                if !settings.sync.enabled { settings.sync.enabled = true }
+                syncState = SyncStore.load()
+                syncConnection = .online
+                pairingPhase = .done
+                return
+            } catch {
+                failure = error
+                // The first attempt can race the Local Network prompt.
+                guard attempt == 0, (error as? SyncError) == .unreachable else { break }
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
+        }
+        pairingPhase = .failed(failure?.localizedDescription ?? "配对失败")
+    }
+
+    func checkSyncConnection() async {
+        guard syncState.computer != nil, syncConnection != .checking else { return }
+        syncConnection = .checking
+        do {
+            _ = try await SyncClient.ping()
+            syncConnection = .online
+        } catch {
+            syncConnection = .offline(error.localizedDescription)
+        }
+        syncState = SyncStore.load()
+    }
+
+    func sendClipboard(_ text: String) async {
+        let text = text.trimmingCharacters(in: .newlines)
+        guard !text.isEmpty else {
+            clipboardMessage = "剪贴板里没有文字"
+            return
+        }
+        clipboardMessage = "正在发送…"
+        do {
+            try await SyncClient.sendClipboard(text)
+            clipboardMessage = "已发送到「\(syncState.computer?.name ?? "电脑")」"
+            syncConnection = .online
+        } catch {
+            clipboardMessage = error.localizedDescription
+        }
+    }
+
+    func requestDictionarySync() {
+        SyncStore.update { $0.dictSyncRequested = true }
+        syncState = SyncStore.load()
+    }
+
+    func forgetComputer() {
+        SyncStore.forget()
+        syncState = SyncStore.load()
+        syncConnection = .unknown
+        clipboardMessage = nil
     }
 
     // MARK: fonts

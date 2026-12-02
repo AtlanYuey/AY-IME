@@ -6,6 +6,7 @@ struct HomeView: View {
     @FocusState private var trialFocused: Bool
 
     var body: some View {
+        @Bindable var model = model
         NavigationStack {
             List {
                 Section {
@@ -45,6 +46,10 @@ struct HomeView: View {
                     NavigationLink { KeyboardFeelView() } label: {
                         SettingsRow(title: "按键手感", symbol: "hand.tap.fill", color: .orange)
                     }
+                    NavigationLink { SyncView() } label: {
+                        SettingsRow(title: "电脑同步", symbol: "arrow.triangle.2.circlepath", color: .teal,
+                                    detail: model.syncState.computer?.name ?? "未配对")
+                    }
                     NavigationLink { DictionaryView() } label: {
                         SettingsRow(title: "词库与热词", symbol: "books.vertical.fill", color: .pink,
                                     detail: model.engineState.hotwordsVersion.isEmpty ? nil : model.engineState.hotwordsVersion)
@@ -69,6 +74,9 @@ struct HomeView: View {
             }
             .navigationTitle("月影输入法")
             .scrollDismissesKeyboard(.interactively)
+        }
+        .sheet(item: $model.pendingPairing) { link in
+            PairingSheet(link: link)
         }
     }
 }

@@ -96,7 +96,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         toastToken += 1
         let token = toastToken
         UIView.animate(withDuration: 0.2) { self.toast.alpha = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
             guard let self, self.toastToken == token else { return }
             UIView.animate(withDuration: 0.3) { self.toast.alpha = 0 }
         }

@@ -10,6 +10,7 @@ struct AYIMEApp: App {
             HomeView()
                 .environment(model)
                 .task { await model.onLaunch() }
+                .onOpenURL { model.handleOpenURL($0) }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

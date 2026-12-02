@@ -49,6 +49,11 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [fetch]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.atlanyuey.ayime.pair
+            CFBundleURLSchemes: [ayime]
+        NSLocalNetworkUsageDescription: 用于在同一个 Wi-Fi 内与电脑上的月影输入法配对，同步剪贴板和用户词库。
+        NSBonjourServices: [_ayime._tcp]
         BGTaskSchedulerPermittedIdentifiers: [com.atlanyuey.ayime.hotwords]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
@@ -89,6 +94,8 @@ targets:
             PrefersRightToLeft: false
             PrimaryLanguage: zh-Hans
             RequestsOpenAccess: true
+        NSLocalNetworkUsageDescription: 用于在同一个 Wi-Fi 内与电脑上的月影输入法同步剪贴板和用户词库。
+        NSBonjourServices: [_ayime._tcp]
     entitlements:
       path: Keyboard/AYIMEKeyboard.entitlements
       properties:

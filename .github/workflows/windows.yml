@@ -70,13 +70,26 @@ jobs:
         run: |
           cmake -S windows -B build/arm64 -A ARM64 -DAYIME_BUILD_SERVER=OFF
           cmake --build build/arm64 --config Release
-          Write-Host '== ARM64 link inputs'; Get-ChildItem build/arm64/AYIME.repro | Select-Object -ExpandProperty Name
-          cmake -S windows -B build/arm64ec -A ARM64EC -DAYIME_BUILD_SERVER=OFF "-DAYIME_ARM64_REPRO=$PWD/build/arm64/AYIME.repro"
+          cmake -S windows -B build/arm64ec -A ARM64EC -DAYIME_BUILD_SERVER=OFF
           cmake --build build/arm64ec --config Release
+          $arm64 = (Resolve-Path build/arm64/AYIME.repro).Path
+          $ec = (Resolve-Path build/arm64ec/AYIME.repro).Path
+          Write-Host '== ARM64EC link command (MSBuild)'; Get-Content "$ec/link.rsp"
+          # Every input of both builds (they include the CRT libraries), one copy of the resources.
+          $inputs = @(Get-ChildItem "$ec\*" -Include *.obj, *.lib, *.res -File) +
+                    @(Get-ChildItem "$arm64\*" -Include *.obj, *.lib -File)
+          $inputs | ForEach-Object { '"' + $_.FullName + '"' } | Set-Content build/arm64x.rsp
+          Get-Content build/arm64x.rsp
           $linker = (Select-String build/arm64ec/CMakeCache.txt -Pattern '^CMAKE_LINKER:FILEPATH=(.+)$').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force build/arm64x | Out-Null
+          & $linker /NOLOGO /DLL /MACHINE:ARM64X /NODEFAULTLIB /DEF:windows/tsf/AYIME.def /DEFARM64NATIVE:windows/tsf/AYIME.def `
+            /SUBSYSTEM:WINDOWS /GUARD:CF /DYNAMICBASE /NXCOMPAT /OPT:REF /OPT:ICF /INCREMENTAL:NO /RELEASE `
+            /OUT:build/arm64x/AYIME.arm64x.dll "@build/arm64x.rsp"
+          if ($LASTEXITCODE) { throw "ARM64X link failed ($LASTEXITCODE)" }
           $dumpbin = Join-Path (Split-Path $linker) dumpbin.exe
-          & $dumpbin /nologo /headers build/arm64ec/Release/AYIME.arm64x.dll | Select-String 'machine'
-          & $dumpbin /nologo /exports build/arm64ec/Release/AYIME.arm64x.dll | Select-String 'Dll'
+          & $dumpbin /nologo /headers build/arm64x/AYIME.arm64x.dll | Select-String 'machine'
+          & $dumpbin /nologo /loadconfig build/arm64x/AYIME.arm64x.dll | Select-String -Pattern 'dynamic|ARM64X|CHPE' | Select-Object -First 8
+          & $dumpbin /nologo /exports build/arm64x/AYIME.arm64x.dll | Select-String 'Dll'
 
       - name: Rime data, fonts and licenses
         shell: bash
@@ -91,7 +104,7 @@ jobs:
           Copy-Item build/x64/Release/AYIMESettings.exe stage/
           Copy-Item build/x64/Release/AYIME.x64.dll stage/
           Copy-Item build/x86/Release/AYIME.x86.dll stage/
-          Copy-Item build/arm64ec/Release/AYIME.arm64x.dll stage/
+          Copy-Item build/arm64x/AYIME.arm64x.dll stage/
           Copy-Item "$env:RIME_BIN_DIR/*.dll" stage/
           Copy-Item windows/resources/ayime.ico stage/
           New-Item -ItemType Directory -Force stage/settings | Out-Null

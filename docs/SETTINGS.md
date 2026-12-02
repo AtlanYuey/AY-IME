@@ -47,7 +47,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   "windows": {                  // 仅 Windows
     "candidateLayout": "horizontal", // horizontal | vertical
     "fontSize": 16,             // 10…32，候选字号（100% 缩放下的像素）
-    "cornerRadius": 10,         // 0…16
+    "cornerRadius": 14,         // 0…24
     "toggleKey": "shift",       // shift | ctrl | none：中英切换
     "pageKeys": ["minus_equal", "comma_period"], // 翻页键
     "selectKeys": "none"        // 二三候选：semicolon_quote（; '）或 none

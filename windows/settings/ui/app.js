@@ -16,11 +16,11 @@ const DEFAULTS = {
   },
   hotwords: { autoUpdate: true },
   sync: { enabled: false, clipboard: true, dictionary: true },
-  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 10, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none" },
+  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none" },
 };
 
-const ACCENTS = ["system", "#5E51D9", "#FF2D55", "#AF52DE", "#FF9500", "#34C759", "#30B0C7", "#8E8E93"];
-const ACCENT_NAMES = { system: "跟随系统", "#5E51D9": "月影紫", "#FF2D55": "粉红", "#AF52DE": "紫色", "#FF9500": "橙色", "#34C759": "绿色", "#30B0C7": "青色", "#8E8E93": "石墨" };
+const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];
+const ACCENT_NAMES = { system: "跟随 Windows 主题色", "#0A84FF": "蓝色", "#3FA9F5": "天蓝", "#30B0C7": "青色", "#34C759": "绿色", "#FF9500": "橙色", "#FF3B30": "红色", "#8E8E93": "石墨" };
 const SAMPLE = ["月影", "越影", "月", "悦", "越", "约"];
 
 let doc = structuredClone(DEFAULTS);
@@ -220,7 +220,7 @@ function renderPreview() {
   box.style.borderRadius = `${radius}px`;
   box.style.setProperty("--c-radius", `${Math.max(radius, 6)}px`);
   const accent = get("appearance.accent");
-  box.style.setProperty("--c-accent", accent === "system" ? "var(--accent)" : accent);
+  box.style.setProperty("--c-accent", accent === "system" ? "var(--accent-base)" : accent);
   const family = get("appearance.fontFamily");
   box.style.fontFamily = family === "system" ? '"HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif' : `"${family}", "HarmonyOS Sans SC", sans-serif`;
   box.style.fontSize = `${get("windows.fontSize")}px`;
@@ -262,6 +262,7 @@ function renderStatus(state = {}, running = true) {
   $("#engine-title").textContent = running ? "正在运行" : "引擎未运行";
   $("#engine-detail").textContent = running ? "输入法引擎已在后台就绪。" : "启动后即可在任意程序中输入中文。";
   $("#engine-start").hidden = running;
+  if (running) $("#engine-logs").hidden = true;
 }
 
 // ---------------------------------------------------------------- sync
@@ -462,9 +463,13 @@ function setupChrome() {
     setTimeout(() => send({ cmd: "status" }), 8000);
   });
   $("#engine-start").addEventListener("click", () => {
+    const button = $("#engine-start");
+    button.disabled = true;
+    button.textContent = "正在启动…";
+    $("#engine-logs").hidden = true;
     send({ cmd: "startServer" });
-    setTimeout(() => send({ cmd: "status" }), 1500);
   });
+  $("#engine-logs").addEventListener("click", () => send({ cmd: "openLogs" }));
 
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   const applyTheme = (dark) => { document.documentElement.dataset.dark = String(dark); renderPreview(); };
@@ -478,9 +483,21 @@ function setupChrome() {
 
 // ---------------------------------------------------------------- host messages
 
+// The Windows accent palette: a darker shade on light backgrounds, a lighter one
+// on dark backgrounds (as Windows 11 itself does) and the base colour for the
+// highlighted candidate.
+function applyAccent(accent) {
+  if (!accent) return;
+  const root = document.documentElement.style;
+  if (accent.light) root.setProperty("--accent-light", accent.light);
+  if (accent.dark) root.setProperty("--accent-dark", accent.dark);
+  if (accent.base) root.setProperty("--accent-base", accent.base);
+}
+
 function onMessage(msg) {
   switch (msg.type) {
     case "init": {
+      applyAccent(msg.accent);
       doc = merge(DEFAULTS, msg.settings);
       systemFonts = msg.fonts || [];
       userFonts = msg.userFonts || [];
@@ -512,11 +529,23 @@ function onMessage(msg) {
       break;
     case "theme":
       document.documentElement.dataset.dark = String(!!msg.dark);
+      applyAccent(msg.accent);
       renderPreview();
       break;
     case "sync":
       onSyncMessage(msg);
       break;
+    case "engineStart": {
+      const button = $("#engine-start");
+      button.disabled = false;
+      button.textContent = "重试";
+      if (!msg.ok) {
+        $("#engine-title").textContent = "引擎启动失败";
+        $("#engine-detail").textContent = msg.error || "未知原因。";
+        $("#engine-logs").hidden = false;
+      }
+      break;
+    }
   }
 }
 

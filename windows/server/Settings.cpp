@@ -91,7 +91,7 @@ Settings Settings::Sanitized() const {
     s.fontSize = std::clamp(s.fontSize, 10.0, 32.0);
     s.fontWeight = std::clamp(s.fontWeight / 100 * 100, 100, 900);
     s.candidateCount = std::clamp(s.candidateCount, 3, 6);
-    s.cornerRadius = std::clamp(s.cornerRadius, 0, 16);
+    s.cornerRadius = std::clamp(s.cornerRadius, 0, 24);
     if (s.theme != "light" && s.theme != "dark") s.theme = "system";
     if (s.candidateLayout != "vertical") s.candidateLayout = "horizontal";
     if (s.toggleKey != "ctrl" && s.toggleKey != "none") s.toggleKey = "shift";

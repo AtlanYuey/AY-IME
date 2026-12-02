@@ -1,6 +1,6 @@
 // AYIMESettings.exe — the settings window.
 //
-// A native frame (Mica backdrop, rounded corners, dark title bar on Windows 11)
+// A native frame (acrylic backdrop, rounded corners, dark title bar on Windows 11)
 // around a WebView2 page drawn in the iOS / macOS settings style. The page only
 // edits %APPDATA%\AY-IME\settings.json; AYIMEServer watches that file and applies
 // changes immediately. Sync pairing goes through the server's control pipe.
@@ -15,14 +15,18 @@
 #include <WebView2.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "../common/Accent.h"
 #include "../common/Pipe.h"
 #include "../common/Utf.h"
 #include "../server/Json.h"
@@ -137,6 +141,16 @@ bool SystemIsDark() {
     return value == 0;
 }
 
+std::string AccentJson() {
+    const AccentPalette p = ReadAccentPalette();
+    auto hex = [](uint32_t c) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "\"#%06X\"", unsigned(c & 0xFFFFFF));
+        return std::string(buf);
+    };
+    return "\"accent\":{\"light\":" + hex(p.dark1) + ",\"dark\":" + hex(p.light2) + ",\"base\":" + hex(p.base) + "}";
+}
+
 // ---------------------------------------------------------------- app
 
 struct App {
@@ -156,7 +170,9 @@ void ApplyFrame() {
     DwmSetWindowAttribute(g.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
     const int corners = 2;  // DWMWCP_ROUND
     DwmSetWindowAttribute(g.hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
-    const int backdrop = 2;  // DWMSBT_MAINWINDOW (Mica), Windows 11 22H2+
+    // DWMSBT_TRANSIENTWINDOW (acrylic), Windows 11 22H2+: what is behind the window
+    // shows through, blurred, under the page's neutral tint.
+    const int backdrop = 3;
     g.mica = SUCCEEDED(DwmSetWindowAttribute(g.hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop)));
     if (g.mica) {
         const MARGINS margins{-1, -1, -1, -1};
@@ -175,6 +191,58 @@ void OpenExternal(const std::wstring& target) {
 void RunServer(const wchar_t* args) {
     const fs::path exe = g.installDir / L"AYIMEServer.exe";
     ShellExecuteW(nullptr, L"open", exe.c_str(), args, g.installDir.c_str(), SW_HIDE);
+}
+
+constexpr UINT WM_APP_POST = WM_APP + 1;   // lParam: new std::string (JSON) to post from the UI thread
+
+std::string LastLogLine() {
+    std::ifstream f(g.dataDir / L"Logs" / L"AYIMEServer.log", std::ios::binary);
+    std::string line, last;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty()) last = line;
+    }
+    // Drop the timestamp and thread id.
+    if (auto p = last.find("] "); p != std::string::npos) last = last.substr(p + 2);
+    return last;
+}
+
+// Starts the engine and reports whether it came up, and why not.
+void StartServerAndReport() {
+    const fs::path exe = g.installDir / L"AYIMEServer.exe";
+    const HWND hwnd = g.hwnd;
+    std::thread([exe, dir = g.installDir, hwnd] {
+        auto report = [hwnd](bool ok, const std::string& error) {
+            auto* msg = new std::string("{\"type\":\"engineStart\",\"ok\":" + std::string(ok ? "true" : "false") +
+                                        ",\"error\":" + json::Quote(error) + "}");
+            if (!PostMessageW(hwnd, WM_APP_POST, 0, reinterpret_cast<LPARAM>(msg))) delete msg;
+        };
+        if (FindWindowW(L"AYIME.Server", nullptr)) return report(true, "");
+        if (!fs::exists(exe)) return report(false, "找不到 AYIMEServer.exe，请重新安装月影输入法。");
+        std::wstring cmd = L"\"" + exe.wstring() + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi))
+            return report(false, "无法启动引擎（错误 " + std::to_string(GetLastError()) + "）。");
+        CloseHandle(pi.hThread);
+        bool ok = false;
+        std::string error;
+        for (int i = 0; i < 50; ++i) {
+            if (FindWindowW(L"AYIME.Server", nullptr)) { ok = true; break; }
+            if (WaitForSingleObject(pi.hProcess, 200) == WAIT_OBJECT_0) {
+                DWORD code = 0;
+                GetExitCodeProcess(pi.hProcess, &code);
+                char hex[16];
+                snprintf(hex, sizeof(hex), "0x%08lX", code);
+                error = "引擎启动后立即退出（代码 " + std::string(hex) + "）。";
+                if (const std::string last = LastLogLine(); !last.empty()) error += "日志：" + last;
+                break;
+            }
+        }
+        if (!ok && error.empty()) error = "引擎没有响应。";
+        CloseHandle(pi.hProcess);
+        report(ok, error);
+    }).detach();
 }
 
 // Font families of a collection, with their Chinese display names where available.
@@ -286,7 +354,7 @@ void SendInit() {
     std::string msg = "{\"type\":\"init\",\"settings\":" + ObjectOrEmpty(ReadText(g.dataDir / L"settings.json")) +
                       "," + FontsJson() + "," + StatusJson() + ",\"version\":" + Q(InstalledVersion()) +
                       ",\"bundledFont\":" + (bundled ? "true" : "false") + ",\"mica\":" + (g.mica ? "true" : "false") +
-                      ",\"dark\":" + (g.dark ? "true" : "false") + "}";
+                      ",\"dark\":" + (g.dark ? "true" : "false") + "," + AccentJson() + "}";
     Post(msg);
 }
 
@@ -347,7 +415,11 @@ void HandleMessage(const std::wstring& raw) {
     } else if (cmd == "hotwords") {
         RunServer(L"/hotwords");
     } else if (cmd == "startServer") {
-        RunServer(L"");
+        StartServerAndReport();
+    } else if (cmd == "openLogs") {
+        std::error_code ec;
+        fs::create_directories(g.dataDir / L"Logs", ec);
+        OpenExternal((g.dataDir / L"Logs").wstring());
     } else if (cmd == "sync") {
         const std::string op = str("op");
         if (op != "status" && op != "pair" && op != "cancelPair" && op != "remove") return;
@@ -387,7 +459,7 @@ HRESULT OnController(HRESULT hr, ICoreWebView2Controller* controller) {
 
     ComPtr<ICoreWebView2Controller2> controller2;
     if (SUCCEEDED(controller->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(controller2.GetAddressOf())))) {
-        // Transparent over Mica; otherwise the page paints its own background.
+        // Transparent over the backdrop; otherwise the page paints its own background.
         const COREWEBVIEW2_COLOR clear{0, 0, 0, 0};
         const COREWEBVIEW2_COLOR solid = g.dark ? COREWEBVIEW2_COLOR{255, 0, 0, 0} : COREWEBVIEW2_COLOR{255, 242, 242, 247};
         controller2->put_DefaultBackgroundColor(g.mica ? clear : solid);
@@ -518,17 +590,27 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:
             if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
                 ApplyFrame();
-                Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "}");
+                Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "," +
+                     AccentJson() + "}");
             }
+            return 0;
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
+            Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "," + AccentJson() + "}");
             return 0;
         case WM_ACTIVATE:
             // Refresh status (hot words, engine) whenever the window comes back.
             if (LOWORD(wp) != WA_INACTIVE) Post("{\"type\":\"status\"," + StatusJson() + "}");
             return 0;
+        case WM_APP_POST: {
+            std::unique_ptr<std::string> json(reinterpret_cast<std::string*>(lp));
+            Post(*json);
+            Post("{\"type\":\"status\"," + StatusJson() + "}");
+            return 0;
+        }
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
-            // Black is "transparent" where the frame extends into the client area (Mica shows through).
+            // Black is "transparent" where the frame extends into the client area (the backdrop shows through).
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
             HBRUSH brush = CreateSolidBrush(g.mica || g.dark ? RGB(0, 0, 0) : RGB(242, 242, 247));

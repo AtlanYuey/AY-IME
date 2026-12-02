@@ -10,21 +10,24 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <linearGradient id="night" x1="0" y1="0" x2="0.35" y2="1">
-      <stop offset="0" stop-color="#181C48"/><stop offset="1" stop-color="#583EAA"/>
+    <linearGradient id="night" x1="0.1" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#162440"/><stop offset="1" stop-color="#05070C"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.4">
-      <stop offset="0" stop-color="#968CE6" stop-opacity="0.55"/><stop offset="1" stop-color="#968CE6" stop-opacity="0"/>
+    <radialGradient id="glow" cx="0.5" cy="0.43" r="0.45">
+      <stop offset="0" stop-color="#4080E6" stop-opacity="0.38"/><stop offset="1" stop-color="#4080E6" stop-opacity="0"/>
     </radialGradient>
-    <mask id="crescent"><rect width="100" height="100" fill="#fff"/><circle cx="60.5" cy="34.5" r="23" fill="#000"/></mask>
+    <linearGradient id="moonlight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C4D8FF"/>
+    </linearGradient>
+    <mask id="crescent"><rect width="100" height="100" fill="#fff"/><circle cx="60.8" cy="35" r="21.2" fill="#000"/></mask>
   </defs>
   <symbol id="app-icon" viewBox="0 0 100 100">
     <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#night)"/>
     <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#glow)"/>
-    <circle cx="50" cy="42" r="25" fill="#FFF4D6" mask="url(#crescent)"/>
-    <rect x="35" y="76.5" width="30" height="2.2" rx="1.1" fill="#FFEEC8" opacity=".8"/>
-    <rect x="40" y="82.7" width="20" height="2.2" rx="1.1" fill="#FFEEC8" opacity=".6"/>
-    <rect x="44.5" y="88.9" width="11" height="2.2" rx="1.1" fill="#FFEEC8" opacity=".42"/>
+    <circle cx="50" cy="43" r="23.5" fill="url(#moonlight)" mask="url(#crescent)"/>
+    <rect x="33" y="76.5" width="34" height="1.9" rx="0.95" fill="#96C0FF" opacity=".75"/>
+    <rect x="39" y="82.3" width="22" height="1.9" rx="0.95" fill="#96C0FF" opacity=".5"/>
+    <rect x="44.5" y="88.1" width="11" height="1.9" rx="0.95" fill="#96C0FF" opacity=".32"/>
   </symbol>
 </svg>
 
@@ -38,10 +41,10 @@
       <span class="glyph" style="background:#8E8E93"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></span>通用
     </button>
     <button class="nav" data-page="appearance">
-      <span class="glyph" style="background:#AF52DE"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6h1.9A4.9 4.9 0 0 0 21 10.7C21 6.4 17 3 12 3Zm-5.5 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg></span>外观
+      <span class="glyph" style="background:#3A3A3C"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6h1.9A4.9 4.9 0 0 0 21 10.7C21 6.4 17 3 12 3Zm-5.5 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg></span>外观
     </button>
     <button class="nav" data-page="input">
-      <span class="glyph" style="background:#007AFF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></span>输入
+      <span class="glyph" style="background:#0A84FF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></span>输入
     </button>
     <button class="nav" data-page="keys">
       <span class="glyph" style="background:#FF9500"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6Z"/></svg></span>按键
@@ -53,7 +56,7 @@
       <span class="glyph" style="background:#30B0C7"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20.5V16h-4.5"/></svg></span>同步
     </button>
     <button class="nav" data-page="about">
-      <span class="glyph" style="background:#5E51D9"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></span>关于
+      <span class="glyph" style="background:#8E8E93"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></span>关于
     </button>
     <div class="spacer"></div>
     <div class="foot">修改会自动保存并立即生效</div>
@@ -72,7 +75,8 @@
             <div class="title" id="engine-title">正在运行</div>
             <div class="detail" id="engine-detail">输入法引擎已在后台就绪。</div>
           </div>
-          <button class="button" id="engine-start" hidden>启动</button>
+          <button class="button" id="engine-logs" hidden>查看日志</button>
+          <button class="button primary" id="engine-start" hidden>启动</button>
         </div>
       </div>
 
@@ -155,7 +159,7 @@
           </div>
           <div class="row">
             <div class="text"><div class="title">圆角</div></div>
-            <div class="slider"><input type="range" min="0" max="16" step="1" data-bind="windows.cornerRadius"><span class="value"></span></div>
+            <div class="slider"><input type="range" min="0" max="24" step="1" data-bind="windows.cornerRadius"><span class="value"></span></div>
           </div>
           <div class="row">
             <div class="text"><div class="title">显示拼音</div><div class="detail">在候选上方显示正在输入的拼音。</div></div>

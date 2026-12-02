@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../common/Accent.h"
 #include "../common/Utf.h"
 
 namespace ayime {
@@ -182,15 +183,15 @@ void CandidateWindow::ReadSystemColors() {
     bool ok = false;
     accent_ = FromHex(settings_.accent, ok);
     if (!ok) {
-        // Windows accent colour (ABGR). macOS-like blue when unavailable.
-        DWORD abgr = ReadDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                               L"AccentColorMenu", 0);
-        if (abgr) accent_ = Rgba((abgr & 255) / 255.f, ((abgr >> 8) & 255) / 255.f, ((abgr >> 16) & 255) / 255.f);
-        else accent_ = dark_ ? Rgba(0.04f, 0.52f, 1.0f) : Rgba(0.0f, 0.48f, 1.0f);
+        // The Windows accent colour (Windows blue by default); a lighter shade on dark.
+        const AccentPalette palette = ReadAccentPalette();
+        const uint32_t c = dark_ ? palette.light1 : palette.base;
+        accent_ = Rgba(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f);
     }
     if (dark_) {
-        background_ = Rgba(0.17f, 0.17f, 0.18f, 0.98f);
-        border_ = Rgba(1, 1, 1, 0.12f);
+        // Neutral graphite, no tint.
+        background_ = Rgba(0.125f, 0.13f, 0.14f, 0.985f);
+        border_ = Rgba(1, 1, 1, 0.11f);
         text_ = Rgba(0.96f, 0.96f, 0.97f);
         secondary_ = Rgba(0.63f, 0.63f, 0.67f);
     } else {
@@ -401,7 +402,9 @@ void CandidateWindow::Render() {
     if (FAILED(dc_->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap))) return;
     dc_->SetDpi(float(dpi_), float(dpi_));
 
-    const float radius = modeTip_ ? 10.f : float(settings_.cornerRadius);
+    const float radius = modeTip_ ? 12.f : float(settings_.cornerRadius);
+    // The highlight follows the window's curve, a little tighter (concentric corners).
+    const float pillRadius = std::max(4.f, radius - 5.f);
     const D2D1_ROUNDED_RECT card =
         D2D1::RoundedRect(D2D1::RectF(margin_, margin_, margin_ + card_.width, margin_ + card_.height), radius, radius);
 
@@ -450,11 +453,12 @@ void CandidateWindow::Render() {
         const int hi = state_.highlighted;
         if (hover_ >= 0 && hover_ != hi && hover_ < int(items_.size())) {
             brush->SetColor(Rgba(text_.r, text_.g, text_.b, 0.07f));
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(items_[size_t(hover_)].rect, ox, oy), 6, 6), brush.Get());
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(items_[size_t(hover_)].rect, ox, oy), pillRadius, pillRadius),
+                                      brush.Get());
         }
         if (hi >= 0 && hi < int(items_.size())) {
             brush->SetColor(accent_);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(pill_, ox, oy), 6, 6), brush.Get());
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(pill_, ox, oy), pillRadius, pillRadius), brush.Get());
         }
         for (size_t i = 0; i < items_.size(); ++i) {
             const Item& item = items_[i];

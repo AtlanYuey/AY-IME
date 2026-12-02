@@ -30,7 +30,7 @@ struct Settings {
     bool syncDictionary = true;
     // windows
     std::string candidateLayout = "horizontal";  // horizontal | vertical
-    int cornerRadius = 10;
+    int cornerRadius = 14;
     std::string toggleKey = "shift";             // shift | ctrl | none
     bool pageMinusEqual = true;
     bool pageCommaPeriod = true;

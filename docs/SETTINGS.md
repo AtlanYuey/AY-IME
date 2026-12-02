@@ -39,6 +39,11 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   "hotwords": {
     "autoUpdate": true
   },
+  "sync": {                     // 局域网同步（docs/SYNC.md）
+    "enabled": false,           // Windows 默认关闭（打开后才监听端口）；iOS 默认开启，配对后才生效
+    "clipboard": true,          // 剪贴板
+    "dictionary": true          // 用户词库（自造词与词频）
+  },
   "windows": {                  // 仅 Windows
     "candidateLayout": "horizontal", // horizontal | vertical
     "fontSize": 16,             // 10…32，候选字号（100% 缩放下的像素）
@@ -75,3 +80,12 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 | `Rime\` | Rime 用户目录：用户词库、生成的补丁、下载的热词 |
 | `Fonts\` | 导入的字体 |
 | `Logs\` | Rime 日志 |
+| `sync\devices.json` | 局域网同步：本机 ID 与已配对设备，设备密钥用 DPAPI 加密 |
+
+## iOS 端的其他文件
+
+都在 App Group 容器 `group.com.atlanyuey.ayime` 下：
+
+| 文件 | 内容 |
+| --- | --- |
+| `sync.json` | 局域网同步：本机 ID、已配对电脑与地址、剪贴板和词库同步进度。设备密钥存在钥匙串里 |

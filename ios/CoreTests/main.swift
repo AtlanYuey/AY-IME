@@ -1,6 +1,9 @@
 // Tests of the parts that need no Apple framework. Runs on Linux too:
 //   swiftc -swift-version 6 ios/CoreTests/main.swift ios/Shared/Predict/*.swift ios/Shared/Sync/LocalNetwork.swift \
 //     -o /tmp/core && /tmp/core <folder with next_words.tsv and letters.bin>
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 var failures = 0
@@ -48,10 +51,10 @@ check("a letter is never impossible", (0..<26).allSatisfy { letters.costs(after:
 
 var keys: [KeyTargets.Key] = []
 for (row, line) in ["qwertyuiop", "asdfghjkl", "zxcvbnm"].enumerated() {
-    let inset = [0, 0.5, 1.5][row]
+    let inset: Double = [0, 0.5, 1.5][row]
     for (i, c) in line.utf8.enumerated() {
-        keys.append(.init(letter: Int(c) - 97, frame: CGRect(x: (Double(i) + inset) * 38 + 2.75, y: Double(row) * 55 + 5,
-                                                            width: 32.5, height: 45)))
+        let x: Double = (Double(i) + inset) * 38 + 2.75, y: Double = Double(row) * 55 + 5
+        keys.append(KeyTargets.Key(letter: Int(c) - 97, frame: CGRect(x: x, y: y, width: 32.5, height: 45)))
     }
 }
 @MainActor func hit(_ x: Double, _ y: Double, after text: String) -> Character? {
@@ -65,13 +68,15 @@ for (row, line) in ["qwertyuiop", "asdfghjkl", "zxcvbnm"].enumerated() {
 let o = middle("o"), p = middle("p"), i = middle("i")
 check("between o and p after zh: o", hit((o.x + p.x) / 2 + 2, o.y, after: "zh") == "o")
 check("between i and o after d: i", hit((o.x + i.x) / 2, o.y, after: "d") == "i", "\(String(describing: hit((o.x + i.x) / 2, o.y, after: "d")))")
-check("the middle of a key always gives it", keys.allSatisfy { key in
-    ["", "zh", "x", "ni", "shuan"].allSatisfy { text in
-        [(-7.0, -10.0), (7, 10), (0, 0)].allSatisfy { dx, dy in
-            hit(key.frame.midX + dx, key.frame.midY + dy, after: text) == Character(UnicodeScalar(UInt8(key.letter + 97)))
-        }
+var strays = 0
+for key in keys {
+    let own = Character(UnicodeScalar(UInt8(key.letter + 97)))
+    let x = Double(key.frame.midX), y = Double(key.frame.midY)
+    for text in ["", "zh", "x", "ni", "shuan"] {
+        for (dx, dy) in [(-7.0, -10.0), (7.0, 10.0), (0.0, 0.0)] where hit(x + dx, y + dy, after: text) != own { strays += 1 }
     }
-})
+}
+check("the middle of a key always gives it", strays == 0, "\(strays)")
 
 // MARK: the caret
 

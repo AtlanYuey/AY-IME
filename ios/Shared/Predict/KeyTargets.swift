@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// Touch areas that follow the text: the more likely a letter is, the further its key reaches.

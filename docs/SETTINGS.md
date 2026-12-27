@@ -59,7 +59,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "translateShortcut": true,  // Ctrl+Alt+T 打开 / 关闭 AI 翻译
     "grammarModel": true,       // 后台下载万象语法模型（约 390 MB），关闭后删除
     "candidateCount": 9,        // 3…9，每页候选数。选 7 个以上时，候选窗打开期间 7/8/9 用来选词（不再是万象的声调键）
-    "showPinyin": false         // 候选窗内显示拼音；默认只在输入位置显示，候选窗只放候选词
+    "showPinyin": false,        // 候选窗内显示拼音；默认只在输入位置显示，候选窗只放候选词
+    "pairSymbols": true         // 引号、括号成对输入，光标放在中间；引号的方向始终按前后文字判断
   }
 }
 ```

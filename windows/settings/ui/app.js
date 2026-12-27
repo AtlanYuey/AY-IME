@@ -17,7 +17,7 @@ const DEFAULTS = {
   },
   hotwords: { autoUpdate: true },
   sync: { enabled: false, clipboard: true, dictionary: true, ai: true },
-  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, translateShortcut: true, candidateCount: 9, showPinyin: false },
+  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, translateShortcut: true, pairSymbols: true, candidateCount: 9, showPinyin: false },
 };
 
 const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];
@@ -281,7 +281,8 @@ function renderPreview() {
   box.style.padding = `${inset}px`;
   box.style.setProperty("--c-pill", `${pill}px`);
   box.style.setProperty("--c-row", `${itemH}px`);
-  box.style.setProperty("--c-gap", `${Math.round(size * 0.22)}px`);
+  box.style.setProperty("--c-gap", `${Math.round(size * 0.26)}px`);
+  box.style.setProperty("--c-between", `${Math.round(size * 0.5)}px`);
   box.style.setProperty("--c-pad-x", `${padX}px`);
 
   const rawAccent = String(get("appearance.accent") || "system");
@@ -436,6 +437,8 @@ function renderSync() {
 
   $("#sync-words").textContent = st && st.words ? `这台电脑有 ${st.words.toLocaleString("zh-CN")} 个词。` : "";
 
+  $$(".firewall").forEach((e) => { e.hidden = !(enabled && st && st.listening && st.firewall === "blocked"); });
+
   const list = $("#sync-devices");
   const add = $("#sync-add");
   const rows = [];
@@ -443,7 +446,9 @@ function renderSync() {
   list.replaceChildren(...rows, add);
   add.classList.toggle("disabled", !st || !st.listening);
   $("#sync-address").textContent = st && st.listening && st.addresses && st.addresses.length
-    ? `本机地址：${st.addresses.join("、")}（端口 ${st.port}）。电脑和手机需要连接同一个 Wi-Fi。`
+    ? st.addresses.length > 1
+      ? `这台电脑连着 ${st.addresses.length} 个网络：${st.addresses.join("、")}（端口 ${st.port}）。手机连着其中任何一个都行，会自己找到。`
+      : `本机地址：${st.addresses[0]}（端口 ${st.port}）。手机需要连接同一个网络。`
     : "";
   renderPair();
 }
@@ -538,6 +543,7 @@ function onSyncMessage(msg) {
 
 function setupSync() {
   $("#sync-add").addEventListener("click", openPair);
+  $$("[data-firewall]").forEach((b) => b.addEventListener("click", () => send({ cmd: "firewall" })));
   $("#pair-close").addEventListener("click", closePair);
   $("#pair-sheet").addEventListener("click", (e) => { if (e.target.id === "pair-sheet") closePair(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePair(); });

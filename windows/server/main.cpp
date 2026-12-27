@@ -9,6 +9,7 @@
 
 #include "../common/Protocol.h"
 #include "Builder.h"
+#include "Firewall.h"
 #include "Log.h"
 #include "Server.h"
 
@@ -21,6 +22,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
 
     const std::wstring args = cmdLine ? cmdLine : L"";
     auto has = [&](const wchar_t* flag) { return args.find(flag) != std::wstring::npos; };
+    if (has(L"/firewall")) {   // started with administrator rights by the settings app
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+        const bool ok = ayime::firewall::Allow(ayime::firewall::ProgramPath());
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     // Commands for a running instance (installer, settings app). Menu ids match Server.cpp.
     if (has(L"/quit") || has(L"/deploy") || has(L"/hotwords")) {
         HWND running = FindWindowW(L"AYIME.Server", nullptr);

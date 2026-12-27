@@ -116,9 +116,22 @@ private:
     void ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstring& preedit, uint32_t caret);
     void EndComposition(TfEditCookie ec, const std::wstring& keep = {});   // replaces the text with `keep`
     void SetInputAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* range);
-    void WatchClicks(bool on);
+    void UpdateHooks();
     static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK CallHook(int code, WPARAM wp, LPARAM lp);
+    // Paired symbols (common/Pairs.h).
+    struct Around {
+        std::wstring before, after;   // the text next to the insertion point
+        bool known = false;           // the application tells
+        bool byKeys = false;          // the caret can only be moved with the arrow keys
+    };
+    Around ReadAround(TfEditCookie ec, ITfContext* ctx);
+    void CommitSymbol(TfEditCookie ec, ITfContext* ctx, const std::wstring& commit, bool pair);
+    void WatchPairs(uint32_t keysym, uint32_t mask);
+    void ForgetPairs();
+    void CheckCaret();
+    void PressKey(WORD vk);
+
     void AdviseLayout(ITfContext* ctx);
     void UnadviseLayout();
 
@@ -145,8 +158,16 @@ private:
     DWORD layoutCookie_ = TF_INVALID_COOKIE;
     TfGuidAtom inputAtom_ = TF_INVALID_GUIDATOM;
 
-    HHOOK mouseHook_ = nullptr;   // both only while something is being composed
+    bool watching_ = false;       // something is being composed
+    HHOOK mouseHook_ = nullptr;
     HHOOK callHook_ = nullptr;
+
+    std::wstring pairs_;          // closing symbols we typed that are still behind the caret, innermost last
+    bool freshPair_ = false;      // the caret is in a pair and no key came since
+    bool nextToPair_ = false;     // the same, before the key that is being handled
+    WPARAM injected_ = 0;         // PressKey(): not a key of the user
+    ULONGLONG injectedUntil_ = 0;
+    bool restoredShift_ = false;
 
     LangBarButton* langBar_ = nullptr;
     HWND refreshWindow_ = nullptr;

@@ -54,6 +54,8 @@ enum ResponseFlags : uint32_t {
     kHasCommit = 1u << 3,
     kTraditional = 1u << 4, // Traditional Chinese output
     kTranslate = 1u << 5,   // AI translation is on
+    kSymbol = 1u << 6,      // the commit ends with a quote or bracket: look at the text around it
+    kPairSymbol = 1u << 7,  // and type its partner as well (common/Pairs.h)
     // Bits 8–23: how much of the preedit is finished text waiting for its translation (UTF-16
     // units). In the flags because text services of an older version stay loaded after an update.
     kDraftShift = 8,

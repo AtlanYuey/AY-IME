@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <thread>
 
+#include "../common/Pairs.h"
 #include "../common/Utf.h"
 #include "Log.h"
 
@@ -33,7 +34,8 @@ bool IsFunctionKey(uint32_t keysym) { return keysym >= key::F1 && keysym < key::
 void Server::TypeIntoDraft(Client& c, proto::Response& r, uint32_t keysym, uint32_t mask) {
     if (!translate_ && c.draft.empty()) return;
     if (!r.commit.empty()) {
-        c.draft += r.commit;
+        // “ or ”: by what the draft holds, like in a document.
+        c.draft += pairs::Plan(r.commit, {c.draft, L"", true, {}}, false).text;
         r.commit.clear();
         DraftChanged(c);
     }

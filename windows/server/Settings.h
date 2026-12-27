@@ -23,6 +23,7 @@ struct Settings {
     bool fuzzy_n_l = false, fuzzy_f_h = false, fuzzy_r_l = false;
     bool fuzzy_an_ang = false, fuzzy_en_eng = false, fuzzy_in_ing = false;
     bool spaceSelectsFirst = true;
+    bool pairSymbols = true;             // windows.pairSymbols: 《 gives 《》 with the caret in between
     bool traditional = false;
     // hot words
     bool hotwordsAutoUpdate = true;

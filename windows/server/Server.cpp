@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "../common/Pairs.h"
 #include "../common/Pipe.h"
 #include "../common/Utf.h"
 #include "Json.h"
@@ -454,6 +455,21 @@ void Server::ControlLoop() {
     LocalFree(sd);
 }
 
+// The settings page asks for the state every second or so; what is found comes with a later answer.
+void Server::LookAtFirewall() {
+    const ULONGLONG now = GetTickCount64();
+    ULONGLONG last = firewallAt_;
+    if ((last && now - last < 3000) || !firewallAt_.compare_exchange_strong(last, now)) return;
+    BeginWorker();
+    std::thread([this] {
+        if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+            firewall_ = firewall::Check(firewall::ProgramPath());
+            CoUninitialize();
+        }
+        EndWorker();
+    }).detach();
+}
+
 std::string Server::HandleControl(const std::string& text) {
     json::Value req;
     if (!json::Parse(text, req)) return R"({"ok":false,"error":"bad-request"})";
@@ -461,11 +477,20 @@ std::string Server::HandleControl(const std::string& text) {
     if (cmd == "ping") return R"({"ok":true})";
     if (cmd.rfind("ai.", 0) == 0) return ai_->HandleControl(cmd, req);
     if (!sync_) return R"({"ok":false,"error":"starting"})";
-    if (cmd == "sync.status") return sync_->StatusJson();
-    if (cmd == "sync.pair") return sync_->BeginPairing();
+    if (cmd == "sync.status" || cmd == "sync.pair") {
+        LookAtFirewall();
+        std::string answer = cmd == "sync.pair" ? sync_->BeginPairing() : sync_->StatusJson();
+        answer.pop_back();
+        return answer + ",\"firewall\":\"" + firewall::Name(firewall_) + "\"}";
+    }
     if (cmd == "sync.cancelPair") return sync_->CancelPairing();
     if (cmd == "sync.remove") return sync_->RemoveDevice(req.get("id") ? req.get("id")->asString("") : "");
     return R"({"ok":false,"error":"unknown"})";
+}
+
+void Server::MarkSymbol(proto::Response& r) const {
+    if (r.composing() || r.asciiMode() || !pairs::EndsWithSymbol(r.commit)) return;
+    r.flags |= proto::kSymbol | (settings_.pairSymbols ? proto::kPairSymbol : 0u);
 }
 
 proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client>& client) {
@@ -563,6 +588,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             c.composing = r.composing();
             TypeIntoDraft(c, r, req.arg0, req.arg1);
             Decorate(c, r, r.eaten());   // no text can come with a key the application gets
+            MarkSymbol(r);
             const bool started = r.composing() && !wasShown;
             if (started) {
                 // Wait for the text service to report where the composition is.
@@ -583,6 +609,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 DraftChanged(c);
             }
             Decorate(c, r);
+            MarkSymbol(r);
             Publish(c);
             break;
         case proto::Command::FocusIn: {

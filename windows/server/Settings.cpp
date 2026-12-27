@@ -141,6 +141,7 @@ std::optional<Settings> Settings::TryLoad() {
         }
         if (auto v = w->get("selectKeys")) s.selectKeys = v->asString(s.selectKeys);
         if (auto v = w->get("grammarModel")) s.grammarModel = v->asBool(s.grammarModel);
+        if (auto v = w->get("pairSymbols")) s.pairSymbols = v->asBool(s.pairSymbols);
         if (auto v = w->get("translateShortcut")) s.translateShortcut = v->asBool(s.translateShortcut);
         // appearance.candidateCount / showPinyin are the iOS values; Windows has its own,
         // since the candidate window numbers 1–9 like the system IME and keeps pinyin inline.
@@ -212,6 +213,7 @@ void Settings::Save() const {
     num(w, "cornerRadius", s.cornerRadius);
     num(w, "transparency", s.transparency); boo(w, "trayIcon", s.trayIcon);
     str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
+    boo(w, "pairSymbols", s.pairSymbols);
     boo(w, "grammarModel", s.grammarModel); boo(w, "translateShortcut", s.translateShortcut);
     num(w, "candidateCount", s.candidateCount); boo(w, "showPinyin", s.showPinyin);
     json::Value pages; pages.type = json::Value::Type::Array;

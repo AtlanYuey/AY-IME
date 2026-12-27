@@ -5,6 +5,7 @@
 #include <new>
 #include <utility>
 
+#include "../common/Pairs.h"
 #include "DisplayAttribute.h"
 #include "KeyMap.h"
 #include "LangBarButton.h"
@@ -15,6 +16,8 @@ namespace k = proto::key;
 
 namespace {
 constexpr wchar_t kRefreshClass[] = L"AYIME.TextService.Refresh";
+constexpr UINT kCheckCaret = WM_APP + 1;
+constexpr LONG kAround = 200;   // characters read before and after the caret
 
 class EditSession final : public ITfEditSession {
 public:
@@ -69,6 +72,45 @@ void SetSelection(TfEditCookie ec, ITfContext* ctx, ITfRange* range) {
     sel.style.ase = TF_AE_NONE;
     sel.style.fInterimChar = FALSE;
     ctx->SetSelection(ec, 1, &sel);
+}
+
+std::wstring TextOf(TfEditCookie ec, ITfRange* range) {
+    wchar_t text[kAround];
+    ULONG got = 0;
+    if (FAILED(range->GetText(ec, 0, text, kAround, &got))) return {};
+    return std::wstring(text, std::min<ULONG>(got, kAround));
+}
+
+// Old edit boxes know nothing of TSF, but they are windows of this very thread: ask them.
+bool ReadEditBox(std::wstring& before, std::wstring& after) {
+    const HWND box = GetFocus();
+    wchar_t name[64]{};
+    if (!box || !GetClassNameW(box, name, 64) || (_wcsicmp(name, L"Edit") != 0 && !wcsstr(name, L".EDIT."))) return false;
+    DWORD start = 0, end = 0;
+    SendMessageW(box, EM_GETSEL, WPARAM(&start), LPARAM(&end));
+    const LRESULT line = SendMessageW(box, EM_LINEFROMCHAR, end, 0);
+    const LRESULT lineStart = SendMessageW(box, EM_LINEINDEX, WPARAM(line), 0);
+    wchar_t text[1024]{};
+    text[0] = 1023;   // its size, as EM_GETLINE wants it
+    const size_t size = size_t(std::max<LRESULT>(0, SendMessageW(box, EM_GETLINE, WPARAM(line), LPARAM(text))));
+    if (lineStart < 0 || size >= 1023 || end < DWORD(lineStart) || end - DWORD(lineStart) > size) return false;
+    before.assign(text, start > DWORD(lineStart) ? start - DWORD(lineStart) : 0);
+    after.assign(text + (end - DWORD(lineStart)), size - (end - DWORD(lineStart)));
+    return true;
+}
+
+void MoveCaret(TfEditCookie ec, ITfContext* ctx, int by) {
+    TF_SELECTION sel{};
+    ULONG fetched = 0;
+    if (FAILED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) || !fetched || !sel.range) return;
+    ComPtr<ITfRange> range;
+    range.Attach(sel.range);
+    LONG moved = 0;
+    range->Collapse(ec, by < 0 ? TF_ANCHOR_START : TF_ANCHOR_END);
+    if (by < 0) range->ShiftStart(ec, by, &moved, nullptr);
+    else range->ShiftEnd(ec, by, &moved, nullptr);
+    range->Collapse(ec, by < 0 ? TF_ANCHOR_START : TF_ANCHOR_END);
+    SetSelection(ec, ctx, range.Get());
 }
 
 void ClearAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* range) {
@@ -249,6 +291,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL) { return S_OK; }
 
 void TextService::FocusIn() {
     if (secureMode_) return;
+    ForgetPairs();
     focused_ = true;
     pending_ = PendingKey();
     modTapDirty_ = false;
@@ -278,6 +321,7 @@ void TextService::FocusIn() {
 }
 
 void TextService::FocusOut() {
+    ForgetPairs();
     focused_ = false;
     pending_ = PendingKey();
     modTapDirty_ = false;
@@ -321,6 +365,12 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
         return pending_.eaten;
     pending_ = PendingKey();
 
+    if (vk == injected_ && now < injectedUntil_) {
+        // Our own arrow key. Should the next word have been started before it got here, it
+        // must not reach the application: it would end the composition.
+        if (up) injected_ = 0;
+        return composing_ && !up;
+    }
     const KeyInfo key = TranslateKey(vk, lp);
     if (!up && (vk == VK_LWIN || vk == VK_RWIN)) {
         modTapDirty_ = true;
@@ -339,7 +389,11 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
                 (key.keysym == k::Shift_L || key.keysym == k::Shift_R) ? k::ShiftMask : k::ControlMask;
             const uint32_t otherMods = key.mask & (k::ShiftMask | k::ControlMask | k::AltMask | k::SuperMask) & ~selfBit;
             if (otherMods != 0) modTapDirty_ = true;
-            else if (!(lp & (1 << 30))) modTapDirty_ = false;
+            else if (!(lp & (1 << 30))) {
+                // PressKey() let go of a held Shift and pressed it again: that is no tap.
+                modTapDirty_ = restoredShift_;
+                restoredShift_ = false;
+            }
         } else {
             modTapDirty_ = true;
         }
@@ -347,6 +401,8 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
         if (!IsReleaseRelevant(key.keysym)) return false;
         if (IsModeToggleModifier(key.keysym) && modTapDirty_) return false;
     }
+
+    if (!up && !key.modifier) WatchPairs(key.keysym, key.mask);
 
     // Ctrl+Alt+T turns AI translation on and off (not AltGr+T, which types a character).
     if (!up && vk == 'T' && (key.mask & k::ControlMask) && (key.mask & k::AltMask) &&
@@ -420,8 +476,11 @@ void TextService::HandleKey(ITfContext* ctx, WPARAM vk, LPARAM lp, bool up, BOOL
         pending_ = PendingKey();
         return;
     }
-    TestKey(vk, lp, up);
-    if (!pending_.valid) return;
+    const bool eatenAnyway = TestKey(vk, lp, up);
+    if (!pending_.valid) {
+        *eaten = eatenAnyway;
+        return;
+    }
     PendingKey key = std::move(pending_);
     pending_ = PendingKey();
     *eaten = key.eaten;
@@ -491,7 +550,9 @@ void TextService::ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::R
     }
     const std::wstring commit = std::move(kept_) + r.commit;
     kept_.clear();
-    if (!commit.empty()) CommitText(ec, ctx, commit);
+    if ((r.flags & proto::kSymbol) && pairs::EndsWithSymbol(commit))
+        CommitSymbol(ec, ctx, commit, (r.flags & proto::kPairSymbol) != 0);
+    else if (!commit.empty()) CommitText(ec, ctx, commit);
     if (r.composing() && !r.preedit.empty()) ShowPreedit(ec, ctx, r.preedit, r.caret);
     else if (composition_) EndComposition(ec);
     if (r.composing()) ReportCaret(ec, ctx);
@@ -698,11 +759,13 @@ void TextService::AdviseLayout(ITfContext* ctx) {
     if (SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&source))) &&
         SUCCEEDED(source->AdviseSink(__uuidof(ITfTextLayoutSink), static_cast<ITfTextLayoutSink*>(this), &layoutCookie_)))
         layoutContext_ = ctx;
-    WatchClicks(true);
+    watching_ = true;
+    UpdateHooks();
 }
 
 void TextService::UnadviseLayout() {
-    WatchClicks(false);
+    watching_ = false;
+    UpdateHooks();
     if (layoutContext_ && layoutCookie_ != TF_INVALID_COOKIE) {
         ComPtr<ITfSource> source;
         if (SUCCEEDED(layoutContext_->QueryInterface(IID_PPV_ARGS(&source)))) source->UnadviseSink(layoutCookie_);
@@ -711,42 +774,181 @@ void TextService::UnadviseLayout() {
     layoutCookie_ = TF_INVALID_COOKIE;
 }
 
+// ---------------------------------------------------------------- paired symbols
+
+TextService::Around TextService::ReadAround(TfEditCookie ec, ITfContext* ctx) {
+    Around around;
+    // Chromium and programs without TSF support give a "transitory" context: a caret set by an
+    // input method is ignored there.
+    TF_STATUS status{};
+    around.byKeys = SUCCEEDED(ctx->GetStatus(&status)) && (status.dwStaticFlags & TF_SS_TRANSITORY);
+    ComPtr<ITfRange> here;
+    if (composition_ && compositionContext_.Get() == ctx) {
+        composition_->GetRange(&here);
+    } else {
+        TF_SELECTION sel{};
+        ULONG fetched = 0;
+        if (SUCCEEDED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) && fetched && sel.range)
+            here.Attach(sel.range);
+    }
+    ComPtr<ITfRange> range;
+    LONG moved = 0;
+    if (here && SUCCEEDED(here->Clone(&range))) {
+        range->Collapse(ec, TF_ANCHOR_START);
+        range->ShiftStart(ec, -kAround, &moved, nullptr);
+        around.before = TextOf(ec, range.Get());
+    }
+    if (here && SUCCEEDED(here->Clone(range.ReleaseAndGetAddressOf()))) {
+        range->Collapse(ec, TF_ANCHOR_END);
+        range->ShiftEnd(ec, kAround, &moved, nullptr);
+        around.after = TextOf(ec, range.Get());
+    }
+    around.known = !around.byKeys || !around.before.empty() || !around.after.empty();
+    if (!around.known && !composition_) around.known = ReadEditBox(around.before, around.after);
+    return around;
+}
+
+void TextService::CommitSymbol(TfEditCookie ec, ITfContext* ctx, const std::wstring& commit, bool pair) {
+    Around around = ReadAround(ec, ctx);
+    if (nextToPair_ && !pairs_.empty() && commit.size() == 1) {
+        // Typed right after our pair: browsers may not have told us yet where the caret is.
+        around.before = pairs::Find(pairs_.back())->open;
+        around.after = pairs_.back();
+        around.known = true;
+    }
+    const pairs::Edit edit = pairs::Plan(commit, {around.before, around.after, around.known, pairs_}, pair);
+    if (!edit.text.empty()) CommitText(ec, ctx, edit.text);
+    else if (composition_) EndComposition(ec);
+    if (edit.stepped && !pairs_.empty()) pairs_.pop_back();
+    if (edit.opened) {
+        if (pairs_.size() >= 16) pairs_.erase(0, 1);
+        pairs_ += edit.opened;
+    }
+    freshPair_ = edit.opened != 0;
+    UpdateHooks();
+    if (!edit.caret) return;
+    if (around.byKeys) {
+        PressKey(edit.caret < 0 ? VK_LEFT : VK_RIGHT);
+        return;
+    }
+    MoveCaret(ec, ctx, edit.caret);
+    if (edit.caret < 0 && refreshWindow_) PostMessageW(refreshWindow_, kCheckCaret, 0, 0);
+}
+
+// Did the application really put the caret into the pair?
+void TextService::CheckCaret() {
+    if (!threadMgr_ || !freshPair_ || pairs_.empty()) return;
+    ComPtr<ITfContext> ctx = FocusContext();
+    if (!ctx) return;
+    ComPtr<ITfTextInputProcessorEx> self(this);
+    RunEditSession(ctx.Get(), clientId_, TF_ES_ASYNCDONTCARE | TF_ES_READ, [this, self, ctx](TfEditCookie ec) {
+        if (!freshPair_ || pairs_.empty()) return;
+        const std::wstring before = ReadAround(ec, ctx.Get()).before;
+        const pairs::Pair* p = pairs::Find(pairs_.back());
+        if (before.size() >= 2 && before.back() == p->close && before[before.size() - 2] == p->open) PressKey(VK_LEFT);
+    });
+}
+
+// A key the user pressed, before it is handled.
+void TextService::WatchPairs(uint32_t keysym, uint32_t mask) {
+    nextToPair_ = freshPair_;
+    freshPair_ = false;
+    if (pairs_.empty() || composing_) return;
+    if (keysym == k::BackSpace && !(mask & (k::ControlMask | k::AltMask))) {
+        // Backspace in an empty pair takes both halves: the application deletes the one in
+        // front, and Delete the one behind.
+        bool empty = nextToPair_;
+        ComPtr<ITfContext> ctx = empty ? nullptr : FocusContext();
+        if (ctx) {
+            RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READ, [&](TfEditCookie ec) {
+                const Around around = ReadAround(ec, ctx.Get());
+                empty = pairs::Empty(around.before, around.after) && around.after.front() == pairs_.back();
+            });
+        }
+        if (!empty) return;
+        pairs_.pop_back();
+        UpdateHooks();
+        PressKey(VK_DELETE);
+        return;
+    }
+    const bool moves = (keysym >= k::Home && keysym <= k::End) || keysym == k::Delete || keysym == k::Return ||
+                       keysym == k::KP_Enter || keysym == k::Tab || keysym == k::Escape;
+    if (moves || (mask & (k::ControlMask | k::AltMask | k::SuperMask))) ForgetPairs();
+}
+
+void TextService::ForgetPairs() {
+    freshPair_ = nextToPair_ = false;
+    if (pairs_.empty()) return;
+    pairs_.clear();
+    UpdateHooks();
+}
+
+void TextService::PressKey(WORD vk) {
+    INPUT input[6]{};
+    UINT count = 0;
+    auto add = [&](WORD key, DWORD flags) {
+        INPUT& in = input[count++];
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = key;
+        in.ki.wScan = WORD(MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
+        in.ki.dwFlags = flags;
+    };
+    // 《 is typed with Shift, and Shift with an arrow key would select.
+    const WORD shifts[] = {VK_LSHIFT, VK_RSHIFT};
+    bool held[2]{};
+    for (int i = 0; i < 2; ++i) {
+        held[i] = GetAsyncKeyState(shifts[i]) < 0;
+        if (held[i]) add(shifts[i], KEYEVENTF_KEYUP);
+    }
+    add(vk, KEYEVENTF_EXTENDEDKEY);
+    add(vk, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
+    for (int i = 0; i < 2; ++i)
+        if (held[i]) add(shifts[i], 0);
+    restoredShift_ = held[0] || held[1];
+    injected_ = vk;
+    injectedUntil_ = GetTickCount64() + 500;
+    SendInput(count, input, sizeof(INPUT));
+}
+
 // ---------------------------------------------------------------- clicking elsewhere
 
 // Browsers and other applications turn a composition into plain text themselves as soon as they
 // see a click or lose the focus, before TSF tells us. These hooks (this thread only, and only
 // while composing) come first.
 namespace {
-thread_local TextService* t_composing = nullptr;
+thread_local TextService* t_watching = nullptr;
 }
 
-void TextService::WatchClicks(bool on) {
-    if (on) {
-        t_composing = this;
-        const DWORD thread = GetCurrentThreadId();
-        if (!mouseHook_) mouseHook_ = SetWindowsHookExW(WH_MOUSE, MouseHook, nullptr, thread);
-        if (!callHook_) callHook_ = SetWindowsHookExW(WH_CALLWNDPROC, CallHook, nullptr, thread);
-        return;
-    }
-    if (t_composing == this) t_composing = nullptr;
-    if (mouseHook_) UnhookWindowsHookEx(mouseHook_);
-    if (callHook_) UnhookWindowsHookEx(callHook_);
-    mouseHook_ = callHook_ = nullptr;
+void TextService::UpdateHooks() {
+    const bool mouse = watching_ || !pairs_.empty();   // a click also takes the caret out of a pair
+    if (mouse) t_watching = this;
+    else if (t_watching == this) t_watching = nullptr;
+    auto set = [](HHOOK& hook, bool on, int kind, HOOKPROC proc) {
+        if (on && !hook) hook = SetWindowsHookExW(kind, proc, nullptr, GetCurrentThreadId());
+        if (on || !hook) return;
+        UnhookWindowsHookEx(hook);
+        hook = nullptr;
+    };
+    set(mouseHook_, mouse, WH_MOUSE, MouseHook);
+    set(callHook_, watching_, WH_CALLWNDPROC, CallHook);
 }
 
 LRESULT CALLBACK TextService::MouseHook(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && t_composing &&
-        (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_LBUTTONDBLCLK))
-        t_composing->CancelComposition();
+    if (code == HC_ACTION && t_watching &&
+        (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_LBUTTONDBLCLK)) {
+        TextService* self = t_watching;
+        self->CancelComposition();
+        self->ForgetPairs();
+    }
     return CallNextHookEx(nullptr, code, wp, lp);
 }
 
 LRESULT CALLBACK TextService::CallHook(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && t_composing) {
+    if (code == HC_ACTION && t_watching) {
         const auto* msg = reinterpret_cast<const CWPSTRUCT*>(lp);
         if ((msg->message == WM_ACTIVATE && LOWORD(msg->wParam) == WA_INACTIVE) ||
             (msg->message == WM_ACTIVATEAPP && !msg->wParam) || msg->message == WM_KILLFOCUS)
-            t_composing->CancelComposition();
+            t_watching->CancelComposition();
     }
     return CallNextHookEx(nullptr, code, wp, lp);
 }
@@ -963,6 +1165,10 @@ LRESULT CALLBACK TextService::RefreshProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     auto* self = reinterpret_cast<TextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (self && msg == self->refreshMessage_ && msg != 0) {
         self->OnRefresh();
+        return 0;
+    }
+    if (self && msg == kCheckCaret) {
+        self->CheckCaret();
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);

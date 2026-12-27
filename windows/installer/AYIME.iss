@@ -85,10 +85,13 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Name: "{autoprograms}\月影输入法 设置"; Filename: "{app}\AYIMESettings.exe"; IconFilename: "{app}\ayime.ico"; Check: HasSettingsApp
 
 [Run]
-; LAN sync (off until the user turns it on): allowed on private/domain networks, blocked on public ones.
+; LAN sync (off until the user turns it on). Windows calls new networks "public" unless told
+; otherwise, so the rule is for every kind of network, but only for the addresses of a local one.
+; Older rules for the program go first, also a block made by the question Windows asks: a block
+; wins over any allow. The same rule as in server/Firewall.cpp.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AY-IME LAN sync"""; Flags: runhidden; StatusMsg: "正在设置局域网同步…"
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=allow program=""{app}\AYIMEServer.exe"" protocol=TCP profile=private,domain enable=yes"; Flags: runhidden
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=block program=""{app}\AYIMEServer.exe"" protocol=TCP profile=public enable=yes"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=all dir=in program=""{app}\AYIMEServer.exe"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=allow program=""{app}\AYIMEServer.exe"" protocol=TCP profile=any remoteip=LocalSubnet,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,fe80::/10,fc00::/7 enable=yes"; Flags: runhidden
 Filename: "{app}\AYIMEServer.exe"; Flags: nowait runasoriginaluser; StatusMsg: "正在启动月影输入法…"
 Filename: "{app}\AYIMESettings.exe"; Description: "打开月影输入法设置"; Flags: nowait postinstall runasoriginaluser skipifsilent skipifdoesntexist
 Filename: "ms-settings:regionlanguage"; Description: "打开「语言和区域」以添加输入法"; Flags: shellexec nowait postinstall runasoriginaluser skipifsilent unchecked

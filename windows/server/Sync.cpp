@@ -31,8 +31,10 @@ constexpr size_t kMaxClipBytes = 1024 * 1024;
 constexpr size_t kMaxDictFiles = 16;
 constexpr uintmax_t kMaxDictFileBytes = 40u * 1024 * 1024;
 constexpr uintmax_t kMaxDictTotalBytes = 44u * 1024 * 1024;  // keeps base64 JSON strictly < kMaxFrame
-constexpr int kMaxConnections = 8;
-constexpr int kMaxUnauthPerPeer = 4;
+constexpr size_t kMaxAddresses = 8;
+// A phone tries every address of this PC at once; several of them can lead here.
+constexpr int kMaxConnections = 24;
+constexpr int kMaxUnauthPerPeer = 12;
 constexpr int kMaxFailuresPerMinute = 20;
 constexpr size_t kMaxTrackedPeers = 256;
 constexpr auto kPairingLifetime = std::chrono::minutes(5);
@@ -170,7 +172,8 @@ std::string AddressText(const sockaddr_storage& addr) {
     return text;
 }
 
-// IPv4 addresses of this PC on the local network; adapters with a gateway first.
+// IPv4 addresses of this PC on every network it is connected to: the phone tries them all.
+// Real Wi-Fi and Ethernet adapters come before the ones of VPNs and virtual machines.
 std::vector<std::string> LanAddresses() {
     ULONG size = 16 * 1024;
     std::vector<uint8_t> buffer;
@@ -181,10 +184,14 @@ std::vector<std::string> LanAddresses() {
         buffer.resize(size);
         rc = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
     }
-    std::vector<std::string> primary, secondary;
-    if (rc != NO_ERROR) return primary;
+    std::vector<std::pair<int, std::string>> found;
+    if (rc != NO_ERROR) return {};
     for (auto a = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); a; a = a->Next) {
         if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        MIB_IF_ROW2 row{};
+        row.InterfaceLuid = a->Luid;
+        const bool real = GetIfEntry2(&row) == NO_ERROR && row.InterfaceAndOperStatusFlags.HardwareInterface;
+        const int rank = (real ? 0 : 2) + (a->FirstGatewayAddress ? 0 : 1);
         for (auto u = a->FirstUnicastAddress; u; u = u->Next) {
             auto in = reinterpret_cast<const sockaddr_in*>(u->Address.lpSockaddr);
             if (!in || in->sin_family != AF_INET) continue;
@@ -192,12 +199,14 @@ std::vector<std::string> LanAddresses() {
             if (!IsLanV4(b) || b[0] == 127 || (b[0] == 169 && b[1] == 254)) continue;
             char text[INET_ADDRSTRLEN] = {};
             inet_ntop(AF_INET, &in->sin_addr, text, sizeof text);
-            (a->FirstGatewayAddress ? primary : secondary).push_back(text);
+            found.emplace_back(rank, text);
         }
     }
-    primary.insert(primary.end(), secondary.begin(), secondary.end());
-    if (primary.size() > 4) primary.resize(4);
-    return primary;
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    if (found.size() > kMaxAddresses) found.resize(kMaxAddresses);
+    std::vector<std::string> addresses;
+    for (auto& [rank, text] : found) addresses.push_back(std::move(text));
+    return addresses;
 }
 
 std::string HostName() {

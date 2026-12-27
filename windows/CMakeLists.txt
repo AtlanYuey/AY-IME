@@ -91,12 +91,13 @@ if(AYIME_BUILD_SERVER)
     server/Sync.cpp
     server/Log.cpp
     server/Backdrop.cpp
+    server/Firewall.cpp
     server/Grammar.cpp
     server/AYIMEServer.rc)
   target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
   target_link_libraries(AYIMEServer PRIVATE "${RIME_LIBRARY}"
     d3d11 dxgi d2d1 dwrite dcomp dxguid shcore winhttp bcrypt crypt32 ws2_32 iphlpapi dnsapi
-    shell32 ole32 advapi32 user32 gdi32 dbghelp dwmapi windowsapp CoreMessaging)
+    shell32 ole32 oleaut32 advapi32 user32 gdi32 dbghelp dwmapi windowsapp CoreMessaging)
   # The manifest comes from AYIMEServer.rc.
   target_link_options(AYIMEServer PRIVATE /MANIFEST:NO)
 
@@ -106,6 +107,7 @@ if(AYIME_BUILD_SERVER)
   # Types into Notepad through TSF with real key events and takes screenshots (CI).
   add_executable(AYIMETypeTest tests/TypeTest.cpp)
   target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32 shell32 advapi32 ws2_32)
+  add_executable(AYIMEPairsTest tests/PairsTest.cpp)
 endif()
 
 # ---------------------------------------------------------------- settings app

@@ -542,6 +542,9 @@ void HandleMessage(const std::wstring& raw) {
         RunServer(L"/deploy");
     } else if (cmd == "hotwords") {
         RunServer(L"/hotwords");
+    } else if (cmd == "firewall") {
+        // Windows asks for permission first.
+        ShellExecuteW(g.hwnd, L"runas", (g.installDir / L"AYIMEServer.exe").c_str(), L"/firewall", g.installDir.c_str(), SW_HIDE);
     } else if (cmd == "startServer") {
         StartServerAndReport();
     } else if (cmd == "openLogs") {

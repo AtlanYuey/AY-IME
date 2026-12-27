@@ -469,6 +469,53 @@ bool TestEdge(HWND stage) {
         Tap(VK_DELETE);
         Sleep(200);
     };
+    // Paired symbols. The caret has to end up between them, and the quote key reads the text.
+    clear();
+    Chord(VK_SHIFT, VK_OEM_7);
+    expect(L"one key, both quotes", L"“”");
+    Type("nihao");
+    Tap(VK_SPACE);
+    expect(L"the word goes between them", L"“你好”");
+    Chord(VK_SHIFT, VK_OEM_7);
+    Sleep(200);
+    Type("shijie");
+    Tap(VK_SPACE);
+    expect(L"the closing quote steps over", L"“你好”世界");
+    Chord(VK_SHIFT, VK_OEM_COMMA);
+    expect(L"book title marks", L"“你好”世界《》");
+    Shot(L"edge-pair");
+    Tap(VK_BACK);
+    expect(L"Backspace takes the empty pair", L"“你好”世界");
+    Type("nihao");
+    Chord(VK_SHIFT, '9');
+    Sleep(200);
+    Type("shijie");
+    Tap(VK_SPACE);
+    Chord(VK_SHIFT, '0');
+    Tap(VK_OEM_PERIOD);
+    expect(L"brackets after a word", L"“你好”世界你好（世界）。");
+    // Holding Shift for two symbols in a row; the word after them must still be Chinese.
+    clear();
+    Key(VK_SHIFT, true);
+    Tap(VK_OEM_7);
+    Sleep(200);
+    Tap(VK_OEM_COMMA);
+    Sleep(200);
+    Key(VK_SHIFT, false);
+    Type("shijie");
+    Tap(VK_SPACE);
+    expect(L"nested, with Shift held", L"“《世界》”");
+    // A quote that is already open in front is closed, not opened again.
+    clear();
+    Chord(VK_SHIFT, VK_OEM_7);
+    Sleep(200);
+    Tap(VK_DELETE);
+    Type("nihao");
+    Tap(VK_SPACE);
+    expect(L"only the opening quote is left", L"“你好");
+    Chord(VK_SHIFT, VK_OEM_7);
+    expect(L"and gets closed", L"“你好”");
+
     if (!TestTranslation(edge, expect, clear)) ok = false;
 
     // A setting that needs new dictionaries: typing goes on meanwhile, then it works by itself.
@@ -529,18 +576,23 @@ bool TestSettings(HWND stage, const std::wstring& installDir) {
         std::printf("FAILED: the settings window did not open\n");
         return false;
     }
-    // Its page is there once the red close button is.
+    // Its page is there once the close button turns red under the mouse.
     SetForegroundWindow(window);
     bool loaded = false;
     const ULONGLONG opened = GetTickCount64();
     while (!loaded && GetTickCount64() - opened < 60'000) {
-        Pump(200);
-        POINT at{31, 30};
+        RECT area{};
+        GetClientRect(window, &area);
+        POINT at{area.right, 0};
         ClientToScreen(window, &at);
+        SetCursorPos(at.x - 60, at.y + 60);
+        Pump(60);
+        SetCursorPos(at.x - 23, at.y + 16);
+        Pump(400);
         HDC screen = GetDC(nullptr);
-        const COLORREF c = GetPixel(screen, at.x - 4, at.y);
+        const COLORREF c = GetPixel(screen, at.x - 40, at.y + 10);
         ReleaseDC(nullptr, screen);
-        loaded = c != CLR_INVALID && GetRValue(c) > 200 && GetGValue(c) < 140 && GetBValue(c) < 140;
+        loaded = c != CLR_INVALID && GetRValue(c) > 160 && GetGValue(c) < 90 && GetBValue(c) < 90;
     }
     std::printf("settings page: %s after %llu ms\n", loaded ? "there" : "NOT there", GetTickCount64() - opened);
     Pump(1000);
@@ -552,7 +604,29 @@ bool TestSettings(HWND stage, const std::wstring& installDir) {
     std::printf("settings window %ld,%ld %ldx%ld, client %ld,%ld %ldx%ld\n", before.left, before.top,
                 before.right - before.left, before.bottom - before.top, origin.x, origin.y, client.right, client.bottom);
     Shot(L"settings");
-    bool ok = true;
+    bool ok = loaded;
+    if (!loaded) std::printf("FAILED: the close button does not turn red under the mouse\n");
+    // Maximize and restore, with the buttons at the top right like in every other window.
+    auto button = [&](int fromRight) {
+        RECT area{};
+        GetClientRect(window, &area);
+        POINT at{area.right - fromRight, 16};
+        ClientToScreen(window, &at);
+        Click(at.x, at.y);
+        Pump(800);
+    };
+    button(69);
+    if (!IsZoomed(window)) {
+        std::printf("FAILED: the maximize button does nothing\n");
+        ok = false;
+    } else {
+        Shot(L"settings-maximized");
+        button(69);
+        if (IsZoomed(window)) {
+            std::printf("FAILED: the restore button does nothing\n");
+            ok = false;
+        }
+    }
     // Drag it by its top.
     SetCursorPos(origin.x + 600, origin.y + 16);
     Pump(200);
@@ -570,10 +644,8 @@ bool TestSettings(HWND stage, const std::wstring& installDir) {
         ok = false;
     }
     // Its own close button.
-    origin = {0, 0};
-    ClientToScreen(window, &origin);
-    Click(origin.x + 31, origin.y + 30);
-    Pump(1500);
+    button(23);
+    Pump(700);
     if (IsWindow(window)) {
         std::printf("FAILED: the close button does not close the settings window\n");
         Shot(L"settings-not-closed");
@@ -647,6 +719,16 @@ int wmain(int argc, wchar_t** argv) {
     Tap(VK_ESCAPE);
     Shot(L"after-escape");
 
+    // Paired symbols: the caret goes between them, Backspace takes an empty pair.
+    Chord(VK_SHIFT, VK_OEM_7);
+    Shot(L"pair");
+    Type("nihao");
+    Tap(VK_SPACE);
+    Chord(VK_SHIFT, VK_OEM_COMMA);
+    Tap(VK_BACK);
+    Chord(VK_SHIFT, VK_OEM_7);
+    Shot(L"after-pair");
+
     // One tap of Shift switches 中/英, also right after an application shortcut.
     Chord(VK_CONTROL, 'C');
     Sleep(800);
@@ -702,6 +784,7 @@ int wmain(int argc, wchar_t** argv) {
     expect(L"我爱你");
     expect(L"2026 ");
     expect(L"shurufa");   // Enter commits the raw input
+    expect(L"shurufa“你好”abc");
     expect(L"abc今天天气很");   // English after the first Shift, Chinese again after the second
     if (text.find(L"ce") != std::wstring::npos) {
         std::printf("FAILED: half-typed pinyin stayed after clicking elsewhere or switching windows\n");

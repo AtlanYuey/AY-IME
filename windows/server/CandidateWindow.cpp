@@ -417,7 +417,9 @@ void CandidateWindow::Layout() {
     // the card's (radius = card radius - inset, a capsule once the card is one).
     // settings/ui/app.js draws its preview by the same rules: change both.
     const float inset = std::max(3.f, std::round(size * 0.16f));
-    const float gap = 0.f, labelGap = std::round(size * 0.22f);
+    // Between two words there is room for about a character, or they read as one sentence.
+    const bool vertical = settings_.candidateLayout == "vertical";
+    const float gap = vertical ? 2.f : std::round(size * 0.5f), labelGap = std::round(size * 0.26f);
     // The row is sized by the characters, not by the font's line height, which differs a lot
     // between fonts (AtlanYuey Sans: 1.5 em) and made the window tall.
     const float itemHeight = std::round(size * 1.5f);
@@ -464,7 +466,6 @@ void CandidateWindow::Layout() {
         }
     }
 
-    const bool vertical = settings_.candidateLayout == "vertical";
     const float maxItemTextW = std::max(140.f, maxCardDip - 2 * (edgeX + padX) - 60.f);
     const bool showPager = !state_.candidates.empty() && (state_.pageNo > 0 || !state_.lastPage);
 
@@ -546,11 +547,12 @@ void CandidateWindow::Layout() {
             const float btnW = 26.f, btnH = 20.f;
             const float rowTop = y + 7.f;
             nextRect_ = D2D1::RectF(maxRight - btnW, rowTop, maxRight, rowTop + btnH);
-            prevRect_ = D2D1::RectF(nextRect_.left - gap - btnW, rowTop, nextRect_.left - gap, rowTop + btnH);
+            prevRect_ = D2D1::RectF(nextRect_.left - btnW, rowTop, nextRect_.left, rowTop + btnH);
             y = rowTop + btnH;
         }
     } else if (!items_.empty()) {
         if (showPager) {
+            x -= std::round(gap / 2);
             hasPager_ = true;
             pagerDividerX_ = Snap(x + 3.f, s);
             const float btnW = std::max(16.f, std::round(size));
@@ -944,8 +946,12 @@ int CandidateWindow::HitTest(POINT p) const {
     const float s = Scale();
     const float x = p.x / s - margin_, y = p.y / s - margin_;
     if (cardText_) return state_.card.state != TranslationCard::State::Waiting && InCard(p) ? 0 : kHitNone;
+    const float half = settings_.candidateLayout == "vertical" ? 0.f : std::round(float(settings_.fontSize) * 0.25f);
     for (size_t i = 0; i < items_.size(); ++i) {
-        if (Contains(items_[i].rect, x, y)) return int(i);
+        D2D1_RECT_F r = items_[i].rect;   // the space between two words belongs to them
+        r.left -= half;
+        r.right += half;
+        if (Contains(r, x, y)) return int(i);
     }
     if (hasPager_) {
         if (state_.pageNo > 0 && Contains(prevRect_, x, y)) return kHitPrev;

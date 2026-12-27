@@ -61,6 +61,8 @@ jobs:
         run: |
           cmake -S windows -B build/x64 -A x64 "-DRIME_INCLUDE_DIR=$env:RIME_INCLUDE_DIR" "-DRIME_LIBRARY=$env:RIME_LIBRARY" "-DWEBVIEW2_DIR=$env:WEBVIEW2_DIR"
           cmake --build build/x64 --config Release
+          & build/x64/Release/AYIMEPairsTest.exe
+          if ($LASTEXITCODE) { throw 'paired symbols' }
 
       - name: Build x86 text service
         shell: pwsh
@@ -161,7 +163,7 @@ jobs:
           Copy-Item stage/AYIME.x86.dll, stage/AYIME.x64.dll, stage/AYIME.arm64x.dll tests/
           Copy-Item build/x64/Release/AYIMELoadTest.x64.exe, build/x86/Release/AYIMELoadTest.x86.exe, `
                     build/arm64/Release/AYIMELoadTest.arm64.exe, build/x64/Release/AYIMEPipeTest.exe, `
-                    build/x64/Release/AYIMETypeTest.exe tests/
+                    build/x64/Release/AYIMETypeTest.exe, windows/tests/reach.ps1 tests/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -283,6 +285,11 @@ jobs:
           Write-Host "server still running: $([bool]$alive)"
           if ($server -and $server.HasExited) { Write-Host "server exit code: $($server.ExitCode)" }
           if ($code -or -not $alive) { exit 1 }
+
+      - name: Reach the sync port from another machine
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: '& tests/reach.ps1 -Server (Get-Process AYIMEServer | Select-Object -First 1).Path'
 
       - name: Type in Notepad
         # Exploratory: real key events through TSF, with a screenshot after every step.

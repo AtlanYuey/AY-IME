@@ -16,6 +16,7 @@
 
 #include "Ai.h"
 #include "CandidateWindow.h"
+#include "Firewall.h"
 #include "Grammar.h"
 #include "Hotwords.h"
 #include "RimeHost.h"
@@ -77,6 +78,8 @@ private:
     void StartTranslation(Client& c);
     std::wstring TakeDraft(Client& c, bool original);
     void Decorate(Client& c, proto::Response& r, bool withReady = true);
+    // Quotes and brackets: the text service looks at the text around them.
+    void MarkSymbol(proto::Response& r) const;
     TranslationCard Card(const Client& c);
     void SetTranslate(bool on, Client* c, proto::Response* r);
     static constexpr int kTranslateHotkey = 1;
@@ -128,6 +131,7 @@ private:
     void OpenSettingsApp(const wchar_t* page = nullptr);
 
     void BeginWorker();
+    void LookAtFirewall();
     void EndWorker();
 
     HINSTANCE instance_;
@@ -174,6 +178,8 @@ private:
     bool syncOk_ = false;
     std::atomic<bool> updatingHotwords_{false};
     std::atomic<bool> grammarBusy_{false};
+    std::atomic<firewall::State> firewall_{firewall::State::Unknown};
+    std::atomic<ULONGLONG> firewallAt_{0};     // when it was last looked at
     std::atomic<bool> grammarCancel_{false};   // the user turned the model off
     std::atomic<bool> running_{true};
     std::atomic<bool> notifyHotwords_{false};

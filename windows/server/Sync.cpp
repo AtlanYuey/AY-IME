@@ -443,36 +443,44 @@ void SyncService::Save() {
 
 // ---------------------------------------------------------------- listening
 
+namespace {
+SOCKET Listen(int family, uint16_t& port) {
+    SOCKET s = WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    if (s == INVALID_SOCKET) return s;
+    DWORD off = 0, on = 1;
+    if (family == AF_INET6) setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&off), sizeof off);
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof on);
+
+    sockaddr_storage addr{};   // all zero: any address
+    addr.ss_family = ADDRESS_FAMILY(family);
+    int len = family == AF_INET6 ? int(sizeof(sockaddr_in6)) : int(sizeof(sockaddr_in));
+    auto* any = reinterpret_cast<sockaddr*>(&addr);
+    SS_PORT(&addr) = htons(kDefaultPort);
+    bool bound = bind(s, any, len) == 0;
+    if (!bound) {
+        SS_PORT(&addr) = 0;   // default port taken: let the system choose
+        bound = bind(s, any, len) == 0;
+    }
+    if (!bound || listen(s, 16) != 0) {
+        closesocket(s);
+        return INVALID_SOCKET;
+    }
+    getsockname(s, any, &len);
+    port = ntohs(SS_PORT(&addr));
+    return s;
+}
+}  // namespace
+
 bool SyncService::StartListening() {
     if (!winsock_) {
         WSADATA data;
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
         winsock_ = true;
     }
-    SOCKET s = WSASocketW(AF_INET6, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    // Both IP versions on one socket; IPv4 alone where IPv6 is switched off.
+    SOCKET s = Listen(AF_INET6, port_);
+    if (s == INVALID_SOCKET) s = Listen(AF_INET, port_);
     if (s == INVALID_SOCKET) return false;
-    DWORD off = 0, on = 1;
-    setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&off), sizeof off);
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof on);
-
-    sockaddr_in6 addr{};
-    addr.sin6_family = AF_INET6;
-    addr.sin6_addr = in6addr_any;
-    addr.sin6_port = htons(kDefaultPort);
-    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
-        addr.sin6_port = 0;   // default port taken: let the system choose
-        if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
-            closesocket(s);
-            return false;
-        }
-    }
-    if (listen(s, 16) != 0) {
-        closesocket(s);
-        return false;
-    }
-    int len = int(sizeof addr);
-    getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len);
-    port_ = ntohs(addr.sin6_port);
     listener_ = s;
     acceptThread_ = std::thread([this, s] { AcceptLoop(s); });
     return true;

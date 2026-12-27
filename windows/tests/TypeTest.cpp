@@ -435,6 +435,13 @@ bool TestEdge(HWND stage) {
         if (now == value) return;
         std::printf("FAILED: expected [%s]\n", Utf8(value).c_str());
         ok = false;
+        // Was it us, or did another window take the keys?
+        HWND front = GetForegroundWindow();
+        wchar_t cls[128]{};
+        GetClassNameW(front, cls, 128);
+        std::printf("  in front: %s [%s] \"%s\"\n", front == edge ? "Edge" : "ANOTHER WINDOW", Utf8(cls).c_str(),
+                    Utf8(Title(front)).c_str());
+        Shot(L"failed");
     };
     const int x = 120, y = 80;   // set by Foreground()
     Click(x + 300, y + 150);

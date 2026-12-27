@@ -44,7 +44,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   "sync": {                     // 局域网同步（docs/SYNC.md）
     "enabled": false,           // Windows 默认关闭（打开后才监听端口）；iOS 默认开启，配对后才生效
     "clipboard": true,          // 剪贴板
-    "dictionary": true          // 用户词库（自造词与词频）
+    "dictionary": true,         // 用户词库（自造词与词频）
+    "ai": true                  // AI 翻译的服务、密钥、模型与目标语言
   },
   "windows": {                  // 仅 Windows
     "candidateLayout": "horizontal", // horizontal | vertical
@@ -55,6 +56,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "toggleKey": "shift",       // shift | ctrl | none：中英切换
     "pageKeys": ["minus_equal", "comma_period"], // 翻页键
     "selectKeys": "none",       // 二三候选：semicolon_quote（; '）或 none
+    "translateShortcut": true,  // Ctrl+Alt+T 打开 / 关闭 AI 翻译
     "grammarModel": true,       // 后台下载万象语法模型（约 390 MB），关闭后删除
     "candidateCount": 9,        // 3…9，每页候选数。选 7 个以上时，候选窗打开期间 7/8/9 用来选词（不再是万象的声调键）
     "showPinyin": false         // 候选窗内显示拼音；默认只在输入位置显示，候选窗只放候选词
@@ -87,6 +89,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 | `Rime\` | Rime 用户目录：用户词库、生成的补丁、下载的热词 |
 | `Fonts\` | 导入的字体 |
 | `Logs\` | Rime 日志 |
+| `ai.dat` | AI 翻译的服务、密钥、模型与目标语言，用 DPAPI 加密（只有当前 Windows 用户能解开） |
+| `chatgpt.dat` | ChatGPT 登录凭证，用 DPAPI 加密，不会同步到其他设备 |
 | `sync\devices.json` | 局域网同步：本机 ID 与已配对设备，设备密钥用 DPAPI 加密 |
 
 ## iOS 端的其他文件

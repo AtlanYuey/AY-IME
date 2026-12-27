@@ -30,5 +30,17 @@ struct Value {
 // Returns false on malformed input; `out` is then left as Null.
 bool Parse(const std::string& text, Value& out);
 std::string Quote(const std::string& s);
+std::string Dump(const Value& v);   // one line
+
+inline Value Str(std::string s) { Value v; v.type = Value::Type::String; v.string = std::move(s); return v; }
+inline Value Num(double d) { Value v; v.type = Value::Type::Number; v.number = d; return v; }
+inline Value Flag(bool b) { Value v; v.type = Value::Type::Boolean; v.boolean = b; return v; }
+inline Value Obj() { Value v; v.type = Value::Type::Object; return v; }
+inline Value Arr() { Value v; v.type = Value::Type::Array; return v; }
+// Member of an object as text, empty when it is missing or something else.
+inline std::string Text(const Value& v, const std::string& key) {
+    const Value* m = v.get(key);
+    return m ? m->asString("") : std::string();
+}
 
 }  // namespace ayime::json

@@ -1,0 +1,16 @@
+catalog.json: the list of AI services, their addresses, the languages and the
+translation prompt are derived from AY Translate, under the Apache License 2.0
+(see LICENSE in this folder). Changed: converted to JSON, with Chinese names
+and groups for AY-IME.
+
+AY Translate
+Copyright 2026 AtlanYuey
+
+AY Translate is a modified distribution of Translate Screen by Bahaa and
+contributors, originally published at https://github.com/0xffvirus/translate-screen.
+
+Translate Screen
+Copyright 2026 Bahaa
+
+icons/: LobeHub Icons, MIT (see icons/LICENSE.txt). The logos are trademarks of
+their owners and only mark the services they belong to.

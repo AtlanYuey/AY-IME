@@ -94,6 +94,49 @@ Bytes Random(size_t n) {
     return b;
 }
 
+Bytes Sha256(const uint8_t* data, size_t size) {
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != kSuccess) return {};
+    Bytes digest(32);
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    bool ok = BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) == kSuccess;
+    ok = ok && (size == 0 || BCryptHashData(hash, const_cast<PUCHAR>(data), ULONG(size), 0) == kSuccess) &&
+         BCryptFinishHash(hash, digest.data(), ULONG(digest.size()), 0) == kSuccess;
+    if (hash) BCryptDestroyHash(hash);
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    return ok ? digest : Bytes();
+}
+
+bool VerifyRs256(const Bytes& modulus, const Bytes& exponent, std::string_view message, const Bytes& signature) {
+    Bytes n = modulus;
+    while (!n.empty() && n[0] == 0) n.erase(n.begin());
+    if (n.size() < 256 || n.size() > 1024 || exponent.empty() || exponent.size() > 8) return false;
+    Bytes digest = Sha256(message);
+    if (digest.empty()) return false;
+    BCRYPT_RSAKEY_BLOB header{};
+    header.Magic = BCRYPT_RSAPUBLIC_MAGIC;
+    header.BitLength = ULONG(n.size() * 8);
+    header.cbPublicExp = ULONG(exponent.size());
+    header.cbModulus = ULONG(n.size());
+    Bytes blob(sizeof(header));
+    std::memcpy(blob.data(), &header, sizeof(header));
+    blob.insert(blob.end(), exponent.begin(), exponent.end());
+    blob.insert(blob.end(), n.begin(), n.end());
+
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_RSA_ALGORITHM, nullptr, 0) != kSuccess) return false;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    bool ok = BCryptImportKeyPair(algorithm, nullptr, BCRYPT_RSAPUBLIC_BLOB, &key, blob.data(), ULONG(blob.size()), 0) == kSuccess;
+    if (ok) {
+        BCRYPT_PKCS1_PADDING_INFO padding{BCRYPT_SHA256_ALGORITHM};
+        ok = BCryptVerifySignature(key, &padding, digest.data(), ULONG(digest.size()), const_cast<PUCHAR>(signature.data()),
+                                   ULONG(signature.size()), BCRYPT_PAD_PKCS1) == kSuccess;
+        BCryptDestroyKey(key);
+    }
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    return ok;
+}
+
 Bytes HmacSha256(const Bytes& key, const uint8_t* data, size_t size) {
     Bytes mac(32);
     BCRYPT_HASH_HANDLE hash = nullptr;

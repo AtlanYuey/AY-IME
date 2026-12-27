@@ -123,6 +123,7 @@ std::optional<Settings> Settings::TryLoad() {
         if (auto v = y->get("enabled")) s.syncEnabled = v->asBool(s.syncEnabled);
         if (auto v = y->get("clipboard")) s.syncClipboard = v->asBool(s.syncClipboard);
         if (auto v = y->get("dictionary")) s.syncDictionary = v->asBool(s.syncDictionary);
+        if (auto v = y->get("ai")) s.syncAi = v->asBool(s.syncAi);
     }
     if (auto w = root.get("windows")) {
         if (auto v = w->get("candidateLayout")) s.candidateLayout = v->asString(s.candidateLayout);
@@ -140,6 +141,7 @@ std::optional<Settings> Settings::TryLoad() {
         }
         if (auto v = w->get("selectKeys")) s.selectKeys = v->asString(s.selectKeys);
         if (auto v = w->get("grammarModel")) s.grammarModel = v->asBool(s.grammarModel);
+        if (auto v = w->get("translateShortcut")) s.translateShortcut = v->asBool(s.translateShortcut);
         // appearance.candidateCount / showPinyin are the iOS values; Windows has its own,
         // since the candidate window numbers 1–9 like the system IME and keeps pinyin inline.
         if (auto v = w->get("candidateCount")) s.candidateCount = int(v->asNumber(s.candidateCount));
@@ -204,12 +206,13 @@ void Settings::Save() const {
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");
     boo(y, "enabled", s.syncEnabled); boo(y, "clipboard", s.syncClipboard); boo(y, "dictionary", s.syncDictionary);
+    boo(y, "ai", s.syncAi);
     auto& w = obj(root, "windows");
     str(w, "candidateLayout", s.candidateLayout); num(w, "fontSize", s.fontSize);
     num(w, "cornerRadius", s.cornerRadius);
     num(w, "transparency", s.transparency); boo(w, "trayIcon", s.trayIcon);
     str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
-    boo(w, "grammarModel", s.grammarModel);
+    boo(w, "grammarModel", s.grammarModel); boo(w, "translateShortcut", s.translateShortcut);
     num(w, "candidateCount", s.candidateCount); boo(w, "showPinyin", s.showPinyin);
     json::Value pages; pages.type = json::Value::Type::Array;
     if (s.pageMinusEqual) { json::Value x; x.type = json::Value::Type::String; x.string = "minus_equal"; pages.array.push_back(x); }

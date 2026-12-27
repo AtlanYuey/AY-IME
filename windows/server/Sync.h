@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "Crypto.h"
+#include "Json.h"
 
 namespace ayime {
 
@@ -34,6 +35,9 @@ public:
     virtual void SetClipboardText(const std::wstring& text, const std::string& fromId, const std::string& fromName) = 0;
     // A new device finished pairing.
     virtual void OnPaired(const std::string& name) = 0;
+    // AI translation: exchanges services and preferences, and translates for a device. JSON answers.
+    virtual std::string AiSync(const json::Value& remote) = 0;
+    virtual std::string AiTranslate(const json::Value& request) = 0;
 };
 
 class SyncService {
@@ -42,6 +46,7 @@ public:
         bool enabled = false;
         bool clipboard = true;
         bool dictionary = true;
+        bool ai = true;
     };
 
     explicit SyncService(SyncHost& host);

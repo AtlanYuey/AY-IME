@@ -100,7 +100,8 @@ std::wstring TakeString(LPWSTR s) {
 }
 
 bool IsAllowedExternalUrl(const std::wstring& url) {
-    if (url == kRuntimeUrl) return true;
+    // Signing in to ChatGPT happens in the user's own browser.
+    if (url == kRuntimeUrl || url == L"https://chatgpt.com/settings/usage" || url.rfind(L"https://auth.openai.com/", 0) == 0) return true;
     const size_t n = wcslen(kRepoPrefix);
     return url.rfind(kRepoPrefix, 0) == 0 && (url.size() == n || url[n] == L'/' || url[n] == L'?');
 }
@@ -190,6 +191,7 @@ struct App {
     bool mica = false;           // the page is translucent
     bool systemBackdrop = false; // …over the system's acrylic, not `glass`
     bool dark = false;
+    bool openAi = false;         // start at the translation page
 } g;
 
 void UpdateWebViewBackground() {
@@ -243,6 +245,7 @@ void RunServer(const wchar_t* args) {
     ShellExecuteW(nullptr, L"open", exe.c_str(), args, g.installDir.c_str(), SW_HIDE);
 }
 
+constexpr UINT WM_APP_PAGE = WM_APP + 9;   // show the translation page
 constexpr UINT WM_APP_POST = WM_APP + 1;   // wParam: refreshStatus (0/1), lParam: new std::string (JSON)
 
 std::string LastLogLine(const fs::path& dataDir) {
@@ -438,7 +441,9 @@ void SendInit() {
     std::string msg = "{\"type\":\"init\",\"settings\":" + ObjectOrEmpty(ReadText(g.dataDir / L"settings.json")) +
                       "," + FontsJson() + "," + StatusJson() + ",\"version\":" + Q(InstalledVersion()) +
                       ",\"bundledFont\":" + (bundled ? "true" : "false") + ",\"mica\":" + (g.mica ? "true" : "false") +
-                      ",\"dark\":" + (g.dark ? "true" : "false") + "," + AccentJson() + "}";
+                      ",\"dark\":" + (g.dark ? "true" : "false") + "," + AccentJson() +
+                      (g.openAi ? ",\"page\":\"ai\"" : "") + "}";
+    g.openAi = false;
     Post(msg);
 }
 
@@ -554,6 +559,31 @@ void HandleMessage(const std::wstring& raw) {
         std::thread([hwnd, op, request] {
             auto* out = new std::string("{\"type\":\"sync\",\"op\":" + json::Quote(op) + ",\"result\":" +
                                         Control(request) + "}");
+            if (!PostMessageW(hwnd, WM_APP_POST, 0, reinterpret_cast<LPARAM>(out))) delete out;
+        }).detach();
+    } else if (cmd == "ai") {
+        static const char* const kOps[] = {"get", "save", "models", "remove", "use", "target", "test", "signin",
+                                           "signinCancel", "signout", "accountModels", "accountModel"};
+        const std::string op = str("op");
+        if (std::none_of(std::begin(kOps), std::end(kOps), [&](const char* known) { return op == known; })) return;
+        json::Value request = json::Obj();
+        request.object["cmd"] = json::Str("ai." + op);
+        if (msg.get("id")) request.object["id"] = json::Str(str("id"));
+        if (msg.get("service")) request.object["service"] = *msg.get("service");
+        const HWND hwnd = g.hwnd;
+        const int seq = msg.get("seq") ? int(msg.get("seq")->asNumber(0)) : 0;
+        std::thread([hwnd, op, seq, request = json::Dump(request)] {
+            const std::string answer = Control(request);
+            json::Value parsed;
+            if (op == "signin" && json::Parse(answer, parsed)) {
+                const std::wstring url = Utf8ToWide(json::Text(parsed, "open"));
+                if (IsAllowedExternalUrl(url)) {
+                    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                    OpenExternal(url);
+                    if (SUCCEEDED(com)) CoUninitialize();
+                }
+            }
+            auto* out = new std::string("{\"type\":\"ai\",\"seq\":" + std::to_string(seq) + ",\"result\":" + answer + "}");
             if (!PostMessageW(hwnd, WM_APP_POST, 0, reinterpret_cast<LPARAM>(out))) delete out;
         }).detach();
     } else if (cmd == "importFont") {
@@ -775,6 +805,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp) Post("{\"type\":\"status\"," + StatusJson() + "}");
             return 0;
         }
+        case WM_APP_PAGE:
+            Post("{\"type\":\"page\",\"page\":\"ai\"}");
+            return 0;
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
@@ -807,9 +840,12 @@ fs::path ModuleDir(HINSTANCE instance) {
 }
 }  // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int show) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     SetDllDirectoryW(L"");
+
+    const bool ai = arguments && wcsstr(arguments, L"/page ai");   // opened to set up translation
+    g.openAi = ai;
 
     // One settings window at a time.
     HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\AYIME.Settings");
@@ -817,6 +853,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (HWND existing = FindWindowW(kClass, nullptr)) {
             if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
             SetForegroundWindow(existing);
+            if (ai) PostMessageW(existing, WM_APP_PAGE, 0, 0);
         }
         if (single) CloseHandle(single);
         return 0;

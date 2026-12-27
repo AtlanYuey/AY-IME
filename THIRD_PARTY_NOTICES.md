@@ -18,6 +18,8 @@ AY-IME 在构建时下载并打包以下组件。它们不存放在本仓库中�
 | [万象语法模型 RIME-LMDG](https://github.com/amzxyz/RIME-LMDG)（wanxiang-lts-zh-hans.gram，Windows 端安装后从上游下载） | 整句排序 | 遵循上游仓库所附许可（署名：amzxyz） |
 | [AtlanYuey Sans / AtlanYuey Sans R](https://github.com/AtlanYuey/AY-Fonts) | 默认字体 | SIL OFL 1.1（许可全文随软件一起安装；基于 [Inter](https://github.com/rsms/inter) 与[思源黑体](https://github.com/adobe-fonts/source-han-sans)） |
 | [Monocypher](https://monocypher.org/) | 同步加密 | CC0-1.0 / BSD-2-Clause |
+| [AY Translate](https://github.com/AtlanYuey/AY_Translate)（源自 Bahaa 的 [Translate Screen](https://github.com/0xffvirus/translate-screen)） | AI 服务目录、语言列表与翻译提示词（`data/ai/catalog.json`） | Apache-2.0（全文与声明见 `data/ai/LICENSE`、`data/ai/NOTICE`） |
+| [LobeHub Icons](https://github.com/lobehub/lobe-icons) | AI 服务图标（`data/ai/icons`，存放在本仓库） | MIT（各标志的商标权归原公司所有） |
 
 ## 每日热词数据
 

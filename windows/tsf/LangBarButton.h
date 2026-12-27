@@ -37,11 +37,13 @@ public:
 
     void SetAscii(bool ascii);
     void SetTraditional(bool traditional);
+    void SetTranslate(bool translate);
     void Detach() { service_ = nullptr; }
 
 private:
     ~LangBarButton();
     void NotifySinks(DWORD flags);
+    const wchar_t* Glyph() const;
     void ShowMenu(POINT pt);
 
     TextService* service_;
@@ -49,6 +51,7 @@ private:
     DWORD nextCookie_ = 1;
     bool ascii_ = false;
     bool traditional_ = false;
+    bool translate_ = false;
 };
 
 }  // namespace ayime::tsf

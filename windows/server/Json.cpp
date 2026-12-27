@@ -250,4 +250,38 @@ std::string Quote(const std::string& s) {
     return out + "\"";
 }
 
+std::string Dump(const Value& v) {
+    switch (v.type) {
+        case Value::Type::Null: return "null";
+        case Value::Type::Boolean: return v.boolean ? "true" : "false";
+        case Value::Type::Number: {
+            if (!std::isfinite(v.number)) return "0";
+            char buf[40];
+            if (std::fabs(v.number) < 9007199254740992.0 && v.number == std::floor(v.number))
+                snprintf(buf, sizeof buf, "%lld", static_cast<long long>(v.number));
+            else
+                snprintf(buf, sizeof buf, "%.17g", v.number);
+            return buf;
+        }
+        case Value::Type::String: return Quote(v.string);
+        case Value::Type::Array: {
+            std::string out = "[";
+            for (size_t i = 0; i < v.array.size(); ++i) {
+                if (i) out += ",";
+                out += Dump(v.array[i]);
+            }
+            return out + "]";
+        }
+        case Value::Type::Object: {
+            std::string out = "{";
+            for (const auto& [key, child] : v.object) {
+                if (out.size() > 1) out += ",";
+                out += Quote(key) + ":" + Dump(child);
+            }
+            return out + "}";
+        }
+    }
+    return "null";
+}
+
 }  // namespace ayime::json

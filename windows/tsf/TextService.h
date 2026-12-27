@@ -69,6 +69,7 @@ public:
     // Language bar
     void ToggleAsciiMode();
     void ToggleTraditional();
+    void ToggleTranslate();
     void OpenSettings();
 
     // Edit-session bodies
@@ -76,6 +77,7 @@ public:
     void ReportCaret(TfEditCookie ec, ITfContext* ctx);
 
     // Drops a half-typed word before the application sees a click or loses the focus.
+    // Finished text that was waiting for its translation stays.
     void CancelComposition();
 
     // Called by the refresh window after a mouse selection in the candidate window.
@@ -106,10 +108,13 @@ private:
     void FocusOut();
     void SetAscii(bool ascii);
     void SetTraditional(bool traditional);
+    void SetModes(const proto::Response& r);
+    // Ends what the server is composing; returns the finished text to keep.
+    std::wstring ClearServerComposition();
 
     void CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstring& text);
     void ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstring& preedit, uint32_t caret);
-    void EndComposition(TfEditCookie ec, bool clearText);
+    void EndComposition(TfEditCookie ec, const std::wstring& keep = {});   // replaces the text with `keep`
     void SetInputAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* range);
     void WatchClicks(bool on);
     static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp);
@@ -155,6 +160,9 @@ private:
     bool composing_ = false;
     bool ascii_ = false;
     bool traditional_ = false;
+    uint32_t anchor_ = 0;        // the character of the composition that candidates line up under
+    bool translateKeyEaten_ = false;
+    std::wstring kept_;          // of a composition that could not be ended at once
     bool updatingConversion_ = false;   // ignore our own compartment writes
 };
 

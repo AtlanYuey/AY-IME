@@ -18,6 +18,11 @@ constexpr size_t kTagSize = 16;
 // Cryptographically secure random bytes.
 Bytes Random(size_t n);
 
+Bytes Sha256(const uint8_t* data, size_t size);
+inline Bytes Sha256(std::string_view s) { return Sha256(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
+// RSASSA-PKCS1-v1_5 with SHA-256 (the RS256 of JSON web tokens). Modulus and exponent big-endian.
+bool VerifyRs256(const Bytes& modulus, const Bytes& exponent, std::string_view message, const Bytes& signature);
+
 Bytes HmacSha256(const Bytes& key, const uint8_t* data, size_t size);
 // RFC 5869 HKDF with SHA-256.
 Bytes Hkdf(const Bytes& ikm, const Bytes& salt, std::string_view info, size_t length);

@@ -709,7 +709,8 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
         for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + json::Quote(a);
         return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"port\":" + Num(port) +
                ",\"serviceName\":" + json::Quote(serviceName) + ",\"clipboard\":" + (options.clipboard ? "true" : "false") +
-               ",\"dictionary\":" + (options.dictionary ? "true" : "false") + ",\"addresses\":[" + addresses + "]}";
+               ",\"dictionary\":" + (options.dictionary ? "true" : "false") + ",\"ai\":" + (options.ai ? "true" : "false") +
+               ",\"addresses\":[" + addresses + "]}";
     }
 
     if (op == "clip.get") {
@@ -756,6 +757,11 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
             files.emplace_back(name, std::move(data));
         }
         return HandleDictPut(session, installation, files);
+    }
+
+    if (op == "ai.sync" || op == "ai.translate") {
+        if (!options.ai) return Error("disabled");
+        return op == "ai.sync" ? host_.AiSync(req) : host_.AiTranslate(req);
     }
 
     return Error("unknown");

@@ -7,14 +7,19 @@
 // Prints the final document text. Exit code 0 when every phrase came out as expected
 // (each key reached the engine exactly once). With the install folder it goes on in Edge
 // (a Chromium application, like most of today's editors and chats) and opens the settings.
+#include <winsock2.h>
 #include <windows.h>
 #include <msctf.h>
 #include <shellapi.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include "../common/Pipe.h"
 
 #ifndef TF_IPPMF_FORSESSION
 #define TF_IPPMF_FORSESSION 0x20000000
@@ -259,6 +264,140 @@ bool WriteAll(const std::wstring& path, const std::string& text) {
     return true;
 }
 
+// ---------------------------------------------------------------- AI translation
+
+// A tiny "AI service" on this machine that knows two sentences.
+constexpr u_short kServicePort = 18233;
+std::atomic<int> g_requests{0};
+
+void AnswerTranslation(SOCKET s) {
+    std::string request;
+    char buf[8192];
+    size_t head = std::string::npos, length = 0;
+    while (head == std::string::npos || request.size() < head + 4 + length) {
+        const int n = recv(s, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        request.append(buf, size_t(n));
+        if (head == std::string::npos && (head = request.find("\r\n\r\n")) != std::string::npos) {
+            for (size_t at = 0; at < head; at = request.find("\r\n", at) + 2)
+                if (_strnicmp(request.c_str() + at, "content-length:", 15) == 0) length = size_t(atoi(request.c_str() + at + 15));
+        }
+    }
+    ++g_requests;
+    Sleep(300);
+    const char* text = request.find("\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C") != std::string::npos ? "Hello, world!"   // 你好世界
+                       : request.find("\xE4\xB8\x96\xE7\x95\x8C") != std::string::npos ? "The world"                                  // 世界
+                                                                                         : "Something else";
+    const std::string body = std::string("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"") + text + "\"}}]}";
+    const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                               std::to_string(body.size()) + "\r\n\r\n" + body;
+    send(s, answer.data(), int(answer.size()), 0);
+    shutdown(s, SD_SEND);
+    while (recv(s, buf, sizeof(buf), 0) > 0) {}
+    closesocket(s);
+}
+
+bool StartService() {
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa)) return false;
+    SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(kServicePort);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener, 8)) return false;
+    std::thread([listener] {
+        for (;;) {
+            SOCKET s = accept(listener, nullptr, nullptr);
+            if (s == INVALID_SOCKET) return;
+            std::thread(AnswerTranslation, s).detach();
+        }
+    }).detach();
+    return true;
+}
+
+std::string Control(const std::string& request) {
+    std::string answer(64 * 1024, '\0');
+    DWORD read = 0;
+    if (!CallNamedPipeW(ayime::ControlPipeName().c_str(), const_cast<char*>(request.data()), DWORD(request.size()), answer.data(),
+                        DWORD(answer.size()), &read, 3000))
+        return "no answer (" + std::to_string(GetLastError()) + ")";
+    answer.resize(read);
+    return answer;
+}
+
+void ToggleTranslation() {
+    Key(VK_CONTROL, true);
+    Key(VK_MENU, true);
+    Tap('T');
+    Key(VK_MENU, false);
+    Key(VK_CONTROL, false);
+    Sleep(300);
+}
+
+// Chinese goes in, English comes out. `expect` compares what the page's text box holds.
+template <typename Expect, typename Clear>
+bool TestTranslation(HWND edge, Expect expect, Clear clear) {
+    if (!StartService()) {
+        std::printf("FAILED: no test service\n");
+        return false;
+    }
+    const std::string saved = Control("{\"cmd\":\"ai.save\",\"service\":{\"provider\":\"other\",\"name\":\"Test\",\"url\":\"http://127.0.0.1:" +
+                                      std::to_string(kServicePort) + "/v1\",\"model\":\"mock\"}}");
+    std::printf("AI service: %s\n", saved.c_str());
+    clear();
+    ToggleTranslation();
+    Shot(L"translate-on");
+    Type("nihao");
+    Shot(L"translate-typing");
+    Tap(VK_SPACE);
+    Type("shijie");
+    Shot(L"translate-second-word");
+    Tap(VK_SPACE);
+    expect(L"finished words wait in the composition", L"你好世界");
+    Sleep(1000);
+    Shot(L"translate-ready");
+    Tap(VK_RETURN);
+    expect(L"Enter commits the translation", L"Hello, world!");
+
+    // Enter before the translation is there.
+    Type("nihao");
+    Tap(VK_SPACE);
+    Type("shijie");
+    Tap(VK_SPACE);
+    Tap(VK_RETURN);
+    expect(L"Enter at once waits for it", L"Hello, world!Hello, world!");
+
+    clear();
+    Type("shijie");
+    Tap(VK_SPACE);
+    Sleep(1200);
+    Chord(VK_SHIFT, VK_RETURN);
+    expect(L"Shift+Enter commits the original", L"世界");
+    Type("nihao");
+    Tap(VK_SPACE);
+    Tap(VK_BACK);
+    expect(L"Backspace edits the finished words", L"世界你");
+    Tap(VK_ESCAPE);
+    expect(L"Esc drops them", L"世界");
+
+    Type("nihao");
+    Tap(VK_SPACE);
+    Type("ces");
+    RECT at{};
+    GetWindowRect(edge, &at);
+    Click(at.left + 750, at.top + 450);
+    expect(L"a click elsewhere keeps the words, not the pinyin", L"世界你好");
+    Click(at.left + 300, at.top + 150);
+    Tap(VK_END);
+    ToggleTranslation();
+    Type("shijie");
+    Tap(VK_SPACE);
+    expect(L"switched off", L"世界你好世界");
+    std::printf("the service got %d requests\n", g_requests.load());
+    return true;
+}
+
 // Chromium turns a composition into text itself when it sees a click or loses the focus.
 bool TestEdge(HWND stage) {
     wchar_t full[MAX_PATH]{};
@@ -318,14 +457,16 @@ bool TestEdge(HWND stage) {
     Tap(VK_SPACE);
     expect(L"typed again", L"你好世界");
 
-    // A setting that needs new dictionaries: typing goes on meanwhile, then it works by itself.
-    wchar_t appData[MAX_PATH]{};
-    GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
     auto clear = [] {
         Chord(VK_CONTROL, 'A');
         Tap(VK_DELETE);
         Sleep(200);
     };
+    if (!TestTranslation(edge, expect, clear)) ok = false;
+
+    // A setting that needs new dictionaries: typing goes on meanwhile, then it works by itself.
+    wchar_t appData[MAX_PATH]{};
+    GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
     clear();
     WriteAll(std::wstring(appData) + L"\\AY-IME\\settings.json", "{\"input\":{\"fuzzy\":{\"sh_s\":true}}}");
     std::wstring words;
@@ -374,7 +515,7 @@ bool TestEdge(HWND stage) {
 bool TestSettings(HWND stage, const std::wstring& installDir) {
     SetWindowPos(stage, HWND_TOP, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), SWP_SHOWWINDOW);
     Pump(300);
-    ShellExecuteW(nullptr, L"open", (installDir + L"\\AYIMESettings.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, L"open", (installDir + L"\\AYIMESettings.exe").c_str(), L"/page ai", nullptr, SW_SHOWNORMAL);
     HWND window = nullptr;
     for (int i = 0; i < 50 && !(window = FindWindowW(L"AYIME.Settings", nullptr)); ++i) Pump(200);
     if (!window) {

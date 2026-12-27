@@ -363,6 +363,9 @@ void CandidateWindow::Layout() {
     hasPager_ = false;
     prevRect_ = nextRect_ = D2D1::RectF();
     pagerDividerX_ = pagerDividerY_ = -1.f;
+    cardText_.Reset();
+    cardTitle_.Reset();
+    cardHint_.Reset();
 
     const float size = float(settings_.fontSize);
     const float s = Scale();
@@ -370,8 +373,9 @@ void CandidateWindow::Layout() {
     if (modeTip_) {
         auto f = MakeFormat(size * 1.12f, 600);
         Item item;
-        const wchar_t* t = tipAscii_ ? L"\x82F1" : L"\x4E2D";  // 英 / 中
-        if (f && SUCCEEDED(dwrite_->CreateTextLayout(t, 1, f.Get(), 400, 200, &item.text)) && item.text) {
+        if (f && SUCCEEDED(dwrite_->CreateTextLayout(tipGlyph_.c_str(), UINT32(tipGlyph_.size()), f.Get(), 400, 200,
+                                                     &item.text)) &&
+            item.text) {
             DWRITE_TEXT_METRICS m{};
             item.text->GetMetrics(&m);
             float side = Snap(size * 2, s);
@@ -386,6 +390,11 @@ void CandidateWindow::Layout() {
         cardRadius_ = std::min(12.f, card_.height / 2);
         pillRadius_ = 8;
         textInset_ = 0;
+        return;
+    }
+
+    if (state_.card.state != TranslationCard::State::None) {
+        LayoutCard();
         return;
     }
 
@@ -557,6 +566,52 @@ void CandidateWindow::Layout() {
     cardRadius_ = std::min({cardRadius_, card_.height / 2, card_.width / 2});
 }
 
+// The translation, wrapped, above a small line that says what translates and what the keys do.
+void CandidateWindow::LayoutCard() {
+    const float size = float(settings_.fontSize);
+    const float s = Scale();
+    auto textFormat = MakeFormat(size, settings_.fontWeight);
+    auto smallFormat = MakeFormat(size * 0.7f, 400);
+    card_ = D2D1::SizeF(36, 36);
+    if (!textFormat || !smallFormat) return;
+    textFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+
+    float room = 900.f;
+    if (HMONITOR mon = MonitorFromRect(&caret_, MONITOR_DEFAULTTONEAREST)) {
+        MONITORINFO mi{sizeof(mi)};
+        if (GetMonitorInfoW(mon, &mi)) room = float(mi.rcWork.right - mi.rcWork.left) * 0.85f / s;
+    }
+    const float padX = std::round(size * 0.8f), padY = std::round(size * 0.5f);
+    const float widest = std::max(200.f, std::min(size * 30.f, room) - 2 * padX);
+
+    auto make = [&](const std::wstring& text, IDWriteTextFormat* format, float width, ComPtr<IDWriteTextLayout>& out,
+                    DWRITE_TEXT_METRICS& m) {
+        m = DWRITE_TEXT_METRICS{};
+        if (text.empty() || FAILED(dwrite_->CreateTextLayout(text.c_str(), UINT32(text.size()), format, width, 4000, &out)) || !out)
+            return;
+        out->GetMetrics(&m);
+    };
+    std::wstring text = state_.card.text;
+    if (text.size() > 1200) text = TruncateSurrogateSafe(text, 1200);   // all of it is typed, not all is shown
+    DWRITE_TEXT_METRICS body{}, title{}, hint{};
+    make(text, textFormat.Get(), widest, cardText_, body);
+    make(state_.card.title, smallFormat.Get(), widest, cardTitle_, title);
+    make(state_.card.hint, smallFormat.Get(), widest, cardHint_, hint);
+
+    const float gap = std::round(size * 1.4f);
+    const float footer = title.widthIncludingTrailingWhitespace + gap + hint.widthIncludingTrailingWhitespace;
+    const float width = std::min(std::max(body.widthIncludingTrailingWhitespace, footer), std::max(widest, footer));
+    const float bodyBottom = padY + body.height;
+    const float footerTop = bodyBottom + std::round(size * 0.25f);
+    cardTextAt_ = D2D1::Point2F(Snap(padX, s), Snap(padY, s));
+    cardTitleAt_ = D2D1::Point2F(Snap(padX, s), Snap(footerTop, s));
+    cardHintAt_ = D2D1::Point2F(Snap(padX + width - hint.widthIncludingTrailingWhitespace, s), Snap(footerTop, s));
+    card_ = D2D1::SizeF(Snap(width + 2 * padX, s), Snap(footerTop + std::max(title.height, hint.height) + padY, s));
+    cardRadius_ = std::min(float(settings_.cornerRadius), size);
+    pillRadius_ = 6;
+    textInset_ = padX;
+}
+
 void CandidateWindow::Place(const RECT& caret) {
     RECT anchor = caret;
     if (!HasRect(anchor)) {
@@ -616,12 +671,14 @@ void CandidateWindow::Place(const RECT& caret) {
 }
 
 void CandidateWindow::Update(const CandidateState& state, const RECT& caret) {
-    if (state.composing || !state.candidates.empty()) KillTimer(hwnd_, kTipTimer);
+    const bool card = state.card.state != TranslationCard::State::None;
+    if (state.composing || card || !state.candidates.empty()) KillTimer(hwnd_, kTipTimer);
+    else if (modeTip_ && IsWindowVisible(hwnd_)) return;   // the tip hides itself
     modeTip_ = false;
     const bool samePage = IsWindowVisible(hwnd_) && state.pageNo == lastPage_ && state.preedit == state_.preedit &&
                           state.candidates.size() == state_.candidates.size() && state_.composing;
     state_ = state;
-    if (state.candidates.empty() && (!settings_.showPinyin || state.preedit.empty())) {
+    if (!card && state.candidates.empty() && (!settings_.showPinyin || state.preedit.empty())) {
         Hide();
         return;
     }
@@ -652,10 +709,11 @@ void CandidateWindow::Update(const CandidateState& state, const RECT& caret) {
     Place(caret_);
 }
 
-void CandidateWindow::ShowModeTip(bool ascii, const RECT& caret) {
+void CandidateWindow::ShowModeTip(const wchar_t* glyph, bool muted, const RECT& caret) {
     if (state_.composing && IsWindowVisible(hwnd_)) return;
     modeTip_ = true;
-    tipAscii_ = ascii;
+    tipGlyph_ = glyph;
+    tipMuted_ = muted;
     if (HasRect(caret)) caret_ = caret;
     Layout();
     if (!items_.empty()) pill_ = pillTo_ = items_[0].rect;
@@ -734,17 +792,26 @@ void CandidateWindow::Render(bool allowRetry) {
 
     if (modeTip_) {
         if (!items_.empty() && items_[0].text) {
-            if (!tipAscii_ && !highContrast_) {
+            if (!tipMuted_ && !highContrast_) {
                 const float inset = 4.f;
                 brush->SetColor(Rgba(accent_.r, accent_.g, accent_.b, dark_ ? 0.24f : 0.14f));
                 const D2D1_RECT_F badge = D2D1::RectF(ox + inset, oy + inset, ox + card_.width - inset, oy + card_.height - inset);
                 dc_->FillRoundedRectangle(D2D1::RoundedRect(badge, std::max(4.f, radius - inset), std::max(4.f, radius - inset)),
                                           brush.Get());
             }
-            brush->SetColor(tipAscii_ ? secondary_ : (highContrast_ ? text_ : accent_));
+            brush->SetColor(tipMuted_ ? secondary_ : (highContrast_ ? text_ : accent_));
             dc_->DrawTextLayout(D2D1::Point2F(ox + items_[0].textAt.x, oy + items_[0].textAt.y), items_[0].text.Get(),
                                 brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
+    } else if (cardText_) {
+        auto draw = [&](const D2D1_POINT_2F& at, IDWriteTextLayout* layout, const D2D1_COLOR_F& color) {
+            if (!layout) return;
+            brush->SetColor(color);
+            dc_->DrawTextLayout(D2D1::Point2F(ox + at.x, oy + at.y), layout, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        };
+        draw(cardTextAt_, cardText_.Get(), state_.card.state == TranslationCard::State::Ready ? text_ : secondary_);
+        draw(cardTitleAt_, cardTitle_.Get(), highContrast_ ? text_ : accent_);
+        draw(cardHintAt_, cardHint_.Get(), secondary_);
     } else {
         if (preedit_) {
             brush->SetColor(secondary_);
@@ -876,6 +943,7 @@ int CandidateWindow::HitTest(POINT p) const {
     if (modeTip_) return kHitNone;
     const float s = Scale();
     const float x = p.x / s - margin_, y = p.y / s - margin_;
+    if (cardText_) return state_.card.state != TranslationCard::State::Waiting && InCard(p) ? 0 : kHitNone;
     for (size_t i = 0; i < items_.size(); ++i) {
         if (Contains(items_[i].rect, x, y)) return int(i);
     }

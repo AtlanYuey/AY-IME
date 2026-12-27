@@ -19,6 +19,14 @@ struct Candidate {
 };
 
 // What the candidate window shows for the focused session.
+// AI translation of what has been typed so far, shown instead of candidates.
+struct TranslationCard {
+    enum class State { None, Waiting, Ready, Failed } state = State::None;
+    std::wstring text;    // the translation, or what went wrong
+    std::wstring title;   // 英语 · DeepSeek
+    std::wstring hint;    // what the keys do
+};
+
 struct CandidateState {
     bool composing = false;
     bool asciiMode = false;
@@ -28,6 +36,7 @@ struct CandidateState {
     int highlighted = 0;
     int pageNo = 0;
     bool lastPage = true;
+    TranslationCard card;
 };
 
 class RimeHost {

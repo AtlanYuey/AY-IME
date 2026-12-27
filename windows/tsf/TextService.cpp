@@ -171,17 +171,14 @@ STDMETHODIMP TextService::Deactivate() {
     if (composition_ && compositionContext_) {
         ComPtr<ITfTextInputProcessorEx> self(this);
         ComPtr<ITfContext> ctx = compositionContext_;
+        const std::wstring keep = ClearServerComposition();
         RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READWRITE,
-                       [this, self](TfEditCookie ec) { EndComposition(ec, true); });
+                       [this, self, keep](TfEditCookie ec) { EndComposition(ec, keep); });
     }
     composition_.Reset();
     compositionContext_.Reset();
     UnadviseLayout();
-    if (composing_) {
-        proto::Response r;
-        pipe_.Call(proto::Command::ClearComposition, r);
-        composing_ = false;
-    }
+    ClearServerComposition();
     FocusOut();
     pipe_.Close();
     focusedGeneration_ = 0;
@@ -227,13 +224,9 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) {
         if (nextCtx.Get() != compositionContext_.Get()) {
             ComPtr<ITfTextInputProcessorEx> self(this);
             ComPtr<ITfContext> oldCtx = compositionContext_;
+            const std::wstring keep = ClearServerComposition();
             RunEditSession(oldCtx.Get(), clientId_, TF_ES_SYNC | TF_ES_READWRITE,
-                           [this, self](TfEditCookie ec) { EndComposition(ec, true); });
-            if (composing_) {
-                proto::Response ignored;
-                pipe_.Call(proto::Command::ClearComposition, ignored);
-                composing_ = false;
-            }
+                           [this, self, keep](TfEditCookie ec) { EndComposition(ec, keep); });
         }
     }
     if (focus) FocusIn();
@@ -263,8 +256,7 @@ void TextService::FocusIn() {
     const uint32_t refresh = uint32_t(reinterpret_cast<uintptr_t>(refreshWindow_));
     if (!pipe_.Call(proto::Command::FocusIn, r, refresh)) return;
     focusedGeneration_ = pipe_.Generation();
-    SetAscii(r.asciiMode());
-    SetTraditional(r.traditional());
+    SetModes(r);
     if (r.composing() && !composition_) {
         // Rime still holds input from before, but the document no longer shows it.
         proto::Response cleared;
@@ -356,6 +348,26 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
         if (IsModeToggleModifier(key.keysym) && modTapDirty_) return false;
     }
 
+    // Ctrl+Alt+T turns AI translation on and off (not AltGr+T, which types a character).
+    if (!up && vk == 'T' && (key.mask & k::ControlMask) && (key.mask & k::AltMask) &&
+        !(key.mask & (k::ShiftMask | k::SuperMask)) && !(GetKeyState(VK_RMENU) & 0x8000)) {
+        PendingKey p;
+        p.valid = true;
+        p.vk = vk;
+        p.at = now;
+        if (lp & (1 << 30)) {   // held down: once is enough
+            p.eaten = translateKeyEaten_;
+        } else {
+            if (focused_ && (!pipe_.Connected() || pipe_.Generation() != focusedGeneration_)) FocusIn();
+            p.ok = pipe_.Call(proto::Command::ToggleTranslate, p.response, 1);
+            p.eaten = translateKeyEaten_ = p.ok && p.response.eaten();
+            if (p.eaten) SetModes(p.response);
+            else p.ok = false;
+        }
+        pending_ = std::move(p);
+        return pending_.eaten;
+    }
+
     // Shortcuts (Ctrl+C, Ctrl+., Alt+Tab, Win+V) go straight to the app unless we're composing.
     // Rime's own ones (Ctrl+`, Ctrl+Shift+4...) are used by editors and Excel, so they only
     // work while composing; 繁体 also has a switch in the tray menu and the settings.
@@ -395,8 +407,7 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
         }
         // Always sync mode indicators here: non-eaten key-ups (Shift/Ctrl/CapsLock toggles)
         // may never receive a matching OnKeyUp call from TSF.
-        SetAscii(p.response.asciiMode());
-        SetTraditional(p.response.traditional());
+        SetModes(p.response);
     }
     p.eaten = p.ok && p.response.eaten();
     pending_ = std::move(p);
@@ -422,8 +433,7 @@ void TextService::HandleKey(ITfContext* ctx, WPARAM vk, LPARAM lp, bool up, BOOL
         return;
     }
     const proto::Response& r = key.response;
-    SetAscii(r.asciiMode());
-    SetTraditional(r.traditional());
+    SetModes(r);
     const bool needsEdit = !r.commit.empty() || r.composing() || composing_ || composition_;
     composing_ = r.composing();
     if (needsEdit && ctx) RequestApply(ctx, r);
@@ -479,9 +489,11 @@ void TextService::ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::R
         compositionContext_.Reset();
         UnadviseLayout();
     }
-    if (!r.commit.empty()) CommitText(ec, ctx, r.commit);
+    const std::wstring commit = std::move(kept_) + r.commit;
+    kept_.clear();
+    if (!commit.empty()) CommitText(ec, ctx, commit);
     if (r.composing() && !r.preedit.empty()) ShowPreedit(ec, ctx, r.preedit, r.caret);
-    else if (composition_) EndComposition(ec, true);
+    else if (composition_) EndComposition(ec);
     if (r.composing()) ReportCaret(ec, ctx);
 }
 
@@ -555,16 +567,14 @@ void TextService::ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstri
     SetSelection(ec, ctx, cursor.Get());
 }
 
-void TextService::EndComposition(TfEditCookie ec, bool clearText) {
+void TextService::EndComposition(TfEditCookie ec, const std::wstring& keep) {
     if (!composition_) return;
     ComPtr<ITfRange> range;
     if (SUCCEEDED(composition_->GetRange(&range)) && compositionContext_) {
         ClearAttribute(ec, compositionContext_.Get(), range.Get());
-        if (clearText) {
-            range->SetText(ec, 0, L"", 0);
-            range->Collapse(ec, TF_ANCHOR_START);
-            SetSelection(ec, compositionContext_.Get(), range.Get());
-        }
+        range->SetText(ec, 0, keep.c_str(), LONG(keep.size()));
+        range->Collapse(ec, TF_ANCHOR_END);
+        SetSelection(ec, compositionContext_.Get(), range.Get());
     }
     composition_->EndComposition(ec);
     composition_.Reset();
@@ -592,6 +602,8 @@ void TextService::ReportCaret(TfEditCookie ec, ITfContext* ctx) {
         if (SUCCEEDED(composition_->GetRange(&whole)) && SUCCEEDED(whole->Clone(&range))) {
             range->Collapse(ec, TF_ANCHOR_START);
             LONG moved = 0;
+            if (anchor_ && SUCCEEDED(range->ShiftEnd(ec, LONG(anchor_), &moved, nullptr)))
+                range->Collapse(ec, TF_ANCHOR_END);
             range->ShiftEnd(ec, 1, &moved, nullptr);
             if (moved == 1) {
                 wchar_t ch = 0;
@@ -744,34 +756,39 @@ void TextService::CancelComposition() {
     ComPtr<ITfTextInputProcessorEx> self(this);
     ComPtr<ITfContext> ctx = compositionContext_;
     pending_ = PendingKey();
+    const std::wstring keep = ClearServerComposition();
     RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READWRITE,
-                   [this, self](TfEditCookie ec) { EndComposition(ec, true); });
-    if (composition_) return;   // no lock now: OnCompositionTerminated clears it
-    if (composing_) {
-        composing_ = false;
-        proto::Response ignored;
-        pipe_.Call(proto::Command::ClearComposition, ignored);
+                   [this, self, keep](TfEditCookie ec) { EndComposition(ec, keep); });
+    if (composition_) kept_ = keep;   // no lock now: OnCompositionTerminated ends it
+}
+
+std::wstring TextService::ClearServerComposition() {
+    std::wstring keep = std::move(kept_);
+    kept_.clear();
+    if (!composing_) return keep;
+    composing_ = false;
+    proto::Response r;
+    if (pipe_.Call(proto::Command::ClearComposition, r)) {
+        SetModes(r);
+        keep += r.commit;
     }
+    return keep;
 }
 
 STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* composition) {
     pending_ = PendingKey();
+    const std::wstring keep = ClearServerComposition();
     if (composition_ && composition == composition_.Get()) {
         // The application ended it (click elsewhere, focus change): the half-typed pinyin goes,
-        // it is not text the user meant to keep.
+        // it is not text the user meant to keep. Finished words are.
         ComPtr<ITfRange> range;
         if (compositionContext_ && SUCCEEDED(composition_->GetRange(&range))) {
             ClearAttribute(ec, compositionContext_.Get(), range.Get());
-            range->SetText(ec, 0, L"", 0);
+            range->SetText(ec, 0, keep.c_str(), LONG(keep.size()));
         }
         composition_.Reset();
         compositionContext_.Reset();
         UnadviseLayout();
-    }
-    if (composing_) {
-        proto::Response r;
-        pipe_.Call(proto::Command::ClearComposition, r);
-        composing_ = false;
     }
     return S_OK;
 }
@@ -798,8 +815,32 @@ void TextService::ToggleAsciiMode() {
     pending_ = PendingKey();
     proto::Response r;
     if (!pipe_.Call(proto::Command::SetAsciiMode, r, ascii_ ? 0 : 1)) return;
+    SetModes(r);
+    if (!r.commit.empty() || r.composing() != composing_) {
+        composing_ = r.composing();
+        ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
+        if (ctx) RequestApply(ctx.Get(), r);
+    }
+}
+
+// What every answer says about the current modes.
+void TextService::SetModes(const proto::Response& r) {
     SetAscii(r.asciiMode());
     SetTraditional(r.traditional());
+    if (langBar_) langBar_->SetTranslate(r.translate());
+    // Candidates belong to the pinyin; the finished text in front of it can be lines long.
+    anchor_ = r.draftLength();
+    if (anchor_ && anchor_ >= r.preedit.size()) {
+        anchor_ = uint32_t(r.preedit.size() ? r.preedit.size() - 1 : 0);
+        if (anchor_ && IS_LOW_SURROGATE(r.preedit[anchor_])) --anchor_;
+    }
+}
+
+void TextService::ToggleTranslate() {
+    pending_ = PendingKey();
+    proto::Response r;
+    if (!pipe_.Call(proto::Command::ToggleTranslate, r)) return;
+    SetModes(r);
     if (!r.commit.empty() || r.composing() != composing_) {
         composing_ = r.composing();
         ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
@@ -811,8 +852,7 @@ void TextService::ToggleTraditional() {
     pending_ = PendingKey();
     proto::Response r;
     if (!pipe_.Call(proto::Command::ToggleTraditional, r)) return;
-    SetAscii(r.asciiMode());
-    SetTraditional(r.traditional());
+    SetModes(r);
 }
 
 void TextService::OpenSettings() {
@@ -824,9 +864,8 @@ STDMETHODIMP TextService::OnChange(REFGUID guid) {
     if (guid == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
         if (ReadCompartment(guid) == 0 && (composing_ || composition_)) {
             proto::Response r;
-            pipe_.Call(proto::Command::ClearComposition, r);
-            composing_ = false;
-            if (compositionContext_) RequestApply(compositionContext_.Get(), proto::Response());
+            r.commit = ClearServerComposition();
+            if (compositionContext_) RequestApply(compositionContext_.Get(), r);
         }
     } else if (guid == GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION && !updatingConversion_) {
         // An application (or the touch keyboard) asked for a different input mode.
@@ -933,8 +972,7 @@ void TextService::OnRefresh() {
     pending_ = PendingKey();
     proto::Response r;
     if (!pipe_.Call(proto::Command::Fetch, r)) return;
-    SetAscii(r.asciiMode());
-    SetTraditional(r.traditional());
+    SetModes(r);
     composing_ = r.composing();
     ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
     if (ctx) RequestApply(ctx.Get(), r);

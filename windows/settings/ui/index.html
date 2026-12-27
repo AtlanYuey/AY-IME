@@ -63,6 +63,9 @@
     <button class="nav" data-page="dictionary">
       <span class="glyph glyph-dictionary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h6"/></svg></span>词库
     </button>
+    <button class="nav" data-page="ai">
+      <span class="glyph glyph-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h10M8 3.5V6M10.8 6c-.9 3.6-3.4 6.4-6.8 8M5.6 9.2c1.3 2.2 3.2 3.9 5.4 4.8"/><path d="M12 20.5l4.2-10 4.3 10M13.5 17.2h5.5"/></svg></span>AI 翻译
+    </button>
     <button class="nav" data-page="sync">
       <span class="glyph glyph-sync"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20.5V16h-4.5"/></svg></span>同步
     </button>
@@ -351,6 +354,45 @@
       </div>
     </section>
 
+    <!-- ============================================================ AI 翻译 -->
+    <section class="page" id="page-ai">
+      <h1>AI 翻译</h1>
+      <p class="lede">打开后照常打中文，停一下，候选窗里就会出现译文。</p>
+
+      <div class="group">
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">翻译成</div></div>
+            <div class="select"><select id="ai-target" aria-label="翻译成"></select></div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">快捷键</div><div class="detail"><span class="kbd">Ctrl</span> + <span class="kbd">Alt</span> + <span class="kbd">T</span> 打开或关闭翻译。右键点任务栏的「中」也可以。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="windows.translateShortcut"><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">上屏</div><div class="detail"><span class="kbd">Enter</span> 上屏译文　<span class="kbd">Shift</span> + <span class="kbd">Enter</span> 上屏原文　<span class="kbd">Esc</span> 取消</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">ChatGPT 账号</div>
+        <div class="card" id="ai-account"></div>
+        <div class="footer" id="ai-usage" hidden><a href="#" data-url="https://chatgpt.com/settings/usage">管理用量</a></div>
+      </div>
+
+      <div class="group">
+        <div class="header">AI 服务</div>
+        <div class="card" id="ai-services" role="radiogroup" aria-label="AI 服务">
+          <div class="row link" id="ai-add" tabindex="0" role="button">
+            <span class="device-glyph add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <div class="text"><div class="title accent">添加服务…</div></div>
+          </div>
+        </div>
+        <div class="footer">密钥加密保存在这台电脑上，只发给对应的服务。要翻译的文字会发送给你选的服务。</div>
+      </div>
+    </section>
+
     <!-- ============================================================ 同步 -->
     <section class="page" id="page-sync">
       <h1>同步</h1>
@@ -375,6 +417,10 @@
           <div class="row">
             <div class="text"><div class="title">个人词库</div><div class="detail">两边学到的词和词频会互相合并，不会覆盖。</div></div>
             <label class="switch"><input type="checkbox" data-bind="sync.dictionary"><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">AI 翻译</div><div class="detail">服务、密钥、模型和目标语言两边保持一致，手机还能借用这台电脑登录的 ChatGPT。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.ai"><span class="track"></span></label>
           </div>
         </div>
       </div>
@@ -441,8 +487,31 @@
     </div>
   </div>
 </div>
+<div class="sheet-backdrop" id="ai-picker">
+  <div class="sheet ai-picker">
+    <header><span>添加服务</span><button class="button" id="ai-picker-close">取消</button></header>
+    <div class="ai-search"><input type="search" class="field" id="ai-search" placeholder="搜索，例如 DeepSeek、通义、中转" spellcheck="false" autocomplete="off"></div>
+    <div class="ai-providers" id="ai-providers"></div>
+  </div>
+</div>
+<div class="sheet-backdrop" id="ai-edit">
+  <div class="sheet ai-edit">
+    <header><i id="ai-edit-icon"></i><span id="ai-edit-title"></span><button class="button" id="ai-edit-close">关闭</button></header>
+    <div class="ai-form">
+      <div class="segmented plain" id="ai-region"><button data-region="cn">国内站</button><button data-region="intl">国际站</button></div>
+      <label>名称<input class="field" id="ai-name" maxlength="80" spellcheck="false" autocomplete="off"></label>
+      <label>接口地址<input class="field" id="ai-url" placeholder="https://…/v1" spellcheck="false" autocomplete="off"></label>
+      <label>API Key<input class="field" id="ai-key" type="password" spellcheck="false" autocomplete="new-password"></label>
+      <label>模型<span class="with-button"><input class="field" id="ai-model" placeholder="点右边获取，或直接填写" spellcheck="false" autocomplete="off"><button class="button" id="ai-load" type="button">获取列表</button></span></label>
+      <div class="ai-models" id="ai-models"></div>
+      <div class="ai-note" id="ai-note"></div>
+    </div>
+    <footer><button class="button destructive" id="ai-remove">删除</button><i></i><button class="button primary" id="ai-save">保存并测试</button></footer>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 <script src="qr.js"></script>
+<script src="ai.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

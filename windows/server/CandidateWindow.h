@@ -36,8 +36,8 @@ public:
     void ReloadFonts();
     // Shows `state` near `caret` (screen pixels); hides when there is nothing to show.
     void Update(const CandidateState& state, const RECT& caret);
-    // Briefly shows "中" / "英" near the caret after switching modes.
-    void ShowModeTip(bool ascii, const RECT& caret);
+    // Briefly shows one character (中 / 英 / 译) near the caret after switching modes.
+    void ShowModeTip(const wchar_t* glyph, bool muted, const RECT& caret);
     void Hide();
     HWND hwnd() const { return hwnd_; }
 
@@ -63,6 +63,7 @@ private:
     void LoadFonts();
     void ReadSystemColors();
     void Layout();
+    void LayoutCard();
     void Render(bool allowRetry = true);
     void Place(const RECT& caret);
     int HitTest(POINT client) const;
@@ -96,7 +97,8 @@ private:
     Settings settings_;
     CandidateState state_;
     bool modeTip_ = false;
-    bool tipAscii_ = false;
+    std::wstring tipGlyph_;
+    bool tipMuted_ = false;
     RECT caret_{};
 
     // Layout results (DIPs)
@@ -104,6 +106,8 @@ private:
     ComPtr<IDWriteTextLayout> preedit_;
     D2D1_POINT_2F preeditAt_{};
     float preeditDividerY_ = -1.f;
+    ComPtr<IDWriteTextLayout> cardText_, cardTitle_, cardHint_;   // the translation
+    D2D1_POINT_2F cardTextAt_{}, cardTitleAt_{}, cardHintAt_{};
     size_t preeditDisplayCaret_ = 0;
     bool hasPager_ = false;
     D2D1_RECT_F prevRect_{}, nextRect_{};

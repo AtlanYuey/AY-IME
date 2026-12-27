@@ -16,8 +16,8 @@ const DEFAULTS = {
     traditional: false,
   },
   hotwords: { autoUpdate: true },
-  sync: { enabled: false, clipboard: true, dictionary: true },
-  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, candidateCount: 9, showPinyin: false },
+  sync: { enabled: false, clipboard: true, dictionary: true, ai: true },
+  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, translateShortcut: true, candidateCount: 9, showPinyin: false },
 };
 
 const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];
@@ -550,6 +550,7 @@ function showPage(name) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $(".content").scrollTop = 0;
   if (name === "sync") { syncCall("status"); scheduleSyncPoll(); }
+  if (name === "ai") openAiPage();
   if (name === "appearance") renderPreview();   // needs the page's width
   try { localStorage.setItem("page", name); } catch { /* storage unavailable */ }
 }
@@ -599,7 +600,7 @@ function setupWindow() {
 function setupChrome() {
   $$(".nav").forEach((n) => n.addEventListener("click", () => showPage(n.dataset.page)));
   $$("[data-open]").forEach((b) => b.addEventListener("click", () => send({ cmd: "open", target: b.dataset.open })));
-  $$("[data-url]").forEach((r) => r.addEventListener("click", () => send({ cmd: "open", target: "url", url: r.dataset.url })));
+  $$("[data-url]").forEach((r) => r.addEventListener("click", (e) => { e.preventDefault(); send({ cmd: "open", target: "url", url: r.dataset.url }); }));
   $$("[data-doc]").forEach((r) => r.addEventListener("click", () => openDoc(r.dataset.doc, r.dataset.docTitle)));
   $$(".row.link").forEach((r) => r.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
@@ -676,6 +677,7 @@ function onMessage(msg) {
       renderGrammar(msg.grammar);
       render();
       loaded = true;
+      if (msg.page) showPage(msg.page);
       $("#app").classList.add("ready");
       break;
     }
@@ -709,6 +711,12 @@ function onMessage(msg) {
     case "sync":
       onSyncMessage(msg);
       break;
+    case "ai":
+      onAiMessage(msg);
+      break;
+    case "page":
+      showPage(msg.page);
+      break;
     case "engineStart": {
       const button = $("#engine-start");
       button.disabled = false;
@@ -725,6 +733,7 @@ function onMessage(msg) {
 
 setupControls();
 setupSync();
+setupAi();
 setupWindow();
 setupChrome();
 if (host) {

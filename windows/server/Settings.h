@@ -30,6 +30,7 @@ struct Settings {
     bool syncEnabled = false;
     bool syncClipboard = true;
     bool syncDictionary = true;
+    bool syncAi = true;                          // AI services and preferences
     // windows
     std::string candidateLayout = "horizontal";  // horizontal | vertical
     int cornerRadius = 14;
@@ -39,6 +40,7 @@ struct Settings {
     bool pageMinusEqual = true;
     bool pageCommaPeriod = true;
     std::string selectKeys = "none";             // none | semicolon_quote
+    bool translateShortcut = true;               // Ctrl+Alt+T turns AI translation on and off
     bool grammarModel = true;                    // download the 万象 grammar model (~390 MB)
 
     static std::filesystem::path Directory();     // %APPDATA%\AY-IME

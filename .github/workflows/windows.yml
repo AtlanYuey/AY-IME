@@ -112,6 +112,7 @@ jobs:
           Copy-Item windows/resources/ayime.ico stage/
           New-Item -ItemType Directory -Force stage/settings | Out-Null
           Copy-Item windows/settings/ui/* stage/settings/
+          Copy-Item data/ai stage/settings/ai -Recurse
           # Everything links the C runtime statically; show imports to catch regressions.
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
           $dumpbin = Get-ChildItem "$vs/VC/Tools/MSVC" -Recurse -Filter dumpbin.exe |

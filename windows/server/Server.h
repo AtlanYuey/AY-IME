@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 
+#include "Ai.h"
 #include "CandidateWindow.h"
 #include "Grammar.h"
 #include "Hotwords.h"
@@ -41,6 +42,7 @@ public:
         WM_APP_PAIRED,               // lParam: std::string* device name
         WM_APP_GRAMMAR,              // wParam: grammar model downloaded
         WM_APP_FONTS,                // user Fonts folder changed
+        WM_APP_TRANSLATE,            // what is being typed for translation changed
     };
 
 private:
@@ -54,6 +56,13 @@ private:
         bool lastTraditional = false;
         bool composing = false;
         bool awaitingCaret = false;  // composition just started; publish once the caret arrives
+
+        // AI translation: finished text stays in the composition until it is translated.
+        std::wstring draft;
+        TranslationCard::State translation = TranslationCard::State::None;   // of `source`
+        std::wstring source, translated;   // translated: the message when it failed
+        bool commitWhenReady = false;      // Enter was pressed before the translation arrived
+        std::wstring readyCommit;          // picked up by the next Fetch
     };
 
     // Pipe side (worker threads)
@@ -61,6 +70,16 @@ private:
     void ServeClient(HANDLE pipe);
     proto::Response Handle(const proto::Request& req, std::shared_ptr<Client>& client);
     void Publish(const Client& c);  // requires mutex_
+
+    // AI translation while typing (Translate.cpp); all require mutex_.
+    void TypeIntoDraft(Client& c, proto::Response& r, uint32_t keysym, uint32_t mask);
+    void DraftChanged(Client& c);
+    void StartTranslation(Client& c);
+    std::wstring TakeDraft(Client& c, bool original);
+    void Decorate(Client& c, proto::Response& r, bool withReady = true);
+    TranslationCard Card(const Client& c);
+    void SetTranslate(bool on, Client* c, proto::Response* r);
+    void OnTranslateTimer();   // UI thread; takes mutex_
 
     // Settings app control channel
     void ControlLoop();
@@ -87,6 +106,8 @@ private:
     std::filesystem::path RimeUserDir() const override { return userDir_; }
     void SetClipboardText(const std::wstring& text, const std::string& fromId, const std::string& fromName) override;
     void OnPaired(const std::string& name) override;
+    std::string AiSync(const json::Value& remote) override;
+    std::string AiTranslate(const json::Value& request) override;
     void ApplySync(const Settings& s);   // UI thread
     void OnClipboardUpdate();            // UI thread
     void StartHotwordUpdate(bool userInitiated);
@@ -102,7 +123,7 @@ private:
     void Notify(const std::wstring& title, const std::wstring& text);
     void SelectByMouse(int index);
     void PageByMouse(bool backward);
-    void OpenSettingsApp();
+    void OpenSettingsApp(const wchar_t* page = nullptr);
 
     void BeginWorker();
     void EndWorker();
@@ -126,6 +147,7 @@ private:
     uint64_t active_ = 0;
     bool globalAscii_ = false;         // 中/英 is shared by all applications
     bool globalTraditional_ = false;   // 简/繁 is shared by all applications
+    bool translate_ = false;           // AI translation while typing, too
 
     std::mutex uiMutex_;  // pending state for the UI thread
     CandidateState pendingState_;
@@ -154,6 +176,7 @@ private:
     std::atomic<bool> notifyHotwords_{false};
     CandidateWindow candidates_;
 
+    std::unique_ptr<Ai> ai_;
     std::unique_ptr<SyncService> sync_;
     bool clipboardListening_ = false;
     std::wstring remoteClip_;        // text a device just put on the clipboard

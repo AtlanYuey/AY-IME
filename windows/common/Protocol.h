@@ -34,6 +34,7 @@ enum class Command : uint32_t {
     OpenSettings,       // asks the server to open the settings app (works from sandboxed apps)
     Deploy,             // redeploy (language-bar menu)
     ToggleTraditional,  // toggles simplified / traditional output
+    ToggleTranslate,    // AI translation: arg0 = 1 when it comes from the keyboard shortcut
 };
 
 #pragma pack(push, 4)
@@ -52,6 +53,11 @@ enum ResponseFlags : uint32_t {
     kAsciiMode = 1u << 2,   // English mode
     kHasCommit = 1u << 3,
     kTraditional = 1u << 4, // Traditional Chinese output
+    kTranslate = 1u << 5,   // AI translation is on
+    // Bits 8–23: how much of the preedit is finished text waiting for its translation (UTF-16
+    // units). In the flags because text services of an older version stay loaded after an update.
+    kDraftShift = 8,
+    kDraftMask = 0xFFFFu << 8,
     kError = 1u << 31,
 };
 
@@ -76,6 +82,8 @@ struct Response {
     bool composing() const { return (flags & kComposing) != 0; }
     bool asciiMode() const { return (flags & kAsciiMode) != 0; }
     bool traditional() const { return (flags & kTraditional) != 0; }
+    bool translate() const { return (flags & kTranslate) != 0; }
+    uint32_t draftLength() const { return (flags & kDraftMask) >> kDraftShift; }
 };
 
 inline size_t SafeTruncateUtf16(const std::wstring& s, size_t maxUnits) {

@@ -9,7 +9,7 @@
 
 namespace ayime::tsf {
 namespace {
-enum MenuId : UINT { kMenuToggle = 1, kMenuTraditional, kMenuSettings };
+enum MenuId : UINT { kMenuToggle = 1, kMenuTraditional, kMenuSettings, kMenuTranslate };
 
 bool TaskbarIsLight() {
     DWORD value = 0, size = sizeof(value);
@@ -19,8 +19,8 @@ bool TaskbarIsLight() {
     return value != 0;
 }
 
-// Draws 中 / 繁 / 英 as an anti-aliased glyph in the taskbar's text colour.
-HICON MakeModeIcon(bool ascii, bool traditional) {
+// Draws 中 / 繁 / 英 / 译 as an anti-aliased glyph in the taskbar's text colour.
+HICON MakeModeIcon(const wchar_t* glyph) {
     const int size = std::max(16, GetSystemMetrics(SM_CXSMICON));
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
@@ -51,7 +51,6 @@ HICON MakeModeIcon(bool ascii, bool traditional) {
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     RECT rc{0, 0, size, size};
-    const wchar_t* glyph = ascii ? L"英" : (traditional ? L"繁" : L"中");
     DrawTextW(dc, glyph, 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     GdiFlush();
     if (oldFont) SelectObject(dc, oldFont);
@@ -127,8 +126,10 @@ STDMETHODIMP LangBarButton::Show(BOOL) { return E_NOTIMPL; }
 
 STDMETHODIMP LangBarButton::GetTooltipString(BSTR* tip) {
     if (!tip) return E_INVALIDARG;
-    const wchar_t* text = ascii_ ? L"英文模式（左键切换，右键菜单）"
-                                 : (traditional_ ? L"中文繁体模式（左键切换，右键菜单）" : L"中文模式（左键切换，右键菜单）");
+    const wchar_t* text = ascii_         ? L"英文模式（左键切换，右键菜单）"
+                          : translate_   ? L"中文模式，AI 翻译已打开（左键切换，右键菜单）"
+                          : traditional_ ? L"中文繁体模式（左键切换，右键菜单）"
+                                         : L"中文模式（左键切换，右键菜单）";
     *tip = SysAllocString(text);
     return *tip ? S_OK : E_OUTOFMEMORY;
 }
@@ -145,6 +146,7 @@ STDMETHODIMP LangBarButton::InitMenu(ITfMenu* menu) {
     const wchar_t* toggle = ascii_ ? L"切换到中文" : L"切换到英文";
     menu->AddMenuItem(kMenuToggle, 0, nullptr, nullptr, toggle, ULONG(wcslen(toggle)), nullptr);
     menu->AddMenuItem(kMenuTraditional, traditional_ ? TF_LBMENUF_CHECKED : 0, nullptr, nullptr, L"繁体输出", 4, nullptr);
+    menu->AddMenuItem(kMenuTranslate, translate_ ? TF_LBMENUF_CHECKED : 0, nullptr, nullptr, L"AI 翻译", 5, nullptr);
     menu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
     menu->AddMenuItem(kMenuSettings, 0, nullptr, nullptr, L"设置…", 3, nullptr);
     return S_OK;
@@ -155,6 +157,7 @@ STDMETHODIMP LangBarButton::OnMenuSelect(UINT id) {
     switch (id) {
         case kMenuToggle: service_->ToggleAsciiMode(); break;
         case kMenuTraditional: service_->ToggleTraditional(); break;
+        case kMenuTranslate: service_->ToggleTranslate(); break;
         case kMenuSettings: service_->OpenSettings(); break;
     }
     return S_OK;
@@ -162,13 +165,13 @@ STDMETHODIMP LangBarButton::OnMenuSelect(UINT id) {
 
 STDMETHODIMP LangBarButton::GetIcon(HICON* icon) {
     if (!icon) return E_INVALIDARG;
-    *icon = MakeModeIcon(ascii_, traditional_);   // the caller destroys it
+    *icon = MakeModeIcon(Glyph());   // the caller destroys it
     return *icon ? S_OK : E_FAIL;
 }
 
 STDMETHODIMP LangBarButton::GetText(BSTR* text) {
     if (!text) return E_INVALIDARG;
-    *text = SysAllocString(ascii_ ? L"英" : (traditional_ ? L"繁" : L"中"));
+    *text = SysAllocString(Glyph());
     return *text ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -210,10 +213,21 @@ void LangBarButton::SetTraditional(bool traditional) {
     NotifySinks(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
 }
 
+void LangBarButton::SetTranslate(bool translate) {
+    if (translate == translate_) return;
+    translate_ = translate;
+    NotifySinks(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+}
+
+const wchar_t* LangBarButton::Glyph() const {
+    return ascii_ ? L"英" : translate_ ? L"译" : traditional_ ? L"繁" : L"中";
+}
+
 void LangBarButton::ShowMenu(POINT pt) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kMenuToggle, ascii_ ? L"切换到中文" : L"切换到英文");
     AppendMenuW(menu, MF_STRING | (traditional_ ? MF_CHECKED : 0), kMenuTraditional, L"繁体输出");
+    AppendMenuW(menu, MF_STRING | (translate_ ? MF_CHECKED : 0), kMenuTranslate, L"AI 翻译");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
     // A menu needs an owner window that can take the foreground.

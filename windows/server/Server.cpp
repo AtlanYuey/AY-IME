@@ -27,6 +27,8 @@ constexpr UINT kHotwordFirstCheckMs = 90 * 1000;
 constexpr UINT kHotwordIntervalMs = 2 * 3600 * 1000;
 constexpr UINT_PTR kTrayTimer = 12;    // takes back an icon lent to a message
 constexpr UINT_PTR kAwaitTimer = 11;
+constexpr UINT_PTR kTranslateTimer = 13;
+constexpr UINT kTranslateAfterMs = 450;   // a pause in typing: ask for the translation
 constexpr UINT kAwaitMs = 120;   // fallback when a caret rectangle never arrives
 constexpr UINT kTrayId = 1;
 constexpr int kMaxMainClients = 256;
@@ -40,6 +42,7 @@ enum MenuId : UINT {
     kMenuLogs = 5,
     kMenuToggleAscii = 6,
     kMenuTraditional = 7,
+    kMenuTranslate = 8,
     kMenuQuit = 9,
 };
 
@@ -206,6 +209,9 @@ int Server::Run() {
     candidates_.onPage = [this](bool backward) { PageByMouse(backward); };
     UpdateTrayIcon();
 
+    ai_ = std::make_unique<Ai>(installDir_ / L"settings" / L"ai" / L"catalog.json");
+    ai_->Load();
+    ai_->onChange = [this] { PostMessageW(hwnd_, WM_APP_TRANSLATE, 1, 0); };
     sync_ = std::make_unique<SyncService>(static_cast<SyncHost&>(*this));
     ApplySync(settings_);
 
@@ -453,6 +459,7 @@ std::string Server::HandleControl(const std::string& text) {
     if (!json::Parse(text, req)) return R"({"ok":false,"error":"bad-request"})";
     const std::string cmd = req.get("cmd") ? req.get("cmd")->asString("") : "";
     if (cmd == "ping") return R"({"ok":true})";
+    if (cmd.rfind("ai.", 0) == 0) return ai_->HandleControl(cmd, req);
     if (!sync_) return R"({"ok":false,"error":"starting"})";
     if (cmd == "sync.status") return sync_->StatusJson();
     if (cmd == "sync.pair") return sync_->BeginPairing();
@@ -497,6 +504,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
         case proto::Command::Hello:
             if (globalAscii_) r.flags |= proto::kAsciiMode;
             if (globalTraditional_) r.flags |= proto::kTraditional;
+            Decorate(c, r);
             break;
         case proto::Command::ProcessKey: {
             if (!ensure()) break;
@@ -551,8 +559,11 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             if (trad != c.lastTraditional) {
                 c.lastTraditional = globalTraditional_ = trad;
             }
-            const bool started = r.composing() && !c.composing;
+            const bool wasShown = c.composing || !c.draft.empty();
             c.composing = r.composing();
+            TypeIntoDraft(c, r, req.arg0, req.arg1);
+            Decorate(c, r, r.eaten());   // no text can come with a key the application gets
+            const bool started = r.composing() && !wasShown;
             if (started) {
                 // Wait for the text service to report where the composition is.
                 c.awaitingCaret = true;
@@ -566,6 +577,12 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             if (!ensure()) break;
             r = rime_.Snapshot(c.session);
             c.composing = r.composing();
+            if (translate_ && !r.commit.empty()) {   // a candidate picked with the mouse
+                c.draft += r.commit;
+                r.commit.clear();
+                DraftChanged(c);
+            }
+            Decorate(c, r);
             Publish(c);
             break;
         case proto::Command::FocusIn: {
@@ -587,6 +604,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 if (globalAscii_) r.flags |= proto::kAsciiMode;
                 if (globalTraditional_) r.flags |= proto::kTraditional;
             }
+            Decorate(c, r);
             Publish(c);
             break;
         }
@@ -613,6 +631,9 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 r = rime_.Snapshot(c.session);
                 c.composing = false;
             }
+            // The half-typed pinyin goes; finished text is the user's and stays.
+            if (!c.draft.empty()) r.commit = TakeDraft(c, c.translation != TranslationCard::State::Ready);
+            Decorate(c, r);
             Publish(c);
             break;
         case proto::Command::SetAsciiMode:
@@ -622,8 +643,14 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 c.lastAscii = globalAscii_ = ascii;
                 r = rime_.Snapshot(c.session);
                 c.composing = r.composing();
+                if (translate_ && !r.commit.empty()) {
+                    c.draft += r.commit;
+                    r.commit.clear();
+                    DraftChanged(c);
+                }
                 PostMessageW(hwnd_, WM_APP_MODETIP, ascii ? 1 : 0, LPARAM(c.id));
             }
+            Decorate(c, r);
             Publish(c);
             break;
         case proto::Command::ToggleTraditional:
@@ -637,6 +664,21 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 if (globalAscii_) r.flags |= proto::kAsciiMode;
                 if (globalTraditional_) r.flags |= proto::kTraditional;
             }
+            Decorate(c, r);
+            Publish(c);
+            break;
+        case proto::Command::ToggleTranslate:
+            if (req.arg0 == 1 && !settings_.translateShortcut) break;   // the application gets the key
+            if (ensure()) {
+                r = rime_.Snapshot(c.session);
+                c.composing = r.composing();
+            } else {
+                if (globalAscii_) r.flags |= proto::kAsciiMode;
+                if (globalTraditional_) r.flags |= proto::kTraditional;
+            }
+            r.flags |= proto::kEaten;
+            SetTranslate(!translate_, &c, &r);
+            Decorate(c, r);
             Publish(c);
             break;
         case proto::Command::EndSession:
@@ -644,6 +686,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             c.session = 0;
             c.composing = false;
             c.awaitingCaret = false;
+            TakeDraft(c, true);
             break;
         case proto::Command::OpenSettings:
             PostMessageW(hwnd_, WM_COMMAND, kMenuSettings, 0);
@@ -660,6 +703,7 @@ void Server::Publish(const Client& c) {
     if (c.id != active_ || c.awaitingCaret) return;
     CandidateState st;
     if (ready_ && c.session) st = rime_.State(c.session);
+    if (!st.composing && st.candidates.empty()) st.card = Card(c);
     {
         std::lock_guard ui(uiMutex_);
         pendingState_ = std::move(st);
@@ -673,6 +717,13 @@ void Server::SelectByMouse(int index) {
     auto it = clients_.find(active_);
     if (it == clients_.end() || !ready_ || !it->second->session) return;
     Client& c = *it->second;
+    if (!c.composing && !c.draft.empty()) {   // a click on the translation
+        if (c.translation == TranslationCard::State::Waiting) return;
+        c.readyCommit = TakeDraft(c, c.translation != TranslationCard::State::Ready);
+        Publish(c);
+        if (c.refresh && IsWindow(c.refresh)) PostMessageW(c.refresh, refreshMessage_, 0, 0);
+        return;
+    }
     rime_.SelectOnPage(c.session, index);
     Publish(c);
     // The text service fetches the commit inside an edit session.
@@ -733,7 +784,7 @@ bool Server::WhileNobodyTypes(const std::function<bool()>& work) {
             std::lock_guard lock(mutex_);
             if (!running_) return false;
             bool composing = false;
-            for (auto& [id, c] : clients_) composing = composing || c->composing;
+            for (auto& [id, c] : clients_) composing = composing || c->composing || !c->draft.empty();
             const ULONGLONG now = GetTickCount64(), pause = now - lastKeyAt_;
             // Between two words, or after a word somebody left half-typed for a while.
             if (!ready_ || pause > (composing ? 20'000u : 1'200u) || (!composing && now - begin > 60'000)) {
@@ -748,7 +799,9 @@ bool Server::WhileNobodyTypes(const std::function<bool()>& work) {
                     pendingState_ = CandidateState();
                 }
                 PostMessageW(hwnd_, WM_APP_STATE, 0, 0);
-                return work();
+                const bool ok = work();
+                if (auto it = clients_.find(active_); it != clients_.end() && !it->second->draft.empty()) Publish(*it->second);
+                return ok;
             }
         }
         if (WaitForSingleObject(shutdownEvent_, 100) == WAIT_OBJECT_0) return false;
@@ -874,6 +927,7 @@ void Server::ApplySync(const Settings& s) {
     o.enabled = s.syncEnabled;
     o.clipboard = s.syncClipboard;
     o.dictionary = s.syncDictionary;
+    o.ai = s.syncAi;
     sync_->Apply(o);
     const bool listen = s.syncEnabled && s.syncClipboard;
     if (listen == clipboardListening_) return;
@@ -1060,7 +1114,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 std::lock_guard ui(uiMutex_);
                 caret = pendingCaret_;
             }
-            candidates_.ShowModeTip(wp != 0, caret);
+            candidates_.ShowModeTip(wp == 2 ? L"译" : wp ? L"英" : L"中", wp == 1, caret);
             return 0;
         }
         case WM_APP_DEPLOYED:
@@ -1120,6 +1174,16 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_APP_TRANSLATE:
+            if (wp) {   // another service or language: what is shown no longer applies
+                std::lock_guard lock(mutex_);
+                for (auto& [id, c] : clients_) {
+                    c->translation = TranslationCard::State::None;
+                    c->source.clear();
+                }
+            }
+            SetTimer(hwnd_, kTranslateTimer, kTranslateAfterMs, nullptr);
+            return 0;
         case WM_APP_AWAIT:
             SetTimer(hwnd_, kAwaitTimer, kAwaitMs, nullptr);
             return 0;
@@ -1171,6 +1235,11 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
+            if (wp == kTranslateTimer) {
+                KillTimer(hwnd_, kTranslateTimer);
+                OnTranslateTimer();
+                return 0;
+            }
             if (wp == kTrayTimer) {
                 KillTimer(hwnd_, kTrayTimer);
                 UpdateTrayIcon();
@@ -1187,7 +1256,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wp)) {
-                case kMenuSettings: OpenSettingsApp(); break;
+                case kMenuSettings: OpenSettingsApp(lp == 1 ? L"ai" : nullptr); break;
                 case kMenuDeploy: StartDeploy(kRebuild); break;
                 case kMenuHotwords: StartHotwordUpdate(true); break;
                 case kMenuToggleAscii: {
@@ -1207,6 +1276,20 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     if (refresh) PostMessageW(refresh, refreshMessage_, 0, 0);
                     PostMessageW(hwnd_, WM_APP_MODETIP, ascii ? 1 : 0, 0);
+                    break;
+                }
+                case kMenuTranslate: {
+                    HWND refresh = nullptr;
+                    {
+                        std::lock_guard lock(mutex_);
+                        auto it = clients_.find(active_);
+                        SetTranslate(!translate_, it == clients_.end() ? nullptr : it->second.get(), nullptr);
+                        if (it != clients_.end()) {
+                            if (it->second->refresh && IsWindow(it->second->refresh)) refresh = it->second->refresh;
+                            Publish(*it->second);
+                        }
+                    }
+                    if (refresh) PostMessageW(refresh, refreshMessage_, 0, 0);
                     break;
                 }
                 case kMenuTraditional: {
@@ -1299,15 +1382,17 @@ void Server::AddTrayIcon() {
 }
 
 void Server::ShowTrayMenu() {
-    bool ascii = false, trad = false;
+    bool ascii = false, trad = false, translate = false;
     {
         std::lock_guard lock(mutex_);
         ascii = globalAscii_;
         trad = globalTraditional_;
+        translate = translate_;
     }
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kMenuToggleAscii, ascii ? L"切换到中文模式" : L"切换到英文模式");
     AppendMenuW(menu, MF_STRING | (trad ? MF_CHECKED : 0), kMenuTraditional, L"繁体输出");
+    AppendMenuW(menu, MF_STRING | (translate ? MF_CHECKED : 0), kMenuTranslate, L"AI 翻译");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1340,11 +1425,13 @@ void Server::Notify(const std::wstring& title, const std::wstring& text) {
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
-void Server::OpenSettingsApp() {
+void Server::OpenSettingsApp(const wchar_t* page) {
     fs::path app = installDir_ / L"AYIMESettings.exe";
     std::error_code ec;
     if (!fs::exists(app, ec)) app = installDir_ / L"settings" / L"AYIMESettings.exe";
-    if (fs::exists(app, ec)) ShellExecuteW(nullptr, L"open", app.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    const std::wstring arguments = page ? std::wstring(L"/page ") + page : std::wstring();
+    if (fs::exists(app, ec))
+        ShellExecuteW(nullptr, L"open", app.c_str(), page ? arguments.c_str() : nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 }  // namespace ayime

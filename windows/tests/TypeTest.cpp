@@ -2,12 +2,14 @@
 // and saves a screenshot after every step, so CI shows what a user would see:
 // inline composition, candidate window position, what gets committed.
 //
-//   AYIMETypeTest.exe <output folder>
+//   AYIMETypeTest.exe <output folder> [<install folder>]
 //
 // Prints the final document text. Exit code 0 when every phrase came out as expected
-// (each key reached the engine exactly once).
+// (each key reached the engine exactly once). With the install folder it goes on in Edge
+// (a Chromium application, like most of today's editors and chats) and opens the settings.
 #include <windows.h>
 #include <msctf.h>
+#include <shellapi.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -172,6 +174,218 @@ void ActivateProfile() {
     }
 }
 
+void Mouse(DWORD flags) {
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = flags;
+    SendInput(1, &in, sizeof(in));
+    Sleep(60);
+}
+
+void Click(int x, int y) {
+    SetCursorPos(x, y);
+    Sleep(120);
+    Mouse(MOUSEEVENTF_LEFTDOWN);
+    Mouse(MOUSEEVENTF_LEFTUP);
+    Sleep(500);
+}
+
+// A window of our own to switch to; coloured, so that glass in front of it is visible.
+LRESULT CALLBACK StageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg != WM_PAINT) return DefWindowProcW(hwnd, msg, wp, lp);
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    const COLORREF colors[] = {RGB(10, 100, 220), RGB(48, 176, 199), RGB(255, 149, 0), RGB(240, 244, 250), RGB(20, 24, 32)};
+    for (int i = 0; i * 120 < rc.right; ++i) {
+        RECT stripe{i * 120, 0, i * 120 + 120, rc.bottom};
+        HBRUSH brush = CreateSolidBrush(colors[i % 5]);
+        FillRect(dc, &stripe, brush);
+        DeleteObject(brush);
+    }
+    EndPaint(hwnd, &ps);
+    return 0;
+}
+
+HWND CreateStage() {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = StageProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"AYIME.TestStage";
+    RegisterClassW(&wc);
+    return CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"stage", WS_POPUP, 0, 0, GetSystemMetrics(SM_CXSCREEN),
+                           GetSystemMetrics(SM_CYSCREEN), nullptr, nullptr, wc.hInstance, nullptr);
+}
+
+void Pump(int ms) {
+    for (const ULONGLONG end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(10)) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    }
+}
+
+// Brings the stage to the front and hides it again: the application loses the focus.
+void SwitchAway(HWND stage) {
+    ShowWindow(stage, SW_SHOW);
+    Foreground(stage);
+    Pump(500);
+    ShowWindow(stage, SW_HIDE);
+    Pump(300);
+}
+
+std::wstring Title(HWND w) {
+    wchar_t text[256]{};
+    GetWindowTextW(w, text, 256);
+    return text;
+}
+
+HWND FindTitle(const wchar_t* prefix) {
+    struct Search { std::wstring prefix; HWND found; } search{prefix, nullptr};
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+        auto* s = reinterpret_cast<Search*>(lp);
+        if (!IsWindowVisible(w) || Title(w).rfind(s->prefix, 0) != 0) return TRUE;
+        s->found = w;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+bool WriteAll(const std::wstring& path, const std::string& text) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f) return false;
+    fwrite(text.data(), 1, text.size(), f);
+    fclose(f);
+    return true;
+}
+
+// Chromium turns a composition into text itself when it sees a click or loses the focus.
+bool TestEdge(HWND stage) {
+    wchar_t full[MAX_PATH]{};
+    GetFullPathNameW(g_out.c_str(), MAX_PATH, full, nullptr);
+    const std::wstring page = std::wstring(full) + L"\\page.html";
+    WriteAll(page,
+             "<!doctype html><meta charset=utf-8><title>AYTEST:</title><style>body{margin:0;height:100vh;"
+             "background:linear-gradient(120deg,#0a64dc,#30b0c7 40%,#ff9500 75%,#f0f4fa)}textarea{position:absolute;"
+             "left:40px;top:40px;width:420px;height:160px;font:20px sans-serif;background:#ffffff66;border:0}</style>"
+             "<textarea autofocus></textarea><script>setInterval(()=>document.title='AYTEST:'+"
+             "document.querySelector('textarea').value,50)</script>");
+    const std::wstring args = L"--no-first-run --no-default-browser-check --disable-sync --user-data-dir=\"" +
+                              std::wstring(full) + L"\\edge\" --app=\"file:///" + page + L"\"";
+    ShellExecuteW(nullptr, L"open", L"msedge.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    HWND edge = nullptr;
+    for (int i = 0; i < 100 && !(edge = FindTitle(L"AYTEST:")); ++i) Sleep(200);
+    if (!edge) {
+        std::printf("Edge did not open; skipped\n");
+        return true;
+    }
+    Sleep(2000);
+    Foreground(edge);
+    ActivateProfile();
+    PostMessageW(edge, WM_INPUTLANGCHANGEREQUEST, 0, LPARAM(0x08040804));
+    Sleep(1000);
+    bool ok = true;
+    auto expect = [&](const wchar_t* what, const wchar_t* value) {
+        Sleep(300);
+        const std::wstring now = Title(edge).substr(7);
+        std::printf("Edge, %s: [%s]\n", Utf8(what).c_str(), Utf8(now).c_str());
+        if (now == value) return;
+        std::printf("FAILED: expected [%s]\n", Utf8(value).c_str());
+        ok = false;
+    };
+    const int x = 120, y = 80;   // set by Foreground()
+    Click(x + 300, y + 150);
+    Type("nihao");
+    Shot(L"edge-typing");
+    Tap(VK_SPACE);
+    expect(L"typed", L"你好");
+    Type("ces");
+    Click(x + 750, y + 450);
+    expect(L"clicked elsewhere", L"你好");
+    Shot(L"edge-clicked-elsewhere");
+    Click(x + 300, y + 150);
+    Type("ces");
+    SwitchAway(stage);
+    Foreground(edge);
+    expect(L"switched windows", L"你好");
+    Click(x + 300, y + 150);
+    Tap(VK_END);
+    Type("shijie");
+    Tap(VK_SPACE);
+    expect(L"typed again", L"你好世界");
+
+    // Large, heavy and round, as an extreme of what the settings allow.
+    wchar_t appData[MAX_PATH]{};
+    GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+    WriteAll(std::wstring(appData) + L"\\AY-IME\\settings.json",
+             "{\"appearance\":{\"fontWeight\":870,\"theme\":\"dark\"},\"windows\":{\"fontSize\":26,\"cornerRadius\":24}}");
+    Sleep(2500);
+    Type("yueying");
+    Shot(L"edge-heavy-dark");
+    Tap(VK_ESCAPE);
+    WriteAll(std::wstring(appData) + L"\\AY-IME\\settings.json",
+             "{\"appearance\":{\"fontWeight\":120},\"windows\":{\"fontSize\":26,\"cornerRadius\":8,\"transparency\":90}}");
+    Sleep(2500);
+    Type("yueying");
+    Shot(L"edge-thin-clear");
+    Tap(VK_ESCAPE);
+    WriteAll(std::wstring(appData) + L"\\AY-IME\\settings.json", "{}");
+    PostMessageW(edge, WM_CLOSE, 0, 0);
+    return ok;
+}
+
+bool TestSettings(HWND stage, const std::wstring& installDir) {
+    SetWindowPos(stage, HWND_TOP, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), SWP_SHOWWINDOW);
+    Pump(300);
+    ShellExecuteW(nullptr, L"open", (installDir + L"\\AYIMESettings.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    HWND window = nullptr;
+    for (int i = 0; i < 50 && !(window = FindWindowW(L"AYIME.Settings", nullptr)); ++i) Pump(200);
+    if (!window) {
+        std::printf("FAILED: the settings window did not open\n");
+        return false;
+    }
+    Pump(8000);
+    SetForegroundWindow(window);
+    Pump(500);
+    RECT before{}, client{}, after{};
+    GetWindowRect(window, &before);
+    GetClientRect(window, &client);
+    POINT origin{0, 0};
+    ClientToScreen(window, &origin);
+    std::printf("settings window %ld,%ld %ldx%ld, client %ld,%ld %ldx%ld\n", before.left, before.top,
+                before.right - before.left, before.bottom - before.top, origin.x, origin.y, client.right, client.bottom);
+    Shot(L"settings");
+    bool ok = true;
+    // Drag it by its top.
+    SetCursorPos(origin.x + 600, origin.y + 16);
+    Pump(200);
+    Mouse(MOUSEEVENTF_LEFTDOWN);
+    for (int i = 1; i <= 10; ++i) {
+        SetCursorPos(origin.x + 600 - i * 6, origin.y + 16 + i * 3);
+        Pump(60);
+    }
+    Mouse(MOUSEEVENTF_LEFTUP);
+    Pump(600);
+    GetWindowRect(window, &after);
+    std::printf("dragged by %ld,%ld\n", after.left - before.left, after.top - before.top);
+    if (after.left == before.left && after.top == before.top) {
+        std::printf("FAILED: the settings window cannot be dragged\n");
+        ok = false;
+    }
+    // Its own close button.
+    origin = {0, 0};
+    ClientToScreen(window, &origin);
+    Click(origin.x + 31, origin.y + 30);
+    Pump(1500);
+    if (IsWindow(window)) {
+        std::printf("FAILED: the close button does not close the settings window\n");
+        Shot(L"settings-not-closed");
+        PostMessageW(window, WM_CLOSE, 0, 0);
+        ok = false;
+    }
+    return ok;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -263,6 +477,17 @@ int wmain(int argc, wchar_t** argv) {
     Key(VK_BACK, false);
     Shot(L"after-held-backspace");
 
+    // Half-typed pinyin disappears when the user clicks elsewhere or switches windows.
+    HWND stage = CreateStage();
+    Type("ces");
+    Shot(L"typing-ces");
+    Click(120 + 800, 80 + 330);
+    Shot(L"after-click-elsewhere");
+    Type("ces");
+    SwitchAway(stage);
+    Foreground(notepad);
+    Shot(L"after-switching-windows");
+
     Chord(VK_CONTROL, 'A');
     Chord(VK_CONTROL, 'C');
     Sleep(500);
@@ -281,11 +506,21 @@ int wmain(int argc, wchar_t** argv) {
     expect(L"2026 ");
     expect(L"shurufa");   // Enter commits the raw input
     expect(L"abc今天天气很");   // English after the first Shift, Chinese again after the second
+    if (text.find(L"ce") != std::wstring::npos) {
+        std::printf("FAILED: half-typed pinyin stayed after clicking elsewhere or switching windows\n");
+        ok = false;
+    }
     // 。 and 好 deleted after the composition was emptied.
     if (text.size() < 5 || text.compare(text.size() - 5, 5, L"今天天气很") != 0) {
         std::printf("FAILED: a held Backspace did not go on to delete committed text\n");
         ok = false;
     }
     if (ok) std::printf("OK: typed in Notepad\n");
+    if (argc > 2) {
+        const bool edge = TestEdge(stage);
+        const bool settings = TestSettings(stage, argv[2]);
+        std::printf("Edge: %s, settings window: %s\n", edge ? "OK" : "FAILED", settings ? "OK" : "FAILED");
+        ok = ok && edge && settings;
+    }
     return ok ? 0 : 1;
 }

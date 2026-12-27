@@ -17,6 +17,8 @@ class Backdrop {
 public:
     ~Backdrop();
     static std::unique_ptr<Backdrop> Create(HWND hwnd);
+    // The same glass filling a whole window, behind its child windows (the settings window).
+    static std::unique_ptr<Backdrop> CreateBehindChildren(HWND hwnd);
 
     // The swap chain fills the window, pixel for pixel. nullptr detaches it.
     void SetSwapChain(IDXGISwapChain1* swapChain);
@@ -26,6 +28,7 @@ public:
 private:
     struct Impl;
     explicit Backdrop(std::unique_ptr<Impl> impl);
+    static std::unique_ptr<Backdrop> Make(HWND hwnd, bool behindChildren);
     std::unique_ptr<Impl> impl_;
 };
 

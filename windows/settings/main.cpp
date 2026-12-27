@@ -1,7 +1,7 @@
 // AYIMESettings.exe — the settings window.
 //
-// A native frame (acrylic backdrop, rounded corners, dark title bar on Windows 11)
-// around a WebView2 page drawn in the iOS / macOS settings style. The page only
+// A frameless window (rounded, with frosted glass behind it on Windows 11) filled by a
+// WebView2 page drawn in the iOS / macOS settings style, window buttons included. The page only
 // edits %APPDATA%\AY-IME\settings.json; AYIMEServer watches that file and applies
 // changes immediately. Sync pairing goes through the server's control pipe.
 #include <windows.h>
@@ -9,6 +9,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <windowsx.h>
+#include <uxtheme.h>
 #include <dwrite_3.h>
 #include <wrl/client.h>
 
@@ -29,6 +31,7 @@
 #include "../common/Accent.h"
 #include "../common/Pipe.h"
 #include "../common/Utf.h"
+#include "../server/Backdrop.h"
 #include "../server/Json.h"
 #include "resource.h"
 
@@ -182,16 +185,25 @@ struct App {
     ComPtr<ICoreWebView2Environment> env;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> webview;
-    bool mica = false;
+    std::unique_ptr<Backdrop> glass;
+    bool mica = false;           // the page is translucent
+    bool systemBackdrop = false; // …over the system's acrylic, not `glass`
     bool dark = false;
 } g;
+
+bool TransparencyEnabled() {
+    DWORD value = 1, size = sizeof(value);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return value != 0;
+}
 
 void UpdateWebViewBackground() {
     if (!g.controller) return;
     ComPtr<ICoreWebView2Controller2> controller2;
     if (SUCCEEDED(g.controller->QueryInterface(IID_ICoreWebView2Controller2,
                                                reinterpret_cast<void**>(controller2.GetAddressOf())))) {
-        // Transparent over the acrylic; otherwise match CSS --page (#0F1012 / #F5F5F7).
+        // Transparent over the glass; otherwise match CSS --page (#0F1012 / #F5F5F7).
         const COREWEBVIEW2_COLOR clear{0, 0, 0, 0};
         const COREWEBVIEW2_COLOR solid =
             g.dark ? COREWEBVIEW2_COLOR{255, 15, 16, 18} : COREWEBVIEW2_COLOR{255, 245, 245, 247};
@@ -205,14 +217,22 @@ void ApplyFrame() {
     DwmSetWindowAttribute(g.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
     const int corners = 2;  // DWMWCP_ROUND
     DwmSetWindowAttribute(g.hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
-    // DWMSBT_TRANSIENTWINDOW (acrylic), Windows 11 22H2+: what is behind the window
-    // shows through, blurred, under the page's neutral tint.
-    const int backdrop = 3;
-    g.mica = SUCCEEDED(DwmSetWindowAttribute(g.hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop)));
-    if (g.mica) {
-        const MARGINS margins{-1, -1, -1, -1};
+    // What is behind the window shows through, blurred, under the page's neutral tint. The
+    // candidate window's glass first: the system's own acrylic adds a heavy tint and turns
+    // solid whenever the window is inactive.
+    g.mica = TransparencyEnabled();
+    if (!g.mica) g.glass.reset();
+    else if (!g.glass) g.glass = Backdrop::CreateBehindChildren(g.hwnd);
+    if (!g.glass) {
+        const int backdrop = g.mica ? 3 /* DWMSBT_TRANSIENTWINDOW */ : 1 /* DWMSBT_NONE */;
+        const bool set = SUCCEEDED(
+            DwmSetWindowAttribute(g.hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop)));
+        g.systemBackdrop = g.mica = g.mica && set;
+        const int margin = g.mica ? -1 : 0;
+        const MARGINS margins{margin, margin, margin, margin};
         DwmExtendFrameIntoClientArea(g.hwnd, &margins);
     }
+    InvalidateRect(g.hwnd, nullptr, TRUE);
     UpdateWebViewBackground();
 }
 
@@ -329,6 +349,20 @@ bool IsValidFontFile(const fs::path& filePath) {
     return set->GetFontCount() > 0;
 }
 
+// "100 900" for a variable font, "" for one with a fixed weight.
+std::string VariableWeights(IDWriteFontSet* set) {
+    ComPtr<IDWriteFontSet1> set1;
+    DWRITE_FONT_AXIS_RANGE ranges[16];
+    UINT32 count = 0;
+    if (!set || FAILED(set->QueryInterface(__uuidof(IDWriteFontSet1), reinterpret_cast<void**>(set1.GetAddressOf()))) ||
+        FAILED(set1->GetFontAxisRanges(ranges, UINT32(std::size(ranges)), &count)))
+        return "";
+    for (UINT32 i = 0; i < count; ++i)
+        if (ranges[i].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && ranges[i].minValue < ranges[i].maxValue)
+            return std::to_string(int(ranges[i].minValue)) + " " + std::to_string(int(ranges[i].maxValue));
+    return "";
+}
+
 std::string FontsJson() {
     ComPtr<IDWriteFactory5> dwrite;
     std::map<std::wstring, std::wstring> system;
@@ -355,10 +389,11 @@ std::string FontsJson() {
                 SUCCEEDED(builder->AddFontFile(file.Get())) && SUCCEEDED(builder->CreateFontSet(&set)) &&
                 SUCCEEDED(dwrite->CreateFontCollectionFromFontSet(set.Get(), &collection)))
                 CollectFamilies(collection.Get(), families);
+            const std::string weights = VariableWeights(set.Get());
             for (const auto& [en, local] : families) {
                 user += (first ? "" : ",");
                 user += "{\"file\":" + Q(entry.path().filename().wstring()) + ",\"family\":" + Q(en) +
-                        ",\"display\":" + Q(local) + "}";
+                        ",\"display\":" + Q(local) + ",\"weights\":" + json::Quote(weights) + "}";
                 first = false;
             }
         }
@@ -405,7 +440,7 @@ std::wstring InstalledVersion() {
 
 void SendInit() {
     std::error_code ec;
-    const bool bundled = fs::exists(g.installDir / L"fonts" / L"AtlanYueySansSC-Regular.ttf", ec);
+    const bool bundled = fs::exists(g.installDir / L"fonts" / L"AtlanYueySansSCVariable.ttf", ec);
     std::string msg = "{\"type\":\"init\",\"settings\":" + ObjectOrEmpty(ReadText(g.dataDir / L"settings.json")) +
                       "," + FontsJson() + "," + StatusJson() + ",\"version\":" + Q(InstalledVersion()) +
                       ",\"bundledFont\":" + (bundled ? "true" : "false") + ",\"mica\":" + (g.mica ? "true" : "false") +
@@ -456,6 +491,34 @@ void RemoveFont(const std::wstring& name) {
     Post("{\"type\":\"fonts\"," + FontsJson() + err + "}");
 }
 
+// The page draws the window buttons and the draggable top, since there is no title bar.
+void WindowCommand(const std::string& op) {
+    if (op == "close") {
+        PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
+    } else if (op == "minimize") {
+        ShowWindow(g.hwnd, SW_MINIMIZE);
+    } else if (op == "maximize") {
+        ShowWindow(g.hwnd, IsZoomed(g.hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+    } else {
+        const int hit = op == "drag"      ? HTCAPTION
+                        : op == "top"      ? HTTOP
+                        : op == "topLeft"  ? HTTOPLEFT
+                        : op == "topRight" ? HTTOPRIGHT
+                                           : 0;
+        if (!hit || GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) >= 0) return;
+        POINT pt{};
+        GetCursorPos(&pt);
+        ReleaseCapture();
+        // Posted, so that WebView2's message handler does not wait for the drag to end.
+        PostMessageW(g.hwnd, WM_NCLBUTTONDOWN, WPARAM(hit), MAKELPARAM(pt.x, pt.y));
+    }
+}
+
+void PostWindowState(bool active) {
+    Post(std::string("{\"type\":\"window\",\"zoomed\":") + (IsZoomed(g.hwnd) ? "true" : "false") + ",\"active\":" +
+         (active ? "true" : "false") + "}");
+}
+
 void HandleMessage(const std::wstring& raw) {
     json::Value msg;
     if (!json::Parse(WideToUtf8(raw), msg) || msg.type != json::Value::Type::Object) return;
@@ -472,6 +535,8 @@ void HandleMessage(const std::wstring& raw) {
         const bool ok = json::Parse(text, parsed) && parsed.type == json::Value::Type::Object &&
                         WriteTextAtomic(g.dataDir / L"settings.json", text);
         Post(std::string("{\"type\":\"saved\",\"ok\":") + (ok ? "true" : "false") + "}");
+    } else if (cmd == "window") {
+        WindowCommand(str("op"));
     } else if (cmd == "status") {
         Post("{\"type\":\"status\"," + StatusJson() + "}");
     } else if (cmd == "deploy") {
@@ -645,14 +710,35 @@ void CreateWebView() {
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-        case WM_CREATE:
+        case WM_CREATE: {
             g.hwnd = hwnd;
+            const WTA_OPTIONS noCaption{WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON, WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON};
+            SetWindowThemeAttribute(hwnd, WTA_NONCLIENT, const_cast<WTA_OPTIONS*>(&noCaption), sizeof(noCaption));
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                         SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             ApplyFrame();
             CreateWebView();
             return 0;
+        }
+        case WM_NCCALCSIZE:
+            if (wp) {
+                // No title bar. The borders at the sides and the bottom stay, for resizing.
+                RECT& client = reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0];
+                const LONG top = client.top;
+                const LRESULT result = DefWindowProcW(hwnd, msg, wp, lp);
+                client.top = top;
+                if (IsZoomed(hwnd)) {   // a maximized window hangs over the screen by its borders
+                    const UINT dpi = GetDpiForWindow(hwnd);
+                    client.top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
+                                  GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                }
+                return result;
+            }
+            break;
         case WM_SIZE:
             ResizeWebView();
             if (g.controller) g.controller->put_IsVisible(wp != SIZE_MINIMIZED);
+            if (wp != SIZE_MINIMIZED) PostWindowState(GetForegroundWindow() == hwnd);
             return 0;
         case WM_MOVE:
             if (g.controller) g.controller->NotifyParentWindowPositionChanged();
@@ -674,14 +760,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:
             if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
                 ApplyFrame();
-                Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "," +
-                     AccentJson() + "}");
+                Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + ",\"mica\":" +
+                     (g.mica ? "true" : "false") + "," + AccentJson() + "}");
             }
             return 0;
         case WM_DWMCOLORIZATIONCOLORCHANGED:
             Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "," + AccentJson() + "}");
             return 0;
         case WM_ACTIVATE:
+            PostWindowState(LOWORD(wp) != WA_INACTIVE);
             // Refresh status (hot words, engine) whenever the window comes back.
             if (LOWORD(wp) != WA_INACTIVE) Post("{\"type\":\"status\"," + StatusJson() + "}");
             return 0;
@@ -694,10 +781,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
-            // Black is "transparent" where the frame extends into the client area (the acrylic shows through).
+            // Black is "transparent" where the frame extends into the client area (the system's
+            // acrylic shows through); our own glass covers whatever is painted here.
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
-            const COLORREF bg = g.mica ? RGB(0, 0, 0) : (g.dark ? RGB(15, 16, 18) : RGB(245, 245, 247));
+            const COLORREF bg = g.systemBackdrop && g.mica ? RGB(0, 0, 0) : (g.dark ? RGB(15, 16, 18) : RGB(245, 245, 247));
             HBRUSH brush = CreateSolidBrush(bg);
             FillRect(dc, &ps.rcPaint, brush);
             DeleteObject(brush);
@@ -708,6 +796,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g.controller.Reset();
             g.webview.Reset();
             g.env.Reset();
+            g.glass.reset();
             PostQuitMessage(0);
             return 0;
     }
@@ -780,7 +869,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const int x = work.left + (work.right - work.left - w) / 2;
     const int y = work.top + (work.bottom - work.top - h) / 2;
 
-    HWND hwnd = CreateWindowExW(0, kClass, kTitle, WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr,
+    // Without WS_SYSMENU: DWM would draw its own window buttons through the glass.
+    HWND hwnd = CreateWindowExW(0, kClass, kTitle, WS_OVERLAPPEDWINDOW & ~WS_SYSMENU, x, y, w, h, nullptr,
                                 nullptr, instance, nullptr);
     if (!hwnd) {
         CoUninitialize();

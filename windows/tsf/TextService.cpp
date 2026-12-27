@@ -686,9 +686,11 @@ void TextService::AdviseLayout(ITfContext* ctx) {
     if (SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&source))) &&
         SUCCEEDED(source->AdviseSink(__uuidof(ITfTextLayoutSink), static_cast<ITfTextLayoutSink*>(this), &layoutCookie_)))
         layoutContext_ = ctx;
+    WatchClicks(true);
 }
 
 void TextService::UnadviseLayout() {
+    WatchClicks(false);
     if (layoutContext_ && layoutCookie_ != TF_INVALID_COOKIE) {
         ComPtr<ITfSource> source;
         if (SUCCEEDED(layoutContext_->QueryInterface(IID_PPV_ARGS(&source)))) source->UnadviseSink(layoutCookie_);
@@ -697,13 +699,71 @@ void TextService::UnadviseLayout() {
     layoutCookie_ = TF_INVALID_COOKIE;
 }
 
+// ---------------------------------------------------------------- clicking elsewhere
+
+// Browsers and other applications turn a composition into plain text themselves as soon as they
+// see a click or lose the focus, before TSF tells us. These hooks (this thread only, and only
+// while composing) come first.
+namespace {
+thread_local TextService* t_composing = nullptr;
+}
+
+void TextService::WatchClicks(bool on) {
+    if (on) {
+        t_composing = this;
+        const DWORD thread = GetCurrentThreadId();
+        if (!mouseHook_) mouseHook_ = SetWindowsHookExW(WH_MOUSE, MouseHook, nullptr, thread);
+        if (!callHook_) callHook_ = SetWindowsHookExW(WH_CALLWNDPROC, CallHook, nullptr, thread);
+        return;
+    }
+    if (t_composing == this) t_composing = nullptr;
+    if (mouseHook_) UnhookWindowsHookEx(mouseHook_);
+    if (callHook_) UnhookWindowsHookEx(callHook_);
+    mouseHook_ = callHook_ = nullptr;
+}
+
+LRESULT CALLBACK TextService::MouseHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && t_composing &&
+        (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_LBUTTONDBLCLK))
+        t_composing->CancelComposition();
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+LRESULT CALLBACK TextService::CallHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && t_composing) {
+        const auto* msg = reinterpret_cast<const CWPSTRUCT*>(lp);
+        if ((msg->message == WM_ACTIVATE && LOWORD(msg->wParam) == WA_INACTIVE) ||
+            (msg->message == WM_ACTIVATEAPP && !msg->wParam) || msg->message == WM_KILLFOCUS)
+            t_composing->CancelComposition();
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+void TextService::CancelComposition() {
+    if (!threadMgr_ || !composition_ || !compositionContext_) return;
+    ComPtr<ITfTextInputProcessorEx> self(this);
+    ComPtr<ITfContext> ctx = compositionContext_;
+    pending_ = PendingKey();
+    RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READWRITE,
+                   [this, self](TfEditCookie ec) { EndComposition(ec, true); });
+    if (composition_) return;   // no lock now: OnCompositionTerminated clears it
+    if (composing_) {
+        composing_ = false;
+        proto::Response ignored;
+        pipe_.Call(proto::Command::ClearComposition, ignored);
+    }
+}
+
 STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* composition) {
     pending_ = PendingKey();
     if (composition_ && composition == composition_.Get()) {
-        // The application ended it (click elsewhere, focus change): keep the text, drop the underline.
+        // The application ended it (click elsewhere, focus change): the half-typed pinyin goes,
+        // it is not text the user meant to keep.
         ComPtr<ITfRange> range;
-        if (compositionContext_ && SUCCEEDED(composition_->GetRange(&range)))
+        if (compositionContext_ && SUCCEEDED(composition_->GetRange(&range))) {
             ClearAttribute(ec, compositionContext_.Get(), range.Get());
+            range->SetText(ec, 0, L"", 0);
+        }
         composition_.Reset();
         compositionContext_.Reset();
         UnadviseLayout();

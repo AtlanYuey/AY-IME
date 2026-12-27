@@ -14,7 +14,7 @@ struct Settings {
     std::string theme = "system";        // system | light | dark
     std::string fontFamily = "system";   // system = AtlanYuey Sans, rounded = AtlanYuey Sans R, os = 微软雅黑, or a family
     double fontSize = 16;                // windows.fontSize: candidate size in DIPs (px at 100%)
-    int fontWeight = 400;
+    int fontWeight = 400;                // 100…900, any value: the bundled fonts are variable
     int candidateCount = 9;              // windows.candidateCount: page size, 3…9
     bool showPinyin = false;             // windows.showPinyin: pinyin row inside the candidate window
     std::string accent = "system";
@@ -33,6 +33,8 @@ struct Settings {
     // windows
     std::string candidateLayout = "horizontal";  // horizontal | vertical
     int cornerRadius = 14;
+    int transparency = 60;                       // 0 = solid … 100 = barely tinted glass
+    bool trayIcon = false;                       // keep an icon in the notification area
     std::string toggleKey = "shift";             // shift | ctrl | none
     bool pageMinusEqual = true;
     bool pageCommaPeriod = true;

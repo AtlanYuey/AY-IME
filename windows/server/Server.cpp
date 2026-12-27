@@ -23,6 +23,7 @@ constexpr wchar_t kWindowClass[] = L"AYIME.Server";
 constexpr UINT_PTR kHotwordTimer = 10;
 constexpr UINT kHotwordFirstCheckMs = 90 * 1000;
 constexpr UINT kHotwordIntervalMs = 2 * 3600 * 1000;
+constexpr UINT_PTR kTrayTimer = 12;    // takes back an icon lent to a message
 constexpr UINT_PTR kAwaitTimer = 11;
 constexpr UINT kAwaitMs = 120;   // fallback when a caret rectangle never arrives
 constexpr UINT kTrayId = 1;
@@ -201,7 +202,7 @@ int Server::Run() {
     candidates_.ApplySettings(settings_);
     candidates_.onSelect = [this](int i) { SelectByMouse(i); };
     candidates_.onPage = [this](bool backward) { PageByMouse(backward); };
-    AddTrayIcon();
+    UpdateTrayIcon();
 
     sync_ = std::make_unique<SyncService>(static_cast<SyncHost&>(*this));
     ApplySync(settings_);
@@ -1056,7 +1057,8 @@ LRESULT CALLBACK Server::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == taskbarCreated_ && taskbarCreated_) {
-        AddTrayIcon();
+        trayShown_ = false;   // a new taskbar starts empty
+        UpdateTrayIcon();
         return 0;
     }
     switch (msg) {
@@ -1113,6 +1115,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             candidates_.ApplySettings(s);
+            UpdateTrayIcon();
             ApplySync(s);
             if (RenderRimeConfig(s).hash != EngineState::Load().deployedConfigHash) StartDeploy(false);
             if (s.grammarModel) {
@@ -1185,6 +1188,11 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     it->second->awaitingCaret = false;
                     Publish(*it->second);
                 }
+                return 0;
+            }
+            if (wp == kTrayTimer) {
+                KillTimer(hwnd_, kTrayTimer);
+                UpdateTrayIcon();
                 return 0;
             }
             if (wp == kHotwordTimer) {
@@ -1280,7 +1288,22 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
+// The icon stays only when the settings ask for it; the input menu in the taskbar and the
+// start menu open the settings too.
+void Server::UpdateTrayIcon() {
+    if (settings_.trayIcon) {
+        if (!trayShown_) AddTrayIcon();
+    } else if (trayShown_) {
+        NOTIFYICONDATAW nid{sizeof(nid)};
+        nid.hWnd = hwnd_;
+        nid.uID = kTrayId;
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        trayShown_ = false;
+    }
+}
+
 void Server::AddTrayIcon() {
+    trayShown_ = true;
     NOTIFYICONDATAW nid{sizeof(nid)};
     nid.hWnd = hwnd_;
     nid.uID = kTrayId;
@@ -1323,6 +1346,11 @@ void Server::ShowTrayMenu() {
 }
 
 void Server::Notify(const std::wstring& title, const std::wstring& text) {
+    if (!settings_.trayIcon) {
+        // Windows shows messages only for an icon that exists: lend it one for a while.
+        if (!trayShown_) AddTrayIcon();
+        SetTimer(hwnd_, kTrayTimer, 10'000, nullptr);
+    }
     NOTIFYICONDATAW nid{sizeof(nid)};
     nid.hWnd = hwnd_;
     nid.uID = kTrayId;

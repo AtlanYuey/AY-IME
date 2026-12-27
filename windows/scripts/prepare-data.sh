@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Collects what the Windows edition ships besides the binaries:
 #   data/   万象拼音 base package + today's AY hot words + version stamp
-#   fonts/  AtlanYuey Sans SC and AtlanYuey Sans R SC (static, unmodified, with their license)
+#   fonts/  AtlanYuey Sans SC and AtlanYuey Sans R SC (variable, unmodified, with their license)
 #   legal/  LICENSE and THIRD_PARTY_NOTICES.md
 # Usage: prepare-data.sh [stage-dir]   (default: windows/build/stage)
 # Needs: gh (GH_TOKEN in CI), curl, python.
@@ -76,11 +76,8 @@ echo "==> AtlanYuey Sans"
 for package in AtlanYuey-Sans-SC AtlanYuey-Sans-R-SC; do
   curl -fsSL --retry 3 -o "$WORK/$package.zip" "$FONT_BASE/$package-$FONT_VERSION.zip"
   unzip_to "$WORK/$package.zip" "$WORK/fonts"
-  # Static fonts: their Latin and digits are hinted, sharper at small sizes on Windows.
-  name="${package//-/}"
-  for weight in Light Regular Medium Bold; do
-    cp "$WORK/fonts/$package-$FONT_VERSION/static/${name}-${weight}.ttf" "$STAGE/fonts/"
-  done
+  # One variable font per family: any weight from 100 to 900.
+  cp "$WORK/fonts/$package-$FONT_VERSION/variable/${package//-/}Variable.ttf" "$STAGE/fonts/"
   cp "$WORK/fonts/$package-$FONT_VERSION/OFL.txt" "$STAGE/fonts/AtlanYueySans-OFL.txt"
 done
 ls -la "$STAGE/fonts"

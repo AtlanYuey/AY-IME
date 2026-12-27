@@ -128,6 +128,8 @@ std::optional<Settings> Settings::TryLoad() {
         if (auto v = w->get("candidateLayout")) s.candidateLayout = v->asString(s.candidateLayout);
         if (auto v = w->get("fontSize")) s.fontSize = v->asNumber(s.fontSize);
         if (auto v = w->get("cornerRadius")) s.cornerRadius = int(v->asNumber(s.cornerRadius));
+        if (auto v = w->get("transparency")) s.transparency = int(v->asNumber(s.transparency));
+        if (auto v = w->get("trayIcon")) s.trayIcon = v->asBool(s.trayIcon);
         if (auto v = w->get("toggleKey")) s.toggleKey = v->asString(s.toggleKey);
         if (auto v = w->get("pageKeys"); v && v->type == json::Value::Type::Array) {
             s.pageMinusEqual = s.pageCommaPeriod = false;
@@ -152,10 +154,11 @@ Settings Settings::Sanitized() const {
     Settings s = *this;
     if (!std::isfinite(s.fontSize)) s.fontSize = 16.0;
     s.fontSize = std::clamp(s.fontSize, 10.0, 32.0);
-    s.fontWeight = std::clamp(s.fontWeight / 100 * 100, 100, 900);
+    s.fontWeight = std::clamp(s.fontWeight, 100, 900);
     // 9 per page: 万象's 7/8/9 tone keys then select candidates while the menu is open.
     s.candidateCount = std::clamp(s.candidateCount, 3, 9);
     s.cornerRadius = std::clamp(s.cornerRadius, 0, 24);
+    s.transparency = std::clamp(s.transparency, 0, 100);
     if (s.theme != "light" && s.theme != "dark") s.theme = "system";
     if (s.candidateLayout != "vertical") s.candidateLayout = "horizontal";
     if (s.toggleKey != "ctrl" && s.toggleKey != "none") s.toggleKey = "shift";
@@ -204,6 +207,7 @@ void Settings::Save() const {
     auto& w = obj(root, "windows");
     str(w, "candidateLayout", s.candidateLayout); num(w, "fontSize", s.fontSize);
     num(w, "cornerRadius", s.cornerRadius);
+    num(w, "transparency", s.transparency); boo(w, "trayIcon", s.trayIcon);
     str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
     boo(w, "grammarModel", s.grammarModel);
     num(w, "candidateCount", s.candidateCount); boo(w, "showPinyin", s.showPinyin);

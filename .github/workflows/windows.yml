@@ -296,8 +296,10 @@ jobs:
           Set-WinUserLanguageList $list -Force
           Set-WinDefaultInputMethodOverride -InputTip $tip
           Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips | Out-String | Write-Host
-          & tests/AYIMETypeTest.exe (Join-Path $PWD typing)
-          if ($LASTEXITCODE) { Write-Host '::warning::typing in Notepad did not produce 你好' }
+          $app = Split-Path (Get-Process AYIMEServer | Select-Object -First 1).Path
+          & tests/AYIMETypeTest.exe (Join-Path $PWD typing) $app
+          if ($LASTEXITCODE) { Write-Host '::warning::the typing test failed' }
+          Remove-Item typing/edge -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Logs
         if: always()

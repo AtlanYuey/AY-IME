@@ -15,7 +15,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "theme": "system",          // system | light | dark
     "fontFamily": "system",     // system（默认，AtlanYuey Sans）| rounded（圆体 AtlanYuey Sans R）| os（iOS 系统字体 / 微软雅黑），或其他字体的家族名
     "fontSize": 20,             // iOS：14…30（pt）。Windows 用 windows.fontSize
-    "fontWeight": 400,          // 100…900，按 100 取整
+    "fontWeight": 400,          // 100…900。Windows 可取任意值（可变字体），iOS 按 100 取整
     "candidateCount": 6,        // 3…9（保留兼容字段；iOS 为连续滚动候选栏，Windows 使用 windows.candidateCount）
     "showPinyin": true,         // iOS：候选上方显示正在输入的拼音。Windows 用 windows.showPinyin
     "accent": "system"          // system 或 #RRGGBB
@@ -50,6 +50,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "candidateLayout": "horizontal", // horizontal | vertical
     "fontSize": 16,             // 10…32，候选字号（100% 缩放下的像素）
     "cornerRadius": 14,         // 0…24
+    "transparency": 60,         // 0…100，候选窗和设置窗口毛玻璃的透明度
+    "trayIcon": false,          // 是否在任务栏通知区域常驻图标
     "toggleKey": "shift",       // shift | ctrl | none：中英切换
     "pageKeys": ["minus_equal", "comma_period"], // 翻页键
     "selectKeys": "none",       // 二三候选：semicolon_quote（; '）或 none

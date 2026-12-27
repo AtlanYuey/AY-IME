@@ -100,7 +100,7 @@ if(AYIME_BUILD_SERVER)
   target_link_libraries(AYIMEPipeTest PRIVATE advapi32 user32 gdi32)
   # Types into Notepad through TSF with real key events and takes screenshots (CI).
   add_executable(AYIMETypeTest tests/TypeTest.cpp)
-  target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32)
+  target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32 shell32)
 endif()
 
 # ---------------------------------------------------------------- settings app
@@ -108,9 +108,10 @@ if(AYIME_BUILD_SERVER AND WEBVIEW2_DIR)
   add_executable(AYIMESettings WIN32
     settings/main.cpp
     server/Json.cpp
+    server/Backdrop.cpp
     settings/AYIMESettings.rc)
   target_include_directories(AYIMESettings PRIVATE "${WEBVIEW2_DIR}/include")
   target_link_libraries(AYIMESettings PRIVATE "${WEBVIEW2_DIR}/${AYIME_ARCH}/WebView2LoaderStatic.lib"
-    dwmapi dwrite shell32 ole32 oleaut32 advapi32 user32 gdi32 version)
+    dwmapi dwrite shell32 ole32 oleaut32 advapi32 user32 gdi32 version uxtheme windowsapp CoreMessaging)
   target_link_options(AYIMESettings PRIVATE /MANIFEST:NO)
 endif()

@@ -17,7 +17,7 @@ const DEFAULTS = {
   },
   hotwords: { autoUpdate: true },
   sync: { enabled: false, clipboard: true, dictionary: true },
-  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, candidateCount: 9, showPinyin: false },
+  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, candidateCount: 9, showPinyin: false },
 };
 
 const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];
@@ -120,7 +120,7 @@ function renderRange(input) {
   input.value = value;
   const pct = ((value - input.min) / (input.max - input.min)) * 100;
   input.style.setProperty("--fill-pct", `${pct}%`);
-  input.parentElement.querySelector(".value").textContent = `${value} px`;
+  input.parentElement.querySelector(".value").textContent = `${value}${input.dataset.unit || ""}`;
 }
 
 function setupControls() {
@@ -246,7 +246,8 @@ function registerUserFonts() {
   loadedFontFaces = [];
   for (const f of userFonts) {
     try {
-      const face = new FontFace(cssQuote(f.family), `url("https://userfonts.ayime.local/${encodeURIComponent(f.file)}")`);
+      const face = new FontFace(cssQuote(f.family), `url("https://userfonts.ayime.local/${encodeURIComponent(f.file)}")`,
+        f.weights ? { weight: f.weights } : {});
       document.fonts.add(face);
       loadedFontFaces.push(face);
       face.load().catch(() => {});
@@ -270,16 +271,17 @@ function renderPreview() {
   // side and a highlight strictly concentric with the card.
   const radius = Number(get("windows.cornerRadius"));
   const size = Number(get("windows.fontSize"));
-  const inset = Math.max(4, Math.round(size * 0.25));
-  const padY = Math.round(3 + size * 0.12);
-  const itemH = size * 1.33 + 2 * padY;
+  const inset = Math.max(3, Math.round(size * 0.16));
+  const itemH = Math.round(size * 1.5);
   const cardRadius = Math.min(radius, itemH / 2 + inset);
   const pill = Math.min(Math.max(cardRadius - inset, 3), itemH / 2);
-  const padX = Math.round(Math.max(size * 0.5, pill * 0.6 + 2));
+  const padX = Math.round(Math.max(size * 0.36, pill * 0.45 + 1));
+  document.documentElement.style.setProperty("--clear", String(Number(get("windows.transparency")) / 100));
   box.style.borderRadius = `${cardRadius}px`;
   box.style.padding = `${inset}px`;
   box.style.setProperty("--c-pill", `${pill}px`);
-  box.style.setProperty("--c-pad", `${padY}px ${padX}px`);
+  box.style.setProperty("--c-row", `${itemH}px`);
+  box.style.setProperty("--c-gap", `${Math.round(size * 0.22)}px`);
   box.style.setProperty("--c-pad-x", `${padX}px`);
 
   const rawAccent = String(get("appearance.accent") || "system");
@@ -309,6 +311,9 @@ function renderPreview() {
     item.addEventListener("click", () => { previewSelected = i; renderPreview(); });
     list.append(item);
   });
+  // The preview keeps the real size: words that do not fit are left out, not squeezed.
+  const room = stage.clientWidth - 48;
+  if (room > 0) while (list.childElementCount > 1 && box.offsetWidth > room) list.lastElementChild.remove();
 }
 
 // ---------------------------------------------------------------- status
@@ -545,6 +550,7 @@ function showPage(name) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $(".content").scrollTop = 0;
   if (name === "sync") { syncCall("status"); scheduleSyncPoll(); }
+  if (name === "appearance") renderPreview();   // needs the page's width
   try { localStorage.setItem("page", name); } catch { /* storage unavailable */ }
 }
 
@@ -558,6 +564,29 @@ async function openDoc(url, title) {
   } catch {
     $("#sheet-body").textContent = "无法读取该文件。";
   }
+}
+
+function setupWindow() {
+  const op = (name) => send({ cmd: "window", op: name });
+  $$("[data-window]").forEach((b) => b.addEventListener("click", () => {
+    flushSave();
+    op(b.dataset.window);
+  }));
+  $$("[data-edge]").forEach((e) => e.addEventListener("mousedown", (ev) => { if (ev.button === 0) op(e.dataset.edge); }));
+  $$("[data-drag]").forEach((e) => {
+    // The drag starts with the first movement, so that a double click still arrives here.
+    let from = null;
+    e.addEventListener("mousedown", (ev) => { from = ev.button === 0 ? { x: ev.screenX, y: ev.screenY } : null; });
+    e.addEventListener("mousemove", (ev) => {
+      if (!from || !(ev.buttons & 1) || (ev.screenX === from.x && ev.screenY === from.y)) return;
+      from = null;
+      op("drag");
+    });
+    e.addEventListener("mouseup", () => { from = null; });
+    e.addEventListener("dblclick", () => op("maximize"));
+  });
+  let resize = 0;
+  window.addEventListener("resize", () => { cancelAnimationFrame(resize); resize = requestAnimationFrame(renderPreview); });
 }
 
 function setupChrome() {
@@ -660,8 +689,13 @@ function onMessage(msg) {
         renderGrammar(msg.grammar);
       }
       break;
+    case "window":
+      document.documentElement.dataset.zoomed = String(!!msg.zoomed);
+      document.documentElement.dataset.active = String(!!msg.active);
+      break;
     case "theme":
       document.documentElement.dataset.dark = String(!!msg.dark);
+      if (msg.mica !== undefined) document.documentElement.dataset.mica = String(!!msg.mica);
       applyAccent(msg.accent);
       renderPreview();
       break;
@@ -684,6 +718,7 @@ function onMessage(msg) {
 
 setupControls();
 setupSync();
+setupWindow();
 setupChrome();
 if (host) {
   host.addEventListener("message", (e) => onMessage(e.data));

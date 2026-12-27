@@ -56,6 +56,8 @@ Name: "zh"; MessagesFile: "ChineseSimplified.isl"
 [InstallDelete]
 ; Default font of versions before 0.1.31.
 Type: files; Name: "{app}\fonts\HarmonyOS_Sans*"
+; Fixed weights of 0.1.32, replaced by the variable fonts.
+Type: files; Name: "{app}\fonts\AtlanYueySans*-*.ttf"
 
 [Files]
 Source: "{#Stage}\AYIMEServer.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete

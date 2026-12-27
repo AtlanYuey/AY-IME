@@ -32,9 +32,19 @@
   </symbol>
 </svg>
 
+<div class="window-top" data-drag></div>
+<div class="window-buttons">
+  <button class="close" data-window="close" aria-label="关闭" title="关闭"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.4 2.4l5.2 5.2M7.6 2.4L2.4 7.6"/></svg></button>
+  <button class="minimize" data-window="minimize" aria-label="最小化" title="最小化"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1.8 5h6.4"/></svg></button>
+  <button class="maximize" data-window="maximize" aria-label="最大化" title="最大化"><svg viewBox="0 0 10 10" fill="currentColor"><path d="M2.2 6.7V2.2h4.5zM7.8 3.3v4.5H3.3z"/></svg></button>
+</div>
+<div class="window-edge" data-edge="top"></div>
+<div class="window-edge left" data-edge="topLeft"></div>
+<div class="window-edge right" data-edge="topRight"></div>
+
 <div class="app" id="app">
   <nav class="sidebar">
-    <div class="identity">
+    <div class="identity" data-drag>
       <svg class="icon"><use href="#app-icon"/></svg>
       <div><div class="name">月影输入法</div><div class="sub" id="side-version">AY-IME</div></div>
     </div>
@@ -59,7 +69,7 @@
     <button class="nav" data-page="about">
       <span class="glyph glyph-about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></span>关于
     </button>
-    <div class="spacer"></div>
+    <div class="spacer" data-drag></div>
     <div class="foot">修改会自动保存并立即生效</div>
   </nav>
 
@@ -105,6 +115,16 @@
             <div class="segmented" data-bind="windows.toggleKey">
               <button data-value="shift">Shift</button><button data-value="ctrl">Ctrl</button><button data-value="none">不使用</button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="header">任务栏</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">常驻托盘图标</div><div class="detail">关闭后不再占用任务栏。右键点任务栏的「中」，或在开始菜单里，都能打开设置。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="windows.trayIcon"><span class="track"></span></label>
           </div>
         </div>
       </div>
@@ -160,7 +180,11 @@
           </div>
           <div class="row">
             <div class="text"><div class="title">圆角</div></div>
-            <div class="slider"><input type="range" min="0" max="24" step="1" data-bind="windows.cornerRadius"><span class="value"></span></div>
+            <div class="slider"><input type="range" min="0" max="24" step="1" data-bind="windows.cornerRadius" data-unit=" px"><span class="value"></span></div>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">透明度</div><div class="detail">候选窗和设置窗口的毛玻璃。</div></div>
+            <div class="slider"><input type="range" min="0" max="100" step="5" data-bind="windows.transparency" data-unit="%"><span class="value"></span></div>
           </div>
           <div class="row">
             <div class="text"><div class="title">候选窗内显示拼音</div><div class="detail">拼音默认只显示在输入位置，候选窗只放候选词。</div></div>
@@ -178,13 +202,11 @@
           </div>
           <div class="row">
             <div class="text"><div class="title">字号</div></div>
-            <div class="slider"><input type="range" min="10" max="32" step="1" data-bind="windows.fontSize"><span class="value"></span></div>
+            <div class="slider"><input type="range" min="10" max="32" step="1" data-bind="windows.fontSize" data-unit=" px"><span class="value"></span></div>
           </div>
           <div class="row">
-            <div class="text"><div class="title">字重</div></div>
-            <div class="segmented" data-bind="appearance.fontWeight" data-type="number">
-              <button data-value="300">细</button><button data-value="400">常规</button><button data-value="500">中等</button><button data-value="700">粗</button>
-            </div>
+            <div class="text"><div class="title">粗细</div></div>
+            <div class="slider"><input type="range" min="100" max="900" step="10" data-bind="appearance.fontWeight"><span class="value"></span></div>
           </div>
         </div>
       </div>

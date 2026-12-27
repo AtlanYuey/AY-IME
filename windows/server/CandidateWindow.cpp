@@ -8,6 +8,7 @@
 
 #include "../common/Accent.h"
 #include "../common/Utf.h"
+#include "Log.h"
 
 namespace ayime {
 namespace fs = std::filesystem;
@@ -17,9 +18,9 @@ constexpr wchar_t kClassName[] = L"AYIME.Candidates";
 constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kTipTimer = 2;
 constexpr ULONGLONG kAnimMs = 110;
-constexpr wchar_t kDefaultFamily[] = L"AtlanYuey Sans SC";      // fontFamily "system"
-constexpr wchar_t kRoundedFamily[] = L"AtlanYuey Sans R SC";    // fontFamily "rounded"
-constexpr wchar_t kWindowsFamily[] = L"Microsoft YaHei UI";     // fontFamily "os", and the fallback
+constexpr wchar_t kDefaultFamily[] = L"AtlanYuey Sans SC Variable";    // fontFamily "system"
+constexpr wchar_t kRoundedFamily[] = L"AtlanYuey Sans R SC Variable";  // fontFamily "rounded"
+constexpr wchar_t kWindowsFamily[] = L"Microsoft YaHei UI";            // fontFamily "os", and the fallback
 
 D2D1_COLOR_F Rgba(float r, float g, float b, float a = 1) { return D2D1::ColorF(r, g, b, a); }
 
@@ -110,6 +111,7 @@ bool CandidateWindow::Create(HINSTANCE instance, const fs::path& fontsDir, const
                             kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, this);
     if (!hwnd_) return false;
     backdrop_ = Backdrop::Create(hwnd_);
+    log::Write(backdrop_ ? "candidate window: frosted backdrop on" : "candidate window: no backdrop");
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                                    reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf()))))
         return false;
@@ -199,6 +201,7 @@ bool CandidateWindow::EnsureSwapChain(UINT width, UINT height) {
 
 void CandidateWindow::LoadFonts() {
     fonts_.Reset();
+    variableFonts_.Reset();
     Microsoft::WRL::ComPtr<IDWriteFontSetBuilder1> builder;
     if (!dwrite_ || FAILED(dwrite_->CreateFontSetBuilder(&builder))) return;
     bool any = false;
@@ -217,7 +220,41 @@ void CandidateWindow::LoadFonts() {
     }
     if (!any) return;
     Microsoft::WRL::ComPtr<IDWriteFontSet> set;
-    if (SUCCEEDED(builder->CreateFontSet(&set))) dwrite_->CreateFontCollectionFromFontSet(set.Get(), &fonts_);
+    if (FAILED(builder->CreateFontSet(&set))) return;
+    dwrite_->CreateFontCollectionFromFontSet(set.Get(), &fonts_);
+    // Families by their typographic name: the only model that takes any weight of a variable font.
+    Microsoft::WRL::ComPtr<IDWriteFactory6> factory6;
+    if (SUCCEEDED(dwrite_.As(&factory6)))
+        factory6->CreateFontCollectionFromFontSet(set.Get(), DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC,
+                                                  variableFonts_.GetAddressOf());
+}
+
+// A format at exactly `weight` when the family is a bundled or imported variable font.
+Microsoft::WRL::ComPtr<IDWriteTextFormat> CandidateWindow::MakeVariableFormat(const std::wstring& family, float size,
+                                                                              int weight) {
+    Microsoft::WRL::ComPtr<IDWriteFactory6> factory6;
+    UINT32 index = 0;
+    BOOL exists = FALSE;
+    if (!variableFonts_ || FAILED(dwrite_.As(&factory6)) ||
+        FAILED(variableFonts_->FindFamilyName(family.c_str(), &index, &exists)) || !exists)
+        return nullptr;
+    Microsoft::WRL::ComPtr<IDWriteFontFamily2> fontFamily;
+    Microsoft::WRL::ComPtr<IDWriteFontSet1> faces;
+    if (FAILED(variableFonts_->GetFontFamily(index, fontFamily.GetAddressOf())) || FAILED(fontFamily->GetFontSet(faces.GetAddressOf())))
+        return nullptr;
+    DWRITE_FONT_AXIS_RANGE ranges[16];
+    UINT32 count = 0;
+    if (FAILED(faces->GetFontAxisRanges(ranges, UINT32(std::size(ranges)), &count))) return nullptr;
+    const auto* wght = std::find_if(ranges, ranges + count, [](const DWRITE_FONT_AXIS_RANGE& r) {
+        return r.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && r.minValue < r.maxValue;
+    });
+    if (wght == ranges + count) return nullptr;
+    const DWRITE_FONT_AXIS_VALUE value{DWRITE_FONT_AXIS_TAG_WEIGHT,
+                                       std::clamp(float(weight), wght->minValue, wght->maxValue)};
+    Microsoft::WRL::ComPtr<IDWriteTextFormat3> format;
+    if (FAILED(factory6->CreateTextFormat(family.c_str(), variableFonts_.Get(), &value, 1, size, L"zh-CN", &format)))
+        return nullptr;
+    return format;
 }
 
 void CandidateWindow::ReloadFonts() {
@@ -257,19 +294,19 @@ void CandidateWindow::ReadSystemColors() {
         const uint32_t c = dark_ ? palette.light1 : palette.base;
         accent_ = Rgba(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f);
     }
-    // Over the frosted backdrop the card is a neutral tint about as dense as the
-    // system's acrylic menus (light stays light over dark content); otherwise fully opaque.
+    // Over the frosted backdrop the card is a neutral tint; windows.transparency says how thin.
+    const float clear = float(settings_.transparency) / 100.f;
     translucent_ = backdrop_ && ReadDword(HKEY_CURRENT_USER,
                                           L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                                           L"EnableTransparency", 1) != 0;
     if (dark_) {
         // Neutral graphite, no tint.
-        background_ = Rgba(0.125f, 0.13f, 0.14f, translucent_ ? 0.80f : 1.0f);
+        background_ = Rgba(0.10f, 0.105f, 0.115f, translucent_ ? 1.0f - 0.85f * clear : 1.0f);
         border_ = Rgba(1, 1, 1, 0.13f);
         text_ = Rgba(0.96f, 0.96f, 0.97f);
         secondary_ = Rgba(0.63f, 0.63f, 0.67f);
     } else {
-        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 0.86f : 1.0f);
+        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 1.0f - 0.75f * clear : 1.0f);
         border_ = Rgba(0, 0, 0, 0.10f);
         text_ = Rgba(0.11f, 0.11f, 0.12f);
         secondary_ = Rgba(0.45f, 0.45f, 0.48f);
@@ -297,6 +334,10 @@ Microsoft::WRL::ComPtr<IDWriteTextFormat> CandidateWindow::MakeFormat(float size
                           : choice == "rounded" ? kRoundedFamily
                           : choice == "os"      ? kWindowsFamily
                                                 : Utf8ToWide(choice);
+    if (auto variable = MakeVariableFormat(family, size, weight)) {
+        variable->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        return variable;
+    }
     IDWriteFontCollection* collection = nullptr;
     if (fonts_) {
         UINT32 index = 0;
@@ -330,7 +371,7 @@ void CandidateWindow::Layout() {
         if (f && SUCCEEDED(dwrite_->CreateTextLayout(t, 1, f.Get(), 400, 200, &item.text)) && item.text) {
             DWRITE_TEXT_METRICS m{};
             item.text->GetMetrics(&m);
-            float side = Snap(std::max(m.widthIncludingTrailingWhitespace, m.height) + 18, s);
+            float side = Snap(size * 2, s);
             item.rect = D2D1::RectF(0, 0, side, side);
             item.textAt = D2D1::Point2F(Snap((side - m.widthIncludingTrailingWhitespace) / 2, s),
                                         Snap((side - m.height) / 2, s));
@@ -346,7 +387,7 @@ void CandidateWindow::Layout() {
     }
 
     auto textFormat = MakeFormat(size, settings_.fontWeight);
-    auto labelFormat = MakeFormat(size * 0.75f, 400);
+    auto labelFormat = MakeFormat(size * 0.7f, 400);
     auto commentFormat = MakeFormat(size * 0.72f, 400);
     if (!textFormat || !labelFormat || !commentFormat) return;
 
@@ -362,27 +403,29 @@ void CandidateWindow::Layout() {
     // One inset on every side, as in macOS menus: the highlight sits the same distance
     // from the card's top, bottom and leading edge, and its corners are concentric with
     // the card's (radius = card radius - inset, a capsule once the card is one).
-    const float inset = std::max(4.f, std::round(size * 0.25f));
-    const float gap = 2.f, labelGap = std::round(size * 0.3f);
-    float lineHeight = size * 1.33f;
-    float baseLineT = size * 1.05f;
+    // settings/ui/app.js draws its preview by the same rules: change both.
+    const float inset = std::max(3.f, std::round(size * 0.16f));
+    const float gap = 0.f, labelGap = std::round(size * 0.22f);
+    // The row is sized by the characters, not by the font's line height, which differs a lot
+    // between fonts (AtlanYuey Sans: 1.5 em) and made the window tall.
+    const float itemHeight = std::round(size * 1.5f);
+    float inkMiddle = -0.38f * size;   // of a full-size character, from the baseline
     {
         ComPtr<IDWriteTextLayout> probe;
-        if (SUCCEEDED(dwrite_->CreateTextLayout(L"\x6C49", 1, textFormat.Get(), 400, 200, &probe)) && probe) {
-            DWRITE_TEXT_METRICS m{};
-            probe->GetMetrics(&m);
-            lineHeight = m.height;
+        if (SUCCEEDED(dwrite_->CreateTextLayout(L"\x56FD", 1, textFormat.Get(), 400, 200, &probe)) && probe) {
+            DWRITE_OVERHANG_METRICS o{};
             DWRITE_LINE_METRICS lm{};
             UINT32 n = 0;
-            if (SUCCEEDED(probe->GetLineMetrics(&lm, 1, &n)) && n > 0) baseLineT = lm.baseline;
+            if (SUCCEEDED(probe->GetOverhangMetrics(&o)) && SUCCEEDED(probe->GetLineMetrics(&lm, 1, &n)) && n > 0) {
+                const float middle = (-o.top + 200 + o.bottom) / 2 - lm.baseline;
+                if (middle > -size && middle < 0) inkMiddle = middle;
+            }
         }
     }
-    const float padY = std::round(3 + size * 0.12f);
-    const float itemHeight = lineHeight + 2 * padY;
     cardRadius_ = std::min(float(settings_.cornerRadius), itemHeight / 2 + inset);
     pillRadius_ = std::clamp(cardRadius_ - inset, 3.f, itemHeight / 2);
     // Text clears the highlight's curve; a capsule needs a little more room at its ends.
-    const float padX = std::round(std::max(size * 0.5f, pillRadius_ * 0.6f + 2));
+    const float padX = std::round(std::max(size * 0.36f, pillRadius_ * 0.45f + 1));
     textInset_ = inset + padX;
     const float edgeX = inset, edgeY = inset;
 
@@ -449,7 +492,7 @@ void CandidateWindow::Layout() {
         m.item.text->GetLineMetrics(&m.lineT, 1, &n);
         if (m.item.comment) m.item.comment->GetLineMetrics(&m.lineC, 1, &n);
 
-        m.h = std::max(itemHeight, padY * 2 + std::max({m.lm.height, m.tm.height, m.cm.height}));
+        m.h = itemHeight;
         maxLabelW = std::max(maxLabelW, m.lm.widthIncludingTrailingWhitespace);
         maxRowH = std::max(maxRowH, m.h);
         measured.push_back(std::move(m));
@@ -464,8 +507,7 @@ void CandidateWindow::Layout() {
         m.item.rect = D2D1::RectF(x, y, x + w, y + rowH);
         float cx = x + padX;
         // Align labels, candidates, and comments on a shared optical baseline.
-        const float textTop = y + (rowH - lineHeight) / 2.f;
-        const float baseline = textTop + baseLineT;
+        const float baseline = y + rowH / 2.f - inkMiddle;
         m.item.labelAt = D2D1::Point2F(Snap(cx + (lw - m.lm.widthIncludingTrailingWhitespace) * 0.5f, s),
                                        Snap(baseline - m.lineL.baseline, s));
         cx += lw + labelGap;
@@ -498,11 +540,11 @@ void CandidateWindow::Layout() {
     } else if (!items_.empty()) {
         if (showPager) {
             hasPager_ = true;
-            pagerDividerX_ = Snap(x + 2.f, s);
-            const float btnW = std::max(20.f, std::round(size * 1.25f));
+            pagerDividerX_ = Snap(x + 3.f, s);
+            const float btnW = std::max(16.f, std::round(size));
             const float px = x + 6.f;
             prevRect_ = D2D1::RectF(px, y, px + btnW, y + maxRowH);
-            nextRect_ = D2D1::RectF(prevRect_.right + 2.f, y, prevRect_.right + 2.f + btnW, y + maxRowH);
+            nextRect_ = D2D1::RectF(prevRect_.right, y, prevRect_.right + btnW, y + maxRowH);
             maxRight = std::max(maxRight, nextRect_.right);
         }
         y += maxRowH;

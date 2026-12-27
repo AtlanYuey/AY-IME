@@ -7,16 +7,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <string>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
 #include <winrt/Windows.UI.Composition.h>
-
-#include "Log.h"
 
 namespace ayime {
 
@@ -48,7 +44,10 @@ Backdrop::~Backdrop() {
     }
 }
 
-std::unique_ptr<Backdrop> Backdrop::Create(HWND hwnd) {
+std::unique_ptr<Backdrop> Backdrop::Create(HWND hwnd) { return Make(hwnd, false); }
+std::unique_ptr<Backdrop> Backdrop::CreateBehindChildren(HWND hwnd) { return Make(hwnd, true); }
+
+std::unique_ptr<Backdrop> Backdrop::Make(HWND hwnd, bool behindChildren) {
     // Lets a desktop (non-UWP) window sample what is behind it. Windows 11 only.
     const BOOL on = TRUE;
     if (FAILED(DwmSetWindowAttribute(hwnd, 17 /* DWMWA_USE_HOSTBACKDROPBRUSH */, &on, sizeof(on)))) return nullptr;
@@ -65,7 +64,7 @@ std::unique_ptr<Backdrop> Backdrop::Create(HWND hwnd) {
         impl->compositor = wuc::Compositor();
         auto desktop = impl->compositor.as<abi::Desktop::ICompositorDesktopInterop>();
         winrt::check_hresult(desktop->CreateDesktopWindowTarget(
-            hwnd, TRUE, reinterpret_cast<abi::Desktop::IDesktopWindowTarget**>(winrt::put_abi(impl->target))));
+            hwnd, !behindChildren, reinterpret_cast<abi::Desktop::IDesktopWindowTarget**>(winrt::put_abi(impl->target))));
 
         impl->root = impl->compositor.CreateContainerVisual();
         impl->root.RelativeSizeAdjustment({1.0f, 1.0f});
@@ -73,6 +72,11 @@ std::unique_ptr<Backdrop> Backdrop::Create(HWND hwnd) {
 
         impl->glass = impl->compositor.CreateSpriteVisual();
         impl->glass.Brush(impl->compositor.CreateHostBackdropBrush());
+        if (behindChildren) {
+            impl->glass.RelativeSizeAdjustment({1.0f, 1.0f});
+            impl->root.Children().InsertAtBottom(impl->glass);
+            return std::unique_ptr<Backdrop>(new Backdrop(std::move(impl)));
+        }
         impl->shape = impl->compositor.CreateRoundedRectangleGeometry();
         impl->glass.Clip(impl->compositor.CreateGeometricClip(impl->shape));
         impl->glass.IsVisible(false);
@@ -81,14 +85,8 @@ std::unique_ptr<Backdrop> Backdrop::Create(HWND hwnd) {
         impl->content = impl->compositor.CreateSpriteVisual();
         impl->content.RelativeSizeAdjustment({1.0f, 1.0f});
         impl->root.Children().InsertAtTop(impl->content);
-        log::Write("candidate window: frosted backdrop on");
         return std::unique_ptr<Backdrop>(new Backdrop(std::move(impl)));
-    } catch (const winrt::hresult_error& e) {
-        char line[96];
-        snprintf(line, sizeof(line), "candidate window: no backdrop (0x%08lx)", static_cast<unsigned long>(e.code().value));
-        log::Write(std::string(line));
     } catch (...) {
-        log::Write("candidate window: no backdrop");
     }
     const BOOL off = FALSE;
     DwmSetWindowAttribute(hwnd, 17, &off, sizeof(off));
@@ -112,7 +110,6 @@ void Backdrop::SetSwapChain(IDXGISwapChain1* swapChain) {
         brush.VerticalAlignmentRatio(0.0f);
         impl_->content.Brush(brush);
     } catch (...) {
-        log::Write("candidate window: swap chain surface failed");
     }
 }
 

@@ -70,6 +70,7 @@ private:
     void RefreshHover();
     float Scale() const { return dpi_ / 96.0f; }
     ComPtr<IDWriteTextFormat> MakeFormat(float size, int weight);
+    ComPtr<IDWriteTextFormat> MakeVariableFormat(const std::wstring& family, float size, int weight);
 
     HWND hwnd_ = nullptr;
     HINSTANCE instance_ = nullptr;
@@ -87,7 +88,8 @@ private:
     ComPtr<IDCompositionVisual> visual_;
     ComPtr<IDWriteFactory5> dwrite_;
     std::unique_ptr<Backdrop> backdrop_;   // frosted glass (Windows 11); null: plain DirectComposition
-    ComPtr<IDWriteFontCollection1> fonts_;
+    ComPtr<IDWriteFontCollection1> fonts_;           // bundled and imported fonts
+    ComPtr<IDWriteFontCollection2> variableFonts_;   // the same, by typographic family
     UINT swapWidth_ = 0, swapHeight_ = 0;
 
     std::filesystem::path fontsDir_, userFontsDir_;

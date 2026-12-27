@@ -76,6 +76,9 @@ public:
     void ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::Response& r);
     void ReportCaret(TfEditCookie ec, ITfContext* ctx);
 
+    // Drops a half-typed word before the application sees a click or loses the focus.
+    void CancelComposition();
+
     // Called by the refresh window after a mouse selection in the candidate window.
     void OnRefresh();
 
@@ -109,6 +112,9 @@ private:
     void ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstring& preedit, uint32_t caret);
     void EndComposition(TfEditCookie ec, bool clearText);
     void SetInputAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* range);
+    void WatchClicks(bool on);
+    static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp);
+    static LRESULT CALLBACK CallHook(int code, WPARAM wp, LPARAM lp);
     void AdviseLayout(ITfContext* ctx);
     void UnadviseLayout();
 
@@ -134,6 +140,9 @@ private:
     ComPtr<ITfContext> layoutContext_;
     DWORD layoutCookie_ = TF_INVALID_COOKIE;
     TfGuidAtom inputAtom_ = TF_INVALID_GUIDATOM;
+
+    HHOOK mouseHook_ = nullptr;   // both only while something is being composed
+    HHOOK callHook_ = nullptr;
 
     LangBarButton* langBar_ = nullptr;
     HWND refreshWindow_ = nullptr;

@@ -24,6 +24,7 @@ final class KeyboardViewController: UIInputViewController {
     private var lastShiftTap: CFTimeInterval = 0
     private var lastSpaceTap: CFTimeInterval = 0
     private var lastSelfEditTime: CFTimeInterval = 0
+    private var lastKeyTime: CFTimeInterval = 0
     private var layoutKind: AYSettings.Layout = .qwerty
     private var snapshot = RimeSnapshot()
     private var sideItems: [String] = []
@@ -147,7 +148,9 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        if isComposing, CACurrentMediaTime() - lastSelfEditTime > 0.25 {
+        // The text changed under the user (another field, a sent message): drop the input. Slow
+        // apps report our own edits late, so never while typing or it would lose letters.
+        if isComposing, CACurrentMediaTime() - max(lastSelfEditTime, lastKeyTime) > 1 {
             engine.clear()
             refreshSnapshot()
         }
@@ -273,7 +276,7 @@ final class KeyboardViewController: UIInputViewController {
             page = .numbers
             shift = .off
             shiftIsAuto = false
-        case .emailAddress, .URL, .asciiCapable, .webSearch:
+        case .emailAddress, .URL, .asciiCapable:
             chinese = false
             page = .letters
             shift = .off
@@ -389,7 +392,7 @@ final class KeyboardViewController: UIInputViewController {
             engine.clear()
             refreshSnapshot()
         }
-        engine.suspendForDeploy()
+        engine.suspendForDeploy(hasAccess: hasAccess)
     }
 
     @objc private func dataDidDeploy() {
@@ -619,6 +622,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: actions
 
     private func handle(_ action: KeyAction) {
+        lastKeyTime = CACurrentMediaTime()
         if sync.suggestion != nil { sync.dismissSuggestion() }
         if action != .space { lastSpaceTap = 0 }
         switch action {

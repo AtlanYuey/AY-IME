@@ -1,8 +1,49 @@
 import CoreText
 import UIKit
 
+/// A font shipped with the app. There is one copy, inside the keyboard extension: the keyboard
+/// reads its own bundle (no Full Access needed), the app looks into its PlugIns folder.
+enum BuiltInFont: String, CaseIterable, Identifiable, Sendable {
+    case sans = "system"       // the default; settings.json value of `fontFamily`
+    case rounded = "rounded"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sans: return "AtlanYuey Sans"
+        case .rounded: return "AtlanYuey Sans R"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .sans: return "黑体 · 默认"
+        case .rounded: return "圆体"
+        }
+    }
+
+    fileprivate var baseName: String {
+        switch self {
+        case .sans: return "AtlanYueySansSCVariable"
+        case .rounded: return "AtlanYueySansRSCVariable"
+        }
+    }
+
+    fileprivate var url: URL? {
+        let file = "Fonts/\(baseName).ttf"
+        let own = Bundle.main.bundleURL
+        let candidates = [own.appendingPathComponent(file),
+                          own.appendingPathComponent("PlugIns/AYIMEKeyboard.appex/\(file)")]
+        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+}
+
 /// Fonts imported by the user live in the App Group so the keyboard can use them.
 enum FontRegistry {
+    /// `fontFamily` value for the font that comes with iOS.
+    static let osFamily = "os"
+
     struct ImportedFont: Identifiable, Hashable, Sendable {
         var id: String { fileName }
         let fileName: String
@@ -25,6 +66,31 @@ enum FontRegistry {
                 registered.insert(url.lastPathComponent)
             }
         }
+    }
+
+    /// Name shown in the settings for a stored `fontFamily`.
+    static func title(of family: String) -> String {
+        if let builtIn = BuiltInFont(rawValue: family) { return builtIn.title }
+        return family == osFamily ? "iOS 系统字体" : family
+    }
+
+    /// The variable font at an exact weight; nil if it is missing from the bundle.
+    private static func font(_ builtIn: BuiltInFont, size: CGFloat, weight: Int) -> UIFont? {
+        let name = builtIn.baseName + "-Regular"   // the variable font's default instance
+        lock.lock()
+        if !registered.contains(name), let url = builtIn.url {
+            var error: Unmanaged<CFError>?
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error)
+            registered.insert(name)
+        }
+        lock.unlock()
+        let weightAxis = 0x7767_6874   // 'wght'
+        let descriptor = UIFontDescriptor(fontAttributes: [
+            .name: name,
+            UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: weight],
+        ])
+        let font = UIFont(descriptor: descriptor, size: size)
+        return font.fontName.hasPrefix(builtIn.baseName) ? font : nil
     }
 
     static func families(in url: URL) -> [String] {
@@ -84,9 +150,10 @@ enum FontRegistry {
     /// Resolves a font by family name and CSS-style weight, falling back to the system font.
     static func font(family: String, size: CGFloat, weight: Int) -> UIFont {
         let w = UIFont.Weight(cssWeight: weight)
-        guard family != "system", !family.isEmpty else {
-            return .systemFont(ofSize: size, weight: w)
+        if let builtIn = BuiltInFont(rawValue: family) ?? (family.isEmpty ? .sans : nil) {
+            return font(builtIn, size: size, weight: weight) ?? .systemFont(ofSize: size, weight: w)
         }
+        if family == osFamily { return .systemFont(ofSize: size, weight: w) }
         registerAll()
         let descriptor = UIFontDescriptor(fontAttributes: [
             .family: family,

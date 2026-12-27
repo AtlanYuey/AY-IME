@@ -12,7 +12,8 @@ struct AYSettings: Codable, Equatable, Sendable {
 
     struct Appearance: Codable, Equatable, Sendable {
         var theme: Theme = .system
-        /// "system" or the PostScript family name of an imported font.
+        /// A `BuiltInFont` ("system" = AtlanYuey Sans, "rounded"), "os" for the iOS font,
+        /// or the family name of an imported font.
         var fontFamily: String = "system"
         var fontSize: Double = 20          // candidate text size (pt)
         var fontWeight: Int = 400          // 100…900

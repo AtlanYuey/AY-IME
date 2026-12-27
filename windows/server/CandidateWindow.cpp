@@ -17,7 +17,9 @@ constexpr wchar_t kClassName[] = L"AYIME.Candidates";
 constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kTipTimer = 2;
 constexpr ULONGLONG kAnimMs = 110;
-constexpr wchar_t kBundledFamily[] = L"HarmonyOS Sans SC";
+constexpr wchar_t kDefaultFamily[] = L"AtlanYuey Sans SC";      // fontFamily "system"
+constexpr wchar_t kRoundedFamily[] = L"AtlanYuey Sans R SC";    // fontFamily "rounded"
+constexpr wchar_t kWindowsFamily[] = L"Microsoft YaHei UI";     // fontFamily "os", and the fallback
 
 D2D1_COLOR_F Rgba(float r, float g, float b, float a = 1) { return D2D1::ColorF(r, g, b, a); }
 
@@ -289,14 +291,19 @@ void CandidateWindow::ApplySettings(const Settings& settings) {
 }
 
 Microsoft::WRL::ComPtr<IDWriteTextFormat> CandidateWindow::MakeFormat(float size, int weight) {
-    std::wstring family = settings_.fontFamily == "system" ? kBundledFamily : Utf8ToWide(settings_.fontFamily);
+    const std::string& choice = settings_.fontFamily;
+    const bool bundled = choice == "system" || choice == "rounded";
+    std::wstring family = choice == "system"    ? kDefaultFamily
+                          : choice == "rounded" ? kRoundedFamily
+                          : choice == "os"      ? kWindowsFamily
+                                                : Utf8ToWide(choice);
     IDWriteFontCollection* collection = nullptr;
     if (fonts_) {
         UINT32 index = 0;
         BOOL exists = FALSE;
         if (SUCCEEDED(fonts_->FindFamilyName(family.c_str(), &index, &exists)) && exists) collection = fonts_.Get();
     }
-    if (!collection && settings_.fontFamily == "system") family = L"Microsoft YaHei UI";
+    if (!collection && bundled) family = kWindowsFamily;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
     dwrite_->CreateTextFormat(family.c_str(), collection, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL,
                               DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", &format);

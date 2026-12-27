@@ -2,8 +2,9 @@
 # Collects the Rime data shipped inside the app:
 #   - 万象拼音 base package (latest release of amzxyz/rime-wanxiang)
 #   - today's AY hot-word dictionary (release "hotwords" of this repository)
+#   - AtlanYuey Sans SC and AtlanYuey Sans R SC (variable fonts), placed in the keyboard extension
 #   - license texts shown in the app
-# Output: ios/App/Resources/RimeShared (+ Legal files), ignored by git.
+# Output: ios/App/Resources/RimeShared (+ Legal files) and ios/Keyboard/Fonts, ignored by git.
 # Needs: gh (authenticated via GH_TOKEN in CI), curl, unzip.
 set -euo pipefail
 
@@ -55,5 +56,19 @@ echo "==> legal"
 mkdir -p "$IOS_DIR/App/Resources/Legal"
 cp "$ROOT/LICENSE" "$IOS_DIR/App/Resources/Legal/LICENSE.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$IOS_DIR/App/Resources/Legal/THIRD_PARTY_NOTICES.md"
+
+echo "==> AtlanYuey Sans"
+FONT_VERSION="1.0"
+FONTS="$IOS_DIR/Keyboard/Fonts"
+rm -rf "$FONTS"
+mkdir -p "$FONTS"
+for package in AtlanYuey-Sans-SC AtlanYuey-Sans-R-SC; do
+  curl -fsSL --retry 3 -o "$WORK/$package.zip" \
+    "https://github.com/AtlanYuey/AY-Fonts/releases/download/v$FONT_VERSION/$package-$FONT_VERSION.zip"
+  unzip -q "$WORK/$package.zip" "*/variable/*" "*/OFL.txt" -d "$WORK/fonts"
+  cp "$WORK/fonts/$package-$FONT_VERSION/variable/${package//-/}Variable.ttf" "$FONTS/"
+  cp "$WORK/fonts/$package-$FONT_VERSION/OFL.txt" "$IOS_DIR/App/Resources/Legal/AtlanYueySans-OFL.txt"
+done
+ls -la "$FONTS"
 
 du -sh "$OUT"

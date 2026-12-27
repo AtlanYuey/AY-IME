@@ -64,7 +64,8 @@ bool RimeHost::Deploy(bool fullCheck) {
     if (!started_) return false;
     deployOutcome_.store(0);
     if (api_->start_maintenance(fullCheck ? True : False)) api_->join_maintenance_thread();
-    if (deployOutcome_.load() < 0) return false;
+    // "failure" means at least one dictionary did not compile (a damaged hot-word file, say).
+    // Rime still types with everything else, so only a missing main schema stops the IME.
     std::error_code ec;
     return fs::exists(paths_.user / L"build" / L"wanxiang.schema.yaml", ec);
 }

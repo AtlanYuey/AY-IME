@@ -12,7 +12,7 @@ namespace ayime {
 struct Settings {
     // appearance
     std::string theme = "system";        // system | light | dark
-    std::string fontFamily = "system";   // system = HarmonyOS Sans
+    std::string fontFamily = "system";   // system = AtlanYuey Sans, rounded = AtlanYuey Sans R, os = 微软雅黑, or a family
     double fontSize = 16;                // windows.fontSize: candidate size in DIPs (px at 100%)
     int fontWeight = 400;
     int candidateCount = 9;              // windows.candidateCount: page size, 3…9

@@ -13,7 +13,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   "version": 1,
   "appearance": {
     "theme": "system",          // system | light | dark
-    "fontFamily": "system",     // "system"：iOS 系统字体 / Windows 鸿蒙黑体；或导入字体的家族名
+    "fontFamily": "system",     // system（默认，AtlanYuey Sans）| rounded（圆体 AtlanYuey Sans R）| os（iOS 系统字体 / 微软雅黑），或其他字体的家族名
     "fontSize": 20,             // iOS：14…30（pt）。Windows 用 windows.fontSize
     "fontWeight": 400,          // 100…900，按 100 取整
     "candidateCount": 6,        // 3…9（保留兼容字段；iOS 为连续滚动候选栏，Windows 使用 windows.candidateCount）

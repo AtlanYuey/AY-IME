@@ -1,9 +1,13 @@
 /* 月影输入法 settings — grouped lists in the iOS / macOS System Settings style. */
 
-@font-face { font-family: "HarmonyOS Sans SC"; src: url("https://fonts.ayime.local/HarmonyOS_Sans_SC_Light.ttf"); font-weight: 300; }
-@font-face { font-family: "HarmonyOS Sans SC"; src: url("https://fonts.ayime.local/HarmonyOS_Sans_SC_Regular.ttf"); font-weight: 400; }
-@font-face { font-family: "HarmonyOS Sans SC"; src: url("https://fonts.ayime.local/HarmonyOS_Sans_SC_Medium.ttf"); font-weight: 500; }
-@font-face { font-family: "HarmonyOS Sans SC"; src: url("https://fonts.ayime.local/HarmonyOS_Sans_SC_Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "AtlanYuey Sans SC"; src: url("https://fonts.ayime.local/AtlanYueySansSC-Light.ttf"); font-weight: 300; }
+@font-face { font-family: "AtlanYuey Sans SC"; src: url("https://fonts.ayime.local/AtlanYueySansSC-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "AtlanYuey Sans SC"; src: url("https://fonts.ayime.local/AtlanYueySansSC-Medium.ttf"); font-weight: 500; }
+@font-face { font-family: "AtlanYuey Sans SC"; src: url("https://fonts.ayime.local/AtlanYueySansSC-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "AtlanYuey Sans R SC"; src: url("https://fonts.ayime.local/AtlanYueySansRSC-Light.ttf"); font-weight: 300; }
+@font-face { font-family: "AtlanYuey Sans R SC"; src: url("https://fonts.ayime.local/AtlanYueySansRSC-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "AtlanYuey Sans R SC"; src: url("https://fonts.ayime.local/AtlanYueySansRSC-Medium.ttf"); font-weight: 500; }
+@font-face { font-family: "AtlanYuey Sans R SC"; src: url("https://fonts.ayime.local/AtlanYueySansRSC-Bold.ttf"); font-weight: 700; }
 
 :root {
   /* Accent: the Windows accent colour (sent by the app), Windows blue until then. */
@@ -14,8 +18,8 @@
   --accent: var(--accent-light);
   --accent-text: #fff;
   --page: #F5F5F7;
-  --window-tint: rgba(243, 243, 245, 0.72);
-  --sidebar: rgba(255, 255, 255, 0.62);
+  --window-tint: rgba(243, 243, 245, 0.82);
+  --sidebar: rgba(255, 255, 255, 0.52);
   --sidebar-border: rgba(0, 0, 0, 0.06);
   --card: #FFFFFF;
   --card-hover: rgba(0, 0, 0, 0.04);
@@ -39,7 +43,7 @@
   --accent: var(--accent-dark);
   --accent-text: #0B0C0E;
   --page: #0F1012;
-  --window-tint: rgba(15, 16, 18, 0.72);
+  --window-tint: rgba(15, 16, 18, 0.84);
   --sidebar: rgba(255, 255, 255, 0.055);
   --sidebar-border: rgba(255, 255, 255, 0.07);
   --card: #1C1D20;
@@ -57,14 +61,14 @@
   color-scheme: dark;
 }
 
-/* Over the Mica backdrop the desktop wallpaper subtly tints the window. */
-:root[data-mica="true"] { --page: var(--window-tint); --card: rgba(255, 255, 255, 0.88); }
-:root[data-mica="true"][data-dark="true"] { --card: rgba(30, 31, 34, 0.88); }
+/* Over the acrylic backdrop the desktop shows through, softened by a neutral tint. */
+:root[data-mica="true"] { --page: var(--window-tint); --card: rgba(255, 255, 255, 0.9); }
+:root[data-mica="true"][data-dark="true"] { --card: rgba(30, 31, 34, 0.9); }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  font-family: "HarmonyOS Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-family: "AtlanYuey Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.45;
   color: var(--label);
@@ -336,7 +340,7 @@ button:focus-visible, select:focus-visible, input[type="range"]:focus-visible, .
 .sheet header span { flex: 1; }
 .sheet pre {
   margin: 0; padding: 16px 18px; overflow: auto; white-space: pre-wrap; user-select: text;
-  font-family: "Cascadia Mono", Consolas, "HarmonyOS Sans SC", monospace; font-size: 12px; line-height: 1.6;
+  font-family: "Cascadia Mono", Consolas, "AtlanYuey Sans SC", monospace; font-size: 12px; line-height: 1.6;
 }
 
 /* ---------------------------------------------------------------- sync */

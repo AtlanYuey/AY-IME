@@ -11,7 +11,7 @@
 | 方案与词库 | 万象拼音 base 版（CC-BY-4.0），全拼用 `wanxiang`，九键用 `wanxiang_t9` |
 | 热词 | 搜狗公开细胞词库，云端每天转换为 `ay_hotwords` 词典，设备后台无感更新 |
 | 同步 | 先做局域网（端到端加密），后做云端（Cloudflare 免费额度） |
-| 字体 | Windows 默认 HarmonyOS Sans SC；iOS 默认系统字体；都可导入替换 |
+| 字体 | 两端默认 AtlanYuey Sans SC，内置圆体 AtlanYuey Sans R SC；都可换成系统字体或导入字体 |
 | 许可 | MIT |
 | 成本 | 零成本。iOS 签名使用用户自己的开发者账号 |
 

@@ -101,17 +101,6 @@ bool IsReleaseRelevant(uint32_t keysym) {
 bool IsModeToggleModifier(uint32_t keysym) {
     return keysym == k::Shift_L || keysym == k::Shift_R || keysym == k::Control_L || keysym == k::Control_R;
 }
-
-bool IsRimeHotkey(WPARAM vk, uint32_t mask) {
-    if (mask & (k::AltMask | k::SuperMask)) return false;
-    if (!(mask & k::ControlMask)) return false;
-    if (mask & k::ShiftMask) {
-        // 万象 built-in shortcuts: Ctrl+Shift+3 (punct), Ctrl+Shift+4 (简/繁).
-        return vk == '3' || vk == '4';
-    }
-    // Rime switcher (Ctrl+`) and punctuation toggle (Ctrl+.).
-    return vk == VK_OEM_3 || vk == VK_OEM_PERIOD;
-}
 }  // namespace
 
 TextService::TextService() { DllAddRef(); }
@@ -163,8 +152,8 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* tm, TfClientId id, DWORD flag
 
     AdviseCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, openCloseCookie_);
     AdviseCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, conversionCookie_);
-    if (ReadCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) == DWORD(-1))
-        WriteCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
+    // Always open: another IME may have left the thread closed, and then nothing could be typed.
+    WriteCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
 
     inputAtom_ = RegisterAtom(kDisplayAttrInput);
     CreateRefreshWindow();
@@ -367,11 +356,10 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
         if (IsModeToggleModifier(key.keysym) && modTapDirty_) return false;
     }
 
-    // Application shortcuts (Ctrl+C, Alt+Tab, Win+V) go straight to the app unless we're
-    // composing or the key is one of Rime's own mode shortcuts (Ctrl+`, Ctrl+., Ctrl+Shift+3/4).
-    if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask | k::SuperMask))) {
-        if (!IsRimeHotkey(vk, key.mask)) return false;
-    }
+    // Shortcuts (Ctrl+C, Ctrl+., Alt+Tab, Win+V) go straight to the app unless we're composing.
+    // Rime's own ones (Ctrl+`, Ctrl+Shift+4...) are used by editors and Excel, so they only
+    // work while composing; 繁体 also has a switch in the tray menu and the settings.
+    if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask | k::SuperMask))) return false;
 
     // If the pipe disconnected (e.g. server restarted), re-register our refresh window first.
     if (focused_ && (!pipe_.Connected() || pipe_.Generation() != focusedGeneration_)) FocusIn();
@@ -382,6 +370,15 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
         // so its backspace guard does not keep eating presses.
         proto::Response ignored;
         pipe_.Call(proto::Command::ProcessKey, ignored, key.keysym, key.mask | k::ReleaseMask);
+    }
+
+    if (!up && IsModeToggleModifier(key.keysym) && !modTapDirty_ && !(lp & (1 << 30))) {
+        // Rime only starts timing a Shift / Ctrl tap when it believes no modifier is down.
+        // The release of a chord (Ctrl+C) is kept from it above, and one may get lost with the
+        // focus, so clear its state first: a release with Alt held resets it without toggling.
+        // Otherwise the first tap after a shortcut only ended the old chord and did nothing.
+        proto::Response ignored;
+        pipe_.Call(proto::Command::ProcessKey, ignored, key.keysym, k::AltMask | k::ReleaseMask);
     }
 
     PendingKey p;

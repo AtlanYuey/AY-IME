@@ -58,6 +58,7 @@ ios/Keyboard/Info.plist
 ios/Keyboard/AYIMEKeyboard.entitlements
 ios/App/Resources/RimeShared/
 ios/App/Resources/Legal/
+ios/Keyboard/Fonts/
 
 # Windows build output
 windows/build/

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Collects what the Windows edition ships besides the binaries:
 #   data/   万象拼音 base package + today's AY hot words + version stamp
-#   fonts/  HarmonyOS Sans SC (unmodified, with its license)
+#   fonts/  AtlanYuey Sans SC and AtlanYuey Sans R SC (static, unmodified, with their license)
 #   legal/  LICENSE and THIRD_PARTY_NOTICES.md
 # Usage: prepare-data.sh [stage-dir]   (default: windows/build/stage)
 # Needs: gh (GH_TOKEN in CI), curl, python.
@@ -14,7 +14,8 @@ STAGE="${1:-$WIN_DIR/build/stage}"
 WORK="${WORK:-$WIN_DIR/build/data-work}"
 REPO="${GITHUB_REPOSITORY:-AtlanYuey/AY-IME}"
 PY="$(command -v python || command -v python3)"
-FONT_URL="https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip"
+FONT_VERSION="1.0"
+FONT_BASE="https://github.com/AtlanYuey/AY-Fonts/releases/download/v$FONT_VERSION"
 
 unzip_to() { "$PY" -m zipfile -e "$1" "$2"; }
 
@@ -71,25 +72,17 @@ PYEOF
 echo "wx-${wx_version:-unknown}+hot-$hot_version+$data_hash" > "$DATA/ay_data_version.txt"
 cat "$DATA/ay_data_version.txt"
 
-echo "==> HarmonyOS Sans SC"
-curl -fsSL --retry 3 -o "$WORK/HarmonyOS-Sans.zip" "$FONT_URL"
-unzip_to "$WORK/HarmonyOS-Sans.zip" "$WORK/fonts"
-found=0
-for weight in Light Regular Medium Bold; do
-  f="$(find "$WORK/fonts" -path '*__MACOSX*' -prune -o -type f -iname "HarmonyOS_Sans_SC_${weight}.ttf" -print -quit)"
-  if [[ -n "$f" ]]; then cp "$f" "$STAGE/fonts/"; found=$((found + 1)); fi
+echo "==> AtlanYuey Sans"
+for package in AtlanYuey-Sans-SC AtlanYuey-Sans-R-SC; do
+  curl -fsSL --retry 3 -o "$WORK/$package.zip" "$FONT_BASE/$package-$FONT_VERSION.zip"
+  unzip_to "$WORK/$package.zip" "$WORK/fonts"
+  # Static fonts: their Latin and digits are hinted, sharper at small sizes on Windows.
+  name="${package//-/}"
+  for weight in Light Regular Medium Bold; do
+    cp "$WORK/fonts/$package-$FONT_VERSION/static/${name}-${weight}.ttf" "$STAGE/fonts/"
+  done
+  cp "$WORK/fonts/$package-$FONT_VERSION/OFL.txt" "$STAGE/fonts/AtlanYueySans-OFL.txt"
 done
-lic="$(find "$WORK/fonts" -path '*__MACOSX*' -prune -o -type f -ipath '*HarmonyOS_Sans_SC/LICENSE*' -print -quit)"
-[[ -z "$lic" ]] && lic="$(find "$WORK/fonts" -path '*__MACOSX*' -prune -o -type f -iname 'LICENSE*' -print -quit)"
-if [[ -n "$lic" ]]; then
-  ext="${lic##*.}"
-  [[ "$ext" == "$lic" || ${#ext} -gt 4 ]] && ext=txt
-  cp "$lic" "$STAGE/fonts/HarmonyOS_Sans_LICENSE.$ext"
-fi
-if [[ $found -eq 0 ]]; then
-  echo "::warning::HarmonyOS Sans SC not found in the archive; the candidate window falls back to Microsoft YaHei UI"
-  find "$WORK/fonts" -maxdepth 3 | head -40
-fi
 ls -la "$STAGE/fonts"
 
 echo "==> legal"

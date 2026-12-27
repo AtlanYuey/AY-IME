@@ -191,7 +191,7 @@ void UpdateWebViewBackground() {
     ComPtr<ICoreWebView2Controller2> controller2;
     if (SUCCEEDED(g.controller->QueryInterface(IID_ICoreWebView2Controller2,
                                                reinterpret_cast<void**>(controller2.GetAddressOf())))) {
-        // Transparent over Mica; otherwise match CSS --page (#0F1012 / #F5F5F7).
+        // Transparent over the acrylic; otherwise match CSS --page (#0F1012 / #F5F5F7).
         const COREWEBVIEW2_COLOR clear{0, 0, 0, 0};
         const COREWEBVIEW2_COLOR solid =
             g.dark ? COREWEBVIEW2_COLOR{255, 15, 16, 18} : COREWEBVIEW2_COLOR{255, 245, 245, 247};
@@ -205,9 +205,9 @@ void ApplyFrame() {
     DwmSetWindowAttribute(g.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
     const int corners = 2;  // DWMWCP_ROUND
     DwmSetWindowAttribute(g.hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
-    // DWMSBT_MAINWINDOW (Mica), Windows 11 22H2+: keeps subtle wallpaper tint without turning
-    // flat opaque gray when unfocused like transient acrylic does.
-    const int backdrop = 2;
+    // DWMSBT_TRANSIENTWINDOW (acrylic), Windows 11 22H2+: what is behind the window
+    // shows through, blurred, under the page's neutral tint.
+    const int backdrop = 3;
     g.mica = SUCCEEDED(DwmSetWindowAttribute(g.hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop)));
     if (g.mica) {
         const MARGINS margins{-1, -1, -1, -1};
@@ -405,7 +405,7 @@ std::wstring InstalledVersion() {
 
 void SendInit() {
     std::error_code ec;
-    const bool bundled = fs::exists(g.installDir / L"fonts" / L"HarmonyOS_Sans_SC_Regular.ttf", ec);
+    const bool bundled = fs::exists(g.installDir / L"fonts" / L"AtlanYueySansSC-Regular.ttf", ec);
     std::string msg = "{\"type\":\"init\",\"settings\":" + ObjectOrEmpty(ReadText(g.dataDir / L"settings.json")) +
                       "," + FontsJson() + "," + StatusJson() + ",\"version\":" + Q(InstalledVersion()) +
                       ",\"bundledFont\":" + (bundled ? "true" : "false") + ",\"mica\":" + (g.mica ? "true" : "false") +
@@ -694,7 +694,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
-            // Black is "transparent" where the frame extends into the client area (Mica shows through).
+            // Black is "transparent" where the frame extends into the client area (the acrylic shows through).
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
             const COLORREF bg = g.mica ? RGB(0, 0, 0) : (g.dark ? RGB(15, 16, 18) : RGB(245, 245, 247));

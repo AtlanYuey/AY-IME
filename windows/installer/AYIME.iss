@@ -53,6 +53,10 @@ VersionInfoDescription={#AppName} 安装程序
 [Languages]
 Name: "zh"; MessagesFile: "ChineseSimplified.isl"
 
+[InstallDelete]
+; Default font of versions before 0.1.31.
+Type: files; Name: "{app}\fonts\HarmonyOS_Sans*"
+
 [Files]
 Source: "{#Stage}\AYIMEServer.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "{#Stage}\*.dll"; Excludes: "AYIME.*.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete

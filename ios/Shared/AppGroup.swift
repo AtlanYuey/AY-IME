@@ -46,6 +46,27 @@ enum AppGroup {
         }
     }
 
+    // MARK: deploy marker
+
+    private static var deployMarkerURL: URL { root.appendingPathComponent("deploying") }
+
+    /// The app marks the time during which it compiles dictionaries; the keyboard keeps
+    /// librime closed meanwhile (see KeyboardEngine).
+    static func setDeploying(_ on: Bool) {
+        if on {
+            try? Data().write(to: deployMarkerURL, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: deployMarkerURL)
+        }
+    }
+
+    /// A marker older than 90 s was left behind by an app that was stopped halfway.
+    static var isDeploying: Bool {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: deployMarkerURL.path),
+              let date = attributes[.modificationDate] as? Date else { return false }
+        return abs(date.timeIntervalSinceNow) < 90
+    }
+
     /// Keeps librime's glog folder bounded so old logs do not accumulate on device.
     static func pruneLogs(maxFiles: Int = 20, maxTotalBytes: Int = 5 * 1024 * 1024) {
         let fm = FileManager.default

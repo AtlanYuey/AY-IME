@@ -42,7 +42,8 @@ public:
     bool Start(const Paths& paths);
     void Stop();
     // Compiles schemas/dictionaries. Blocks; returns false when the schema did not build.
-    bool Deploy(bool fullCheck);
+    bool Deploy(bool fullCheck);   // true when 万象 can be used, even if an extra dictionary failed
+    bool DeployHadErrors() const { return deployOutcome_.load() < 0; }
     // librime's sync_user_data: merge snapshots in <user>/sync and export our own. Blocks.
     // Closes every session.
     bool SyncUserData();

@@ -25,6 +25,10 @@ final class KeyboardEngine {
     private(set) var traditional = false
     private var session: RimeSessionId = 0
     private var loadedStamp: Double = 0
+    private var loadingStamp: Double = 0
+    /// librime is closed because the app is deploying: `.loading` is shown, but nothing loads yet.
+    private var isSuspended = false
+    private var resumeTask: Task<Void, Never>?
     private var pendingReload = false
     private var pendingHasAccess = false
     private var loadGeneration = 0
@@ -49,12 +53,18 @@ final class KeyboardEngine {
             return
         }
         self.schema = schema
-        if status == .loading { return }
+        if status == .loading, !isSuspended { return }
+        if AppGroup.isDeploying {
+            suspend(hasAccess: hasAccess)
+            return
+        }
 
+        isSuspended = false
         set(.loading)
         let oldSession = session
         session = 0
         let stamp = state.deployStamp
+        loadingStamp = stamp
         let traditional = self.traditional
         loadGeneration += 1
         let gen = loadGeneration
@@ -107,7 +117,20 @@ final class KeyboardEngine {
     }
 
     /// Releases librime's userdb lock when the main app is about to deploy.
-    func suspendForDeploy() {
+    func suspendForDeploy(hasAccess: Bool) {
+        // A frozen keyboard gets this late, when the deployment is long over: keep going then.
+        guard AppGroup.isDeploying else { return }
+        switch status {
+        case .ready, .loading, .failed: suspend(hasAccess: hasAccess)
+        case .idle, .notDeployed, .noAccess: break
+        }
+    }
+
+    /// Closes librime and loads again once the app is done, whether or not its
+    /// `deployed` notification arrives (the deployment may fail or the app be stopped).
+    private func suspend(hasAccess: Bool) {
+        guard !isSuspended else { return }
+        isSuspended = true
         loadGeneration += 1
         let oldSession = session
         session = 0
@@ -118,11 +141,24 @@ final class KeyboardEngine {
             if oldSession != 0 { rime.destroySession(oldSession) }
             rime.shutDown()
         }
+        resumeTask?.cancel()
+        resumeTask = Task { [weak self] in
+            while AppGroup.isDeploying {
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { return }
+            }
+            guard let self, self.isSuspended else { return }
+            self.isSuspended = false
+            self.status = .idle
+            self.start(schema: self.schema, hasAccess: hasAccess)   // waits again if another deployment began
+        }
     }
 
     /// Reloads after the app deployed new data (settings, hot words…).
     func reload(hasAccess: Bool) {
-        if status == .loading {
+        if status == .ready, !isStale { return }
+        if status == .loading, !isSuspended {
+            if loadingStamp == EngineState.load().deployStamp { return }
             pendingReload = true
             pendingHasAccess = hasAccess
             return
@@ -141,6 +177,7 @@ final class KeyboardEngine {
         session = 0
         let schema = self.schema
         let stamp = loadedStamp
+        loadingStamp = stamp
         let traditional = self.traditional
         loadGeneration += 1
         let gen = loadGeneration

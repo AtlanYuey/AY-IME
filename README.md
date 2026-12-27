@@ -4,13 +4,13 @@
 
 - 引擎：[librime](https://github.com/rime/librime)（BSD-3）
 - 词库：[万象拼音](https://github.com/amzxyz/rime-wanxiang)（CC-BY-4.0）+ 每日热词
-- 字体：Windows 默认 HarmonyOS Sans SC，iOS 默认系统字体，均可导入替换
+- 字体：默认 [AtlanYuey Sans](https://github.com/AtlanYuey/AY-Fonts)，内置圆体 AtlanYuey Sans R，也可以换成系统字体或自己导入的字体
 
 ## 平台
 
 | 平台 | 技术 | 说明 |
 |---|---|---|
-| Windows 10 1903+ / 11 | C++20 · TSF · Direct2D/DirectWrite · DirectComposition · WebView2（设置窗口，Mica） | 候选窗圆角、柔和阴影、高亮动画，深浅色跟随系统，每块屏幕按各自缩放清晰显示 |
+| Windows 10 1903+ / 11 | C++20 · TSF · Direct2D/DirectWrite · DirectComposition · WebView2（设置窗口，亚克力） | 候选窗圆角、柔和阴影、高亮动画，深浅色跟随系统，每块屏幕按各自缩放清晰显示 |
 | iOS 17+ | Swift 6 · UIKit 键盘 · SwiftUI 设置 · iOS 26+ Liquid Glass | 26 键与九键，候选栏可展开 |
 
 ## 功能

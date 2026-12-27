@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -61,8 +62,7 @@ struct AppearanceView: View {
                 NavigationLink {
                     FontPickerView()
                 } label: {
-                    LabeledContent("字体", value: model.settings.appearance.fontFamily == "system"
-                                   ? "系统字体" : model.settings.appearance.fontFamily)
+                    LabeledContent("字体", value: FontRegistry.title(of: model.settings.appearance.fontFamily))
                 }
                 VStack(alignment: .leading) {
                     LabeledContent("字号", value: "\(Int(model.settings.appearance.fontSize)) pt")
@@ -116,7 +116,14 @@ struct FontPickerView: View {
         @Bindable var model = model
         List {
             Section {
-                fontRow(title: "系统字体", family: "system", subtitle: nil, font: .body)
+                ForEach(BuiltInFont.allCases) { item in
+                    fontRow(title: item.title, family: item.rawValue, subtitle: item.subtitle,
+                            font: Font(FontRegistry.font(family: item.rawValue, size: 17, weight: 400) as CTFont))
+                }
+                fontRow(title: FontRegistry.title(of: FontRegistry.osFamily), family: FontRegistry.osFamily,
+                        subtitle: nil, font: .body)
+            } header: {
+                Text("内置")
             }
 
             Section {

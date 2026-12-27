@@ -236,6 +236,16 @@ int wmain(int argc, wchar_t** argv) {
     Tap(VK_ESCAPE);
     Shot(L"after-escape");
 
+    // One tap of Shift switches 中/英, also right after an application shortcut.
+    Chord(VK_CONTROL, 'C');
+    Sleep(800);
+    Tap(VK_SHIFT);
+    Type("abc");
+    Shot(L"english-after-ctrl-c");
+    Chord(VK_CONTROL, 'C');
+    Sleep(800);
+    Tap(VK_SHIFT);
+
     Type("jintiantianqihenhao");
     Shot(L"typing-sentence");
     Tap(VK_SPACE);
@@ -270,7 +280,7 @@ int wmain(int argc, wchar_t** argv) {
     expect(L"我爱你");
     expect(L"2026 ");
     expect(L"shurufa");   // Enter commits the raw input
-    expect(L"今天天气很");
+    expect(L"abc今天天气很");   // English after the first Shift, Chinese again after the second
     // 。 and 好 deleted after the composition was emptied.
     if (text.size() < 5 || text.compare(text.size() - 5, 5, L"今天天气很") != 0) {
         std::printf("FAILED: a held Backspace did not go on to delete committed text\n");

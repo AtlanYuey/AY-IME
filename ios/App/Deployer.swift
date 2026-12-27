@@ -74,6 +74,7 @@ enum Deployer {
             let copied = try DataInstaller.installIfNeeded(state: &state)
             let hash = RimeConfigWriter.write(settings)
             // Ask any live keyboard extension to release librime's userdb lock first.
+            AppGroup.setDeploying(true)
             CrossProcessNotification.willDeploy.post()
             Thread.sleep(forTimeInterval: 0.15)
 
@@ -103,7 +104,9 @@ enum Deployer {
                 state.lastDeployError = "部署没有生成完整的方案文件，请查看日志"
             }
             state.save()
-            if ok { CrossProcessNotification.deployed.post() }
+            // Also after a failure: the keyboard closed librime and must reopen it.
+            AppGroup.setDeploying(false)
+            CrossProcessNotification.deployed.post()
             return Outcome(ok: ok, message: state.lastDeployError)
         } catch {
             RimeEngine.shared.shutDown()

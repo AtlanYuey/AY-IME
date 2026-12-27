@@ -771,7 +771,11 @@ void Server::DeployOnce(bool force) {
     const auto started = std::chrono::steady_clock::now();
     bool ok = rime_.Start(paths);
     if (!ok) log::Write(L"deploy: librime did not start (data " + dataDir_.wstring() + L")");
-    if (ok && running_) ok = rime_.Deploy(full);
+    if (ok && running_) {
+        ok = rime_.Deploy(full);
+        if (rime_.DeployHadErrors())
+            log::Write("deploy: some dictionaries did not compile (see the rime logs); typing goes on without them");
+    }
     log::Write(std::string("deploy: ") + (ok ? "ok" : "FAILED") + " in " +
                std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
                                    std::chrono::steady_clock::now() - started).count()) + " s");

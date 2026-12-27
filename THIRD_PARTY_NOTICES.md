@@ -16,13 +16,9 @@ AY-IME 在构建时下载并打包以下组件。它们不存放在本仓库中�
 | [spdlog](https://github.com/gabime/spdlog) | 日志 | MIT |
 | [万象拼音 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang) | 输入方案与词库 | CC-BY-4.0（署名：amzxyz） |
 | [万象语法模型 RIME-LMDG](https://github.com/amzxyz/RIME-LMDG)（wanxiang-lts-zh-hans.gram，Windows 端安装后从上游下载） | 整句排序 | 遵循上游仓库所附许可（署名：amzxyz） |
-| [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/design/resource/) | Windows 端默认字体 | HarmonyOS Sans Fonts License Agreement：允许随软件免费分发未修改的字体文件，须在软件中显著声明并保留许可文本 |
+| [AtlanYuey Sans / AtlanYuey Sans R](https://github.com/AtlanYuey/AY-Fonts) | 默认字体 | SIL OFL 1.1（许可全文随软件一起安装；基于 [Inter](https://github.com/rsms/inter) 与[思源黑体](https://github.com/adobe-fonts/source-han-sans)） |
 | [Monocypher](https://monocypher.org/) | 同步加密 | CC0-1.0 / BSD-2-Clause |
 
 ## 每日热词数据
 
 每日热词来自搜狗拼音公开的细胞词库，经脚本转换为 Rime 词典格式。词条版权归原权利人所有。
-
-## 声明
-
-本软件使用了 HarmonyOS Sans 字体。HarmonyOS Sans 版权归华为终端有限公司所有。

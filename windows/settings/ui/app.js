@@ -180,7 +180,15 @@ function renderFontSelect() {
     parent.append(o);
     return o;
   };
-  add(select, "system", bundledFont ? "HarmonyOS Sans（默认）" : "默认字体");
+  if (bundledFont) {
+    const g = document.createElement("optgroup");
+    g.label = "内置字体";
+    add(g, "system", "AtlanYuey Sans 黑体（默认）");
+    add(g, "rounded", "AtlanYuey Sans R 圆体");
+    select.append(g);
+  } else {
+    add(select, "system", "默认字体");
+  }
   if (userFonts.length) {
     const g = document.createElement("optgroup");
     g.label = "导入的字体";
@@ -282,9 +290,8 @@ function renderPreview() {
   box.style.setProperty("--c-accent-sub", lightAccent ? "rgba(17, 17, 19, 0.72)" : "rgba(255, 255, 255, 0.80)");
 
   const family = get("appearance.fontFamily");
-  box.style.fontFamily = family === "system"
-    ? '"HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif'
-    : `${cssQuote(family)}, "HarmonyOS Sans SC", sans-serif`;
+  const builtIn = { system: "AtlanYuey Sans SC", rounded: "AtlanYuey Sans R SC", os: "Microsoft YaHei UI" };
+  box.style.fontFamily = `${cssQuote(builtIn[family] || family)}, "AtlanYuey Sans SC", "Microsoft YaHei UI", sans-serif`;
   box.style.fontSize = `${size}px`;
   box.style.fontWeight = String(get("appearance.fontWeight"));
   $("#preview-pinyin").hidden = !get("windows.showPinyin");

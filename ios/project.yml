@@ -80,7 +80,13 @@ targets:
     platform: iOS
     sources:
       - path: Keyboard
+        excludes:
+          - "Fonts/**"
       - path: Shared
+      - path: Keyboard/Fonts   # shared with the app, see BuiltInFont
+        type: folder
+        buildPhase: resources
+        optional: true
     dependencies:
       - framework: Vendor/CRime.xcframework
         embed: false
@@ -113,12 +119,28 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
 
+  # Takes pictures of the app in the simulator (CI only).
+  AYIMEUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: AYIME
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atlanyuey.ayime.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: AYIME
+
 schemes:
   AYIME:
     build:
       targets:
         AYIME: all
         AYIMEKeyboard: all
+    test:
+      targets: [AYIMEUITests]
     run:
       config: Debug
     archive:

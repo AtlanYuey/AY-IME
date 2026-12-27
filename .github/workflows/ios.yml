@@ -7,26 +7,33 @@ on:
       - 'data/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS image (macos-26-intel when the ARM ones are out of capacity)
+        default: macos-26
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}
   cancel-in-progress: true
 
 env:
   LIBRIME_VERSION: '1.18.0'
 
 jobs:
-  librime:
-    name: librime xcframework
-    runs-on: macos-26
-    timeout-minutes: 90
+  # One job on purpose: macOS machines are scarce, so queue for one only once.
+  app:
+    name: App (unsigned IPA)
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Restore cached xcframework
+      - name: Restore librime for iOS
         id: cache
         uses: actions/cache@v6
         with:
@@ -35,48 +42,11 @@ jobs:
             ios/Vendor/CRime.version.txt
           key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
 
-      - name: Install build tools
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: command -v ninja >/dev/null || brew install ninja
-
       - name: Build librime for iOS
         if: steps.cache.outputs.cache-hit != 'true'
-        run: bash ios/scripts/build-librime.sh
-
-      - name: Package
         run: |
-          cd ios/Vendor
-          ditto -c -k --keepParent CRime.xcframework CRime.xcframework.zip
-          cat CRime.version.txt
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: CRime.xcframework
-          path: |
-            ios/Vendor/CRime.xcframework.zip
-            ios/Vendor/CRime.version.txt
-          retention-days: 14
-
-  app:
-    name: App (unsigned IPA)
-    needs: librime
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v7
-        with:
-          name: CRime.xcframework
-          path: ios/Vendor
-
-      - name: Unpack librime
-        run: |
-          cd ios/Vendor
-          ditto -x -k CRime.xcframework.zip .
-          ls CRime.xcframework
+          command -v ninja >/dev/null || brew install ninja
+          bash ios/scripts/build-librime.sh
 
       - name: Bundle Rime data
         run: bash ios/scripts/prepare-data.sh
@@ -113,4 +83,74 @@ jobs:
         with:
           name: AYIME-unsigned-ipa
           path: ios/AYIME-unsigned.ipa
+          retention-days: 14
+
+  # Pictures of the app and the keyboard in the simulator. Never holds up the IPA.
+  screens:
+    name: Screens (simulator)
+    needs: app
+    runs-on: macos-26
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ios/Vendor/CRime.xcframework
+            ios/Vendor/CRime.version.txt
+          key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
+          fail-on-cache-miss: true
+
+      - name: Prepare
+        run: |
+          bash ios/scripts/prepare-data.sh
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          cd ios
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          found = [d for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"].startswith("iPhone")]
+          print(next((d for d in found if "Pro" in d["name"]), found[0])["udid"])')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcrun simctl boot "$udid"
+          xcodebuild -project AYIME.xcodeproj -scheme AYIME -configuration Debug \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build-sim ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            build-for-testing 2>&1 | grep -E 'error:|\*\* ' | head -60
+
+      - name: Turn the keyboard on
+        run: |
+          xcrun simctl bootstatus "$UDID"
+          app=$(find ios/build-sim/Build/Products -name AYIME.app -maxdepth 2 | head -1)
+          xcrun simctl install "$UDID" "$app"
+          xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array \
+            com.atlanyuey.ayime.keyboard 'en_US@sw=QWERTY;hw=Automatic'
+          tcc="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
+          sqlite3 "$tcc" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
+            VALUES ('kTCCServiceKeyboardNetwork', 'com.atlanyuey.ayime.keyboard', 0, 2, 2, 1, 0);" || true
+
+      - name: Walk through the app
+        run: |
+          mkdir -p shots
+          cd ios
+          TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
+            test-without-building 2>&1 | grep -E 'error:|KEYS:|VALUE:|NO KEY|Test Case|\*\* ' || true
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact \
+            --predicate 'process == "AYIMEKeyboard" OR process == "AYIME"' > ../shots/log.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-screens
+          path: shots
           retention-days: 14

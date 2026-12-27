@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <fstream>
 #include <thread>
 #include <vector>
 
@@ -835,8 +836,22 @@ bool Server::WhileNobodyTypes(const std::function<bool()>& work) {
     }
 }
 
+// Reads files that were just compiled once, so that Windows has them in memory and the virus scanner
+// is done with them. Opening them takes seconds otherwise on slow machines, and keys wait for that.
+static void ReadAhead(const fs::path& folder) {
+    std::error_code ec;
+    std::vector<char> buffer(1 << 20);
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code type;
+        if (!it->is_regular_file(type)) continue;
+        std::ifstream file(it->path(), std::ios::binary);
+        while (file.read(buffer.data(), std::streamsize(buffer.size())) || file.gcount() > 0) {}
+    }
+}
+
 // Opens the engine on the compiled data in `staging`, closing it first if it is open.
 bool Server::OpenEngine(const fs::path& staging, bool keepGrammarModel) {
+    if (rime_.IsStarted()) ReadAhead(staging);
     return WhileNobodyTypes([&] {
         const ULONGLONG started = GetTickCount64();
         rime_.Stop();

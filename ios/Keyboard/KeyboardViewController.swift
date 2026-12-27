@@ -53,6 +53,7 @@ final class KeyboardViewController: UIInputViewController {
     private var mirror = TextMirror()
     private var selection: TextSelection? { didSet { selectionChanged(from: oldValue) } }
     private var caretTask: Task<Void, Never>?
+    private var waitingSteps = 0
 
     private var isSecureField: Bool { textDocumentProxy.isSecureTextEntry == true }
     private var isT9: Bool { layoutKind == .t9 && chinese && !isSecureField && page == .letters }
@@ -656,16 +657,25 @@ final class KeyboardViewController: UIInputViewController {
             for _ in 0..<abs(steps) { sendToRime(code) }
             return
         }
+        if caretTask != nil, selection != nil {   // still finding out what the last press passed
+            waitingSteps += steps
+            return
+        }
         let left = abs(steps) - moveCaret { _ in steps }
         guard left > 0 else { return }
         // Beyond what the app told: it may have more text, for example another paragraph.
         if selection == nil {
             adjustCursor(utf16Offset: steps < 0 ? -left : left)
             mirror.movedBlindly(now: CACurrentMediaTime())
-        } else if caretTask == nil {
+        } else {
+            waitingSteps = 0
             caretTask = Task { [weak self] in
                 await self?.stepBeyond(left: steps < 0)
-                if !Task.isCancelled { self?.caretTask = nil }
+                guard let self, !Task.isCancelled else { return }
+                self.caretTask = nil
+                let more = self.waitingSteps
+                self.waitingSteps = 0
+                self.moveCursorHorizontal(steps: more)
             }
         }
     }
@@ -695,8 +705,8 @@ final class KeyboardViewController: UIInputViewController {
         textDocumentProxy.adjustTextPosition(byCharacterOffset: utf16Offset)
     }
 
-    /// One step over text that the app has not told about, and the character found there, or false
-    /// at the end of the text. Waits for the app, which tells only after the caret has moved.
+    /// One step over text that the app has not told about; false at the end of the text. Waits for
+    /// the app, which tells only after the caret has moved.
     @discardableResult
     private func stepBeyond(left: Bool) async -> Bool {
         let context = { [textDocumentProxy] in
@@ -707,6 +717,9 @@ final class KeyboardViewController: UIInputViewController {
             if Task.isCancelled { return false }
         }
         let old = context()
+        // On an empty line of an app that tells about one line only, a step could go unnoticed,
+        // and then the wrong text would be cut.
+        if selection != nil, old == ["", ""] { return false }
         adjustCursor(utf16Offset: left ? -1 : 1)
         for _ in 0..<12 {
             try? await Task.sleep(for: .milliseconds(30))
@@ -715,7 +728,8 @@ final class KeyboardViewController: UIInputViewController {
             guard new != old else { continue }
             mirror.reset()
             mirror.sync(before: new[0], after: new[1], now: CACurrentMediaTime())
-            if let passed = left ? mirror.after.first : mirror.before.last { selection?.moved(over: [passed], left: left) }
+            // Nothing on that side: the app tells about one line only, and this was the line break.
+            selection?.moved(over: [(left ? mirror.after.first : mirror.before.last) ?? "\n"], left: left)
             return true
         }
         return false
@@ -725,10 +739,14 @@ final class KeyboardViewController: UIInputViewController {
     private func moveToEdge(left: Bool) {
         caretTask?.cancel()
         caretTask = Task { [weak self] in
+            var tries = 3   // several empty lines look the same as the end
             for _ in 0..<500 {
                 guard let self, !Task.isCancelled else { return }
                 if self.moveCaret({ left ? -$0.before.count : $0.after.count }) == 0,
-                   await !self.stepBeyond(left: left) { break }
+                   await !self.stepBeyond(left: left) {
+                    tries -= 1
+                    if tries == 0 || self.selection != nil { break }
+                }
                 try? await Task.sleep(for: .milliseconds(30))
             }
             if !Task.isCancelled { self?.caretTask = nil }

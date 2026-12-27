@@ -393,6 +393,14 @@ function deviceRow(d) {
   $(".title", row).textContent = d.name || "iPhone";
   if (recent) $(".detail", row).innerHTML = `<span class="online"></span>刚刚连接过`;
   else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "尚未连接";
+  if (get("sync.dictionary")) {
+    const backup = document.createElement("div");
+    backup.className = "detail";
+    backup.textContent = d.dictTime
+      ? `已备份它的 ${d.dictWords.toLocaleString("zh-CN")} 个词 · ${relativeTime(d.dictTime)}`
+      : "词库还没有备份，下次打开它的键盘时自动进行";
+    $(".text", row).append(backup);
+  }
   const button = $("button", row);
   if (armedRemoveId === d.id) {
     button.textContent = "确认移除";
@@ -425,6 +433,8 @@ function renderSync() {
     else detail = st.addresses && st.addresses.length ? `已开启 · ${st.name}` : "已开启，但电脑没有连接到局域网";
   }
   $("#sync-detail").textContent = detail;
+
+  $("#sync-words").textContent = st && st.words ? `这台电脑有 ${st.words.toLocaleString("zh-CN")} 个词。` : "";
 
   const list = $("#sync-devices");
   const add = $("#sync-add");

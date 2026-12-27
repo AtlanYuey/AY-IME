@@ -201,6 +201,22 @@ void Server::SetTranslate(bool on, Client* c, proto::Response* r) {
     PostMessageW(hwnd_, WM_APP_MODETIP, on ? 2 : globalAscii_ ? 1 : 0, 0);
 }
 
+// Windows keeps combinations with Alt from the input method in many applications (Chromium
+// among them), so the shortcut is registered with the system, but only while somebody types
+// with this input method. Where another program owns it, the text service may still see it.
+void Server::UpdateShortcut() {
+    bool wanted;
+    {
+        std::lock_guard lock(mutex_);
+        wanted = active_ != 0 && settings_.translateShortcut;
+    }
+    if (wanted == shortcutWanted_) return;
+    shortcutWanted_ = wanted;
+    if (!wanted) UnregisterHotKey(hwnd_, kTranslateHotkey);
+    else if (!RegisterHotKey(hwnd_, kTranslateHotkey, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'T'))
+        log::Write("Ctrl+Alt+T belongs to another program");
+}
+
 // ---------------------------------------------------------------- paired devices
 
 std::string Server::AiSync(const json::Value& remote) {

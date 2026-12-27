@@ -1098,6 +1098,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch (msg) {
         case WM_APP_STATE: {
+            UpdateShortcut();
             CandidateState st;
             RECT caret;
             {
@@ -1150,6 +1151,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             candidates_.ApplySettings(s);
+            UpdateShortcut();
             UpdateTrayIcon();
             ApplySync(s);
             if (RenderRimeConfig(s).hash != EngineState::Load().deployedConfigHash) StartDeploy(kCheck);
@@ -1250,6 +1252,9 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 StartHotwordUpdate(false);
                 StartGrammarDownload();   // retries an interrupted download
             }
+            return 0;
+        case WM_HOTKEY:
+            if (wp == kTranslateHotkey) SendMessageW(hwnd_, WM_COMMAND, kMenuTranslate, 0);
             return 0;
         case WM_APP_TRAY:
             if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) ShowTrayMenu();

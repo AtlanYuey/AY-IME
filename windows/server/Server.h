@@ -79,6 +79,8 @@ private:
     void Decorate(Client& c, proto::Response& r, bool withReady = true);
     TranslationCard Card(const Client& c);
     void SetTranslate(bool on, Client* c, proto::Response* r);
+    static constexpr int kTranslateHotkey = 1;
+    void UpdateShortcut();     // UI thread; takes mutex_
     void OnTranslateTimer();   // UI thread; takes mutex_
 
     // Settings app control channel
@@ -148,6 +150,7 @@ private:
     bool globalAscii_ = false;         // 中/英 is shared by all applications
     bool globalTraditional_ = false;   // 简/繁 is shared by all applications
     bool translate_ = false;           // AI translation while typing, too
+    bool shortcutWanted_ = false;   // UI thread: Ctrl+Alt+T is ours while somebody types with us
 
     std::mutex uiMutex_;  // pending state for the UI thread
     CandidateState pendingState_;

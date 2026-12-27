@@ -134,6 +134,16 @@ struct DictFile: Codable, Sendable {
     var name: String
     var data: Data
 
+    /// Personal words in the snapshot ("code \tword\tc=<commits> d=… t=…"); removed ones have c <= 0.
+    var wordCount: Int {
+        let mark = Data("\tc=".utf8)
+        return data.split(separator: UInt8(ascii: "\n")).reduce(0) { count, line in
+            guard line.first != UInt8(ascii: "#"), let r = line.range(of: mark), r.upperBound < line.endIndex,
+                  (UInt8(ascii: "1")...UInt8(ascii: "9")).contains(line[r.upperBound]) else { return count }
+            return count + 1
+        }
+    }
+
     static func isValidName(_ name: String) -> Bool {
         name.hasSuffix(".userdb.txt") && !name.hasPrefix(".") && name.count <= 128
             && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
@@ -213,6 +223,8 @@ struct SyncState: Codable, Equatable, Sendable {
     var lastClipSeq: Double = 0        // newest computer clipboard item already offered
     var lastDictSync: Double = 0
     var lastDictError: String?
+    var ownWords: Int?                 // personal words at the last merge: here …
+    var computerWords: Int?            // … and on the computer
     var dictSyncRequested = false      // the app asked the keyboard to sync on its next appearance
     /// Only used when the keychain is not available (e.g. a build without the keychain entitlement).
     var fallbackKey: Data?
@@ -273,6 +285,8 @@ enum SyncStore {
             $0.lastClipSeq = 0
             $0.lastDictSync = 0
             $0.lastDictError = nil
+            $0.ownWords = nil
+            $0.computerWords = nil
             $0.dictSyncRequested = false
         }
     }

@@ -27,7 +27,7 @@ struct SyncView: View {
                     Toggle("局域网同步", isOn: $bindable.settings.sync.enabled)
                     Toggle("剪贴板", isOn: $bindable.settings.sync.clipboard)
                         .disabled(!sync.enabled)
-                    Toggle("用户词库", isOn: $bindable.settings.sync.dictionary)
+                    Toggle("个人词库", isOn: $bindable.settings.sync.dictionary)
                         .disabled(!sync.enabled)
                     Toggle("AI 翻译设置", isOn: $bindable.settings.sync.ai)
                         .disabled(!sync.enabled)
@@ -49,20 +49,22 @@ struct SyncView: View {
 
                 if sync.enabled && sync.dictionary {
                     Section {
-                        LabeledContent("上次合并", value: lastMerge)
+                        LabeledContent("上次互相备份", value: lastMerge)
+                        if let own = model.syncState.ownWords { LabeledContent("这台设备", value: "\(own) 个词") }
+                        if let words = model.syncState.computerWords { LabeledContent(computer.name, value: "\(words) 个词") }
                         if let error = model.syncState.lastDictError {
                             Label(error, systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote)
                                 .foregroundStyle(.orange)
                         }
-                        Button(model.syncState.dictSyncRequested ? "已安排，下次打开键盘时合并" : "尽快合并词库") {
+                        Button(model.syncState.dictSyncRequested ? "已安排，下次打开键盘时进行" : "尽快备份一次") {
                             model.requestDictionarySync()
                         }
                         .disabled(model.syncState.dictSyncRequested)
                     } header: {
-                        Text("用户词库")
+                        Text("个人词库")
                     } footer: {
-                        Text("自造词和词频在键盘里合并，避免打断正在输入的内容。打开键盘时，每 30 分钟会自动和电脑合并一次。")
+                        Text("自造词和常用词在每台设备上都存一份，互相合并、不会覆盖。打开键盘时，每 30 分钟自动进行一次。换手机或重装后，与电脑配对一次就能找回。")
                     }
                 }
 
@@ -89,7 +91,7 @@ struct SyncView: View {
 
     private var lastMerge: String {
         let time = model.syncState.lastDictSync
-        guard time > 0 else { return "尚未合并" }
+        guard time > 0 else { return "尚未进行" }
         return Date(timeIntervalSince1970: time).formatted(.relative(presentation: .named))
     }
 }

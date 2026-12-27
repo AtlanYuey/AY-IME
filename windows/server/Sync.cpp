@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <iterator>
 #include <cstring>
+#include <string_view>
 #include <fstream>
 #include <sstream>
 
@@ -81,6 +82,20 @@ bool ValidDictFileName(const std::string& s) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
                c == '.';
     });
+}
+
+// Personal words in a snapshot: "code \tword\tc=<commits> d=… t=…"; removed ones have c <= 0.
+double CountWords(const char* data, size_t size) {
+    double words = 0;
+    for (size_t at = 0; at < size;) {
+        const char* end = static_cast<const char*>(std::memchr(data + at, '\n', size - at));
+        const std::string_view line(data + at, end ? size_t(end - data) - at : size - at);
+        at += line.size() + 1;
+        const size_t commits = line.empty() || line[0] == '#' ? std::string_view::npos : line.find("\tc=");
+        if (commits != std::string_view::npos && commits + 3 < line.size() && line[commits + 3] >= '1' && line[commits + 3] <= '9')
+            ++words;
+    }
+    return words;
 }
 
 // Device names come from the other side: keep them short and printable.
@@ -371,6 +386,7 @@ void SyncService::Load() {
     const fs::path file = Settings::Directory() / L"sync" / L"devices.json";
     if (json::Parse(ReadTextFile(file), root)) {
         if (auto v = root.get("pcId")) pcId_ = v->asString("");
+        if (auto v = root.get("words")) ownWords_ = v->asNumber(0);
         if (auto list = root.get("devices"); list && list->type == json::Value::Type::Array) {
             for (const auto& item : list->array) {
                 Device d;
@@ -378,6 +394,8 @@ void SyncService::Load() {
                 if (auto v = item.get("name")) d.name = v->asString("");
                 if (auto v = item.get("installation")) d.installation = v->asString("");
                 if (auto v = item.get("lastSeen")) d.lastSeen = v->asNumber(0);
+                if (auto v = item.get("dictTime")) d.dictTime = v->asNumber(0);
+                if (auto v = item.get("dictWords")) d.dictWords = v->asNumber(0);
                 Bytes blob;
                 if (auto v = item.get("key"); v && crypto::FromBase64(v->asString(""), blob)) crypto::Unprotect(blob, d.key);
                 if (ValidId(d.id) && d.key.size() == crypto::kKeySize) devices_.push_back(std::move(d));
@@ -391,7 +409,7 @@ void SyncService::Load() {
 }
 
 void SyncService::Save() {
-    std::string out = "{\n  \"pcId\": " + json::Quote(pcId_) + ",\n  \"devices\": [";
+    std::string out = "{\n  \"pcId\": " + json::Quote(pcId_) + ",\n  \"words\": " + Num(ownWords_) + ",\n  \"devices\": [";
     bool first = true;
     for (const auto& d : devices_) {
         Bytes blob;
@@ -400,6 +418,7 @@ void SyncService::Save() {
         first = false;
         out += "    {\"id\": " + json::Quote(d.id) + ", \"name\": " + json::Quote(d.name) +
                ", \"installation\": " + json::Quote(d.installation) + ", \"lastSeen\": " + Num(d.lastSeen) +
+               ", \"dictTime\": " + Num(d.dictTime) + ", \"dictWords\": " + Num(d.dictWords) +
                ", \"key\": " + json::Quote(crypto::Base64(blob)) + "}";
     }
     out += first ? "]\n}\n" : "\n  ]\n}\n";
@@ -798,6 +817,7 @@ std::string SyncService::HandleDictGet() {
 
     std::string files;
     size_t count = 0;
+    double words = 0;
     uintmax_t totalBytes = 0;
     std::error_code ec;
     const fs::path dir = host_.RimeUserDir() / L"sync" / Utf8ToWide(installation);
@@ -815,10 +835,16 @@ std::string SyncService::HandleDictGet() {
         if (in.bad()) continue;
         const std::string data = ss.str();
         totalBytes += data.size();
+        words += CountWords(data.data(), data.size());
         ++count;
         files += (files.empty() ? "" : ",");
         files += "{\"name\":" + json::Quote(name) + ",\"data\":\"" +
                  crypto::Base64(reinterpret_cast<const uint8_t*>(data.data()), data.size()) + "\"}";
+    }
+    {
+        std::lock_guard lock(mutex_);
+        ownWords_ = words;
+        Save();
     }
     return "{\"ok\":true,\"installation\":" + json::Quote(installation) + ",\"files\":[" + files + "]}";
 }
@@ -853,10 +879,16 @@ std::string SyncService::HandleDictPut(Session& session, const std::string& inst
             return Error("io");
         }
     }
+    double words = 0;
+    for (const auto& file : files) words += CountWords(reinterpret_cast<const char*>(file.second.data()), file.second.size());
     {
         std::lock_guard lock(mutex_);
-        for (auto& d : devices_)
-            if (d.id == session.deviceId) d.installation = installation;
+        for (auto& d : devices_) {
+            if (d.id != session.deviceId) continue;
+            d.installation = installation;
+            d.dictTime = Now();
+            d.dictWords = words;
+        }
         Save();
     }
     host_.RequestUserSync();
@@ -881,7 +913,8 @@ std::string SyncService::StatusJson() {
     std::string devices;
     for (const auto& d : devices_) {
         devices += (devices.empty() ? "" : ",");
-        devices += "{\"id\":" + json::Quote(d.id) + ",\"name\":" + json::Quote(d.name) + ",\"lastSeen\":" + Num(d.lastSeen) + "}";
+        devices += "{\"id\":" + json::Quote(d.id) + ",\"name\":" + json::Quote(d.name) + ",\"lastSeen\":" + Num(d.lastSeen) +
+                   ",\"dictTime\":" + Num(d.dictTime) + ",\"dictWords\":" + Num(d.dictWords) + "}";
     }
     std::string addresses;
     for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + json::Quote(a);
@@ -897,7 +930,7 @@ std::string SyncService::StatusJson() {
 
     return std::string("{\"ok\":true,\"enabled\":") + (options_.enabled ? "true" : "false") +
            ",\"listening\":" + (listener_ != kNoSocket ? "true" : "false") + ",\"port\":" + Num(port_) +
-           ",\"name\":" + json::Quote(pcName_) + ",\"addresses\":[" + addresses + "],\"devices\":[" + devices +
+           ",\"name\":" + json::Quote(pcName_) + ",\"addresses\":[" + addresses + "],\"words\":" + Num(ownWords_) + ",\"devices\":[" + devices +
            "],\"pairing\":" + pairing + "}";
 }
 

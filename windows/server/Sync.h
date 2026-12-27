@@ -75,6 +75,8 @@ private:
         crypto::Bytes key;
         std::string installation;   // Rime installation id of the device
         double lastSeen = 0;
+        double dictTime = 0;        // when its personal words last arrived here
+        double dictWords = 0;
     };
     struct Pairing {
         crypto::Bytes secret;
@@ -124,6 +126,7 @@ private:
     std::string pcId_;
     std::string pcName_;
     std::vector<Device> devices_;
+    double ownWords_ = 0;        // personal words in the last snapshot of this computer
     Pairing pairing_;
     std::deque<Clip> clips_;
     uint64_t clipSeq_ = 0;

@@ -161,14 +161,16 @@ final class KeyboardSync {
             let response = try await conn.request(SyncRequest(op: "dict.get"), timeout: 100)
             guard let installation = response.installation else { throw SyncError.protocolError }
             let incoming = response.files ?? []
-            try await Task.detached(priority: .utility) {
+            let computerWords = try await Task.detached(priority: .utility) {
                 try RimeSyncFiles.store(incoming, installation: installation)
+                return incoming.reduce(0) { $0 + $1.wordCount }
             }.value
             // 2. Merge it here; librime also exports our own snapshot.
             guard let merge = mergeDictionary, await merge() else { throw SyncError.server("merge") }
             // 3. Send ours back (reconnecting if the idle connection closed during merge).
-            let outgoing: (id: String?, files: [DictFile]) = await Task.detached(priority: .utility) {
-                (RimeSyncFiles.installationID(), RimeSyncFiles.ownSnapshots())
+            let outgoing: (id: String?, files: [DictFile], words: Int) = await Task.detached(priority: .utility) {
+                let files = RimeSyncFiles.ownSnapshots()
+                return (RimeSyncFiles.installationID(), files, files.reduce(0) { $0 + $1.wordCount })
             }.value
             guard let mine = outgoing.id else { throw SyncError.server("engine") }
             if !outgoing.files.isEmpty {
@@ -185,6 +187,8 @@ final class KeyboardSync {
             SyncStore.update {
                 $0.lastDictSync = time
                 $0.lastDictError = nil
+                $0.ownWords = outgoing.words
+                $0.computerWords = computerWords
                 $0.dictSyncRequested = false
             }
         } catch {

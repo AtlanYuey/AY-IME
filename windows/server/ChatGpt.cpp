@@ -456,11 +456,11 @@ std::string ChatGpt::Models() {
         };
         if (!has(account_.model)) {
             // A short translation does not need the largest model: a small one answers faster.
-            const auto small = std::find_if(list.array.begin(), list.array.end(), [](const json::Value& m) {
+            const auto lighter = std::find_if(list.array.begin(), list.array.end(), [](const json::Value& m) {
                 const std::string id = json::Text(m, "id");
                 return id.find("mini") != std::string::npos || id.find("nano") != std::string::npos;
             });
-            account_.model = json::Text(small != list.array.end() ? *small : list.array.front(), "id");
+            account_.model = json::Text(lighter != list.array.end() ? *lighter : list.array.front(), "id");
             Save();
         }
         out.object["model"] = json::Str(account_.model);

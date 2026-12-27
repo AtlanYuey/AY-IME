@@ -120,7 +120,7 @@ struct AYSettings: Codable, Equatable, Sendable {
     func sanitized() -> AYSettings {
         var s = self
         s.appearance.fontSize = min(max(s.appearance.fontSize, 14), 30)
-        s.appearance.fontWeight = min(max(s.appearance.fontWeight / 100 * 100, 100), 900)
+        s.appearance.fontWeight = min(max(s.appearance.fontWeight, 100), 900)
         s.appearance.candidateCount = min(max(s.appearance.candidateCount, 3), 9)
         s.keyboard.heightScale = min(max(s.keyboard.heightScale, 0.85), 1.25)
         return s

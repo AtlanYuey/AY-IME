@@ -28,8 +28,8 @@ final class RimeEngine: @unchecked Sendable {
     static let shared = RimeEngine()
 
     private let api: UnsafeMutablePointer<RimeApi>
-    private var cStrings: [UnsafeMutablePointer<CChar>] = []
-    private var savedTraits: RimeTraits?
+    private var cStrings: [String: UnsafeMutablePointer<CChar>] = [:]
+    private var appName = "app"
     private(set) var isSetUp = false
     private(set) var isInitialized = false
 
@@ -37,21 +37,22 @@ final class RimeEngine: @unchecked Sendable {
         api = rime_get_api()
     }
 
-    deinit { cStrings.forEach { free($0) } }
+    deinit { cStrings.values.forEach { free($0) } }
 
     private func keep(_ s: String) -> UnsafePointer<CChar> {
+        if let known = cStrings[s] { return UnsafePointer(known) }
         let p = strdup(s)!
-        cStrings.append(p)
+        cStrings[s] = p
         return UnsafePointer(p)
     }
 
-    private func makeTraits(appName: String, logLevel: Int32) -> RimeTraits {
+    private func makeTraits(build: URL, logLevel: Int32 = 2) -> RimeTraits {
         var traits = RimeTraits()
         traits.data_size = Int32(MemoryLayout<RimeTraits>.size - MemoryLayout<Int32>.size)
         traits.shared_data_dir = keep(AppGroup.rimeSharedDir.path)
         traits.user_data_dir = keep(AppGroup.rimeUserDir.path)
         traits.prebuilt_data_dir = keep(AppGroup.rimeSharedDir.appendingPathComponent("build").path)
-        traits.staging_dir = keep(AppGroup.rimeUserDir.appendingPathComponent("build").path)
+        traits.staging_dir = keep(build.path)
         traits.log_dir = keep(AppGroup.logsDir.path)
         traits.distribution_name = keep("AY-IME")
         traits.distribution_code_name = keep("ayime")
@@ -62,38 +63,36 @@ final class RimeEngine: @unchecked Sendable {
     }
 
     /// Prepares librime. Safe to call more than once.
-    func setUp(appName: String, logLevel: Int32 = 2) {
+    func setUp(appName: String) {
         guard !isSetUp else { return }
         AppGroup.ensureDirectories()
-        var traits = makeTraits(appName: appName, logLevel: logLevel)
-        savedTraits = traits
+        self.appName = appName
+        var traits = makeTraits(build: EngineState.load().buildDir)
         api.pointee.setup!(&traits)
         isSetUp = true
     }
 
-    /// Loads compiled data without deploying (keyboard).
-    func initialize() {
+    /// Opens the compiled data in `build` (keyboard). Nothing is compiled here.
+    func initialize(build: URL) {
         guard isSetUp, !isInitialized else { return }
-        if var traits = savedTraits {
-            api.pointee.initialize!(&traits)
-        } else {
-            api.pointee.initialize!(nil)
-        }
+        var traits = makeTraits(build: build)
+        api.pointee.initialize!(&traits)
+        // Dictionary sync runs as deployer tasks, which come with these modules.
+        api.pointee.deployer_initialize!(&traits)
         isInitialized = true
     }
 
-    /// Compiles schemes and dictionaries (app only). Blocks until done.
+    /// Compiles schemes and dictionaries into `build` (app only). Blocks until done. The keyboard
+    /// goes on with another folder meanwhile, and no user dictionary is opened here.
     @discardableResult
-    func deploy(fullCheck: Bool) -> Bool {
-        guard isSetUp else { return false }
-        if !isInitialized {
-            initialize()
-        }
-        let started = api.pointee.start_maintenance!(fullCheck ? 1 : 0)
-        if started != 0 {
-            api.pointee.join_maintenance_thread!()
-        }
-        return true
+    func compile(into build: URL) -> Bool {
+        guard isSetUp, !isInitialized else { return false }
+        var traits = makeTraits(build: build)
+        api.pointee.deployer_initialize!(&traits)
+        _ = api.pointee.run_task!("installation_update")
+        let ok = api.pointee.run_task!("workspace_update") != 0
+        api.pointee.finalize!()
+        return ok
     }
 
     /// librime's sync_user_data: merges the snapshots in `<user>/sync`, exports our own,

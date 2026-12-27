@@ -105,8 +105,8 @@ struct DeployStatusRow: View {
             HStack(spacing: 12) {
                 ProgressView()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("正在部署词库…")
-                    Text("首次部署可能需要一分钟，请保持 App 打开")
+                    Text(model.engineState.deployStamp > 0 ? "正在后台更新词库…" : "正在准备词库…")
+                    Text(model.engineState.deployStamp > 0 ? "可以照常打字，完成后自动生效" : "第一次大约需要一分钟，请保持 App 打开")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -114,7 +114,7 @@ struct DeployStatusRow: View {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("部署失败")
+                    Text("词库没有编译成功")
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()

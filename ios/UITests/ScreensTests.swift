@@ -53,10 +53,10 @@ final class ScreensTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
 
         // The first deployment compiles every dictionary.
-        let deploying = app.staticTexts["正在部署词库…"]
+        let deploying = app.staticTexts["正在准备词库…"]
         let limit = Date().addingTimeInterval(240)
         while deploying.exists, Date() < limit { pause(2) }
-        XCTAssertFalse(app.staticTexts["部署失败"].exists, "deployment failed")
+        XCTAssertFalse(app.staticTexts["词库没有编译成功"].exists, "deployment failed")
         save("deployed")
     }
 
@@ -64,7 +64,7 @@ final class ScreensTests: XCTestCase {
         continueAfterFailure = true
         let app = XCUIApplication()
         app.launch()
-        let deploying = app.staticTexts["正在部署词库…"]
+        let deploying = app.staticTexts["正在准备词库…"]
         pause(2)
         let limit = Date().addingTimeInterval(240)
         while deploying.exists, Date() < limit { pause(2) }
@@ -91,7 +91,7 @@ final class ScreensTests: XCTestCase {
         pause(1)
         print("VALUE:", String(describing: field.value))
 
-        // A changed setting redeploys while the keyboard is alive: it must come back afterwards.
+        // A changed setting compiles in the background; the keyboard must type on and pick it up.
         app.swipeDown()
         app.swipeDown()
         app.staticTexts["输入"].firstMatch.tap()
@@ -104,13 +104,14 @@ final class ScreensTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         pause(3)
         let again = Date().addingTimeInterval(120)
-        while deploying.exists, Date() < again { pause(1) }
+        let updating = app.staticTexts["正在后台更新词库…"]
+        while updating.exists, Date() < again { pause(1) }
         app.swipeUp()
         field.tap()
         pause(4)
         type("shijie", in: app)
         pause(1)
-        save("typed-after-redeploy")
+        save("typed-after-change")
         app.keys["空格"].firstMatch.tap()
         pause(1)
         print("VALUE:", String(describing: field.value))

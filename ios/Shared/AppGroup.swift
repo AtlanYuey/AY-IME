@@ -46,27 +46,6 @@ enum AppGroup {
         }
     }
 
-    // MARK: deploy marker
-
-    private static var deployMarkerURL: URL { root.appendingPathComponent("deploying") }
-
-    /// The app marks the time during which it compiles dictionaries; the keyboard keeps
-    /// librime closed meanwhile (see KeyboardEngine).
-    static func setDeploying(_ on: Bool) {
-        if on {
-            try? Data().write(to: deployMarkerURL, options: .atomic)
-        } else {
-            try? FileManager.default.removeItem(at: deployMarkerURL)
-        }
-    }
-
-    /// A marker older than 90 s was left behind by an app that was stopped halfway.
-    static var isDeploying: Bool {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: deployMarkerURL.path),
-              let date = attributes[.modificationDate] as? Date else { return false }
-        return abs(date.timeIntervalSinceNow) < 90
-    }
-
     /// Keeps librime's glog folder bounded so old logs do not accumulate on device.
     static func pruneLogs(maxFiles: Int = 20, maxTotalBytes: Int = 5 * 1024 * 1024) {
         let fm = FileManager.default
@@ -107,7 +86,6 @@ enum AppGroup {
 /// Darwin notifications used to tell the other process that something changed.
 enum CrossProcessNotification: String, Hashable, Sendable {
     case settingsChanged = "com.atlanyuey.ayime.settings-changed"
-    case willDeploy = "com.atlanyuey.ayime.will-deploy"
     case deployed = "com.atlanyuey.ayime.deployed"
 
     func post() {
@@ -125,6 +103,16 @@ struct EngineState: Codable, Equatable, Sendable {
     var hotwordsVersion: String = ""    // installed hot-word dictionary version
     var hotwordsCheckedAt: Double = 0
     var lastDeployError: String?
+    private var build: String?          // folder with the compiled data in use; nil: "build"
+
+    var buildDir: URL { AppGroup.rimeUserDir.appendingPathComponent(build ?? "build", isDirectory: true) }
+
+    /// The folder that is not in use: the app compiles there while the keyboard types on.
+    var otherBuildDir: URL {
+        AppGroup.rimeUserDir.appendingPathComponent(build == "build-b" ? "build" : "build-b", isDirectory: true)
+    }
+
+    mutating func use(_ dir: URL) { build = dir.lastPathComponent }
 
     static func load() -> EngineState {
         guard let data = try? Data(contentsOf: AppGroup.stateURL),

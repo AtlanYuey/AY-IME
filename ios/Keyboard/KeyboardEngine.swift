@@ -18,17 +18,15 @@ final class KeyboardEngine {
     private static let rimeQueue = DispatchQueue(label: "com.atlanyuey.ayime.rime", qos: .userInitiated)
 
     private(set) var status: Status = .idle
-    /// True while a dictionary merge runs; keys typed meanwhile are queued like during loading.
-    private(set) var isSyncing = false
+    /// True while the engine is closed for a moment: it switches to newly compiled data or merges
+    /// dictionaries. Keys typed meanwhile are queued like during loading, but nothing is shown.
+    private(set) var isSwitching = false
     private(set) var schema = ""
     /// 繁体输出: the schema's s2t option, applied to every new session.
     private(set) var traditional = false
     private var session: RimeSessionId = 0
     private var loadedStamp: Double = 0
     private var loadingStamp: Double = 0
-    /// librime is closed because the app is deploying: `.loading` is shown, but nothing loads yet.
-    private var isSuspended = false
-    private var resumeTask: Task<Void, Never>?
     private var pendingReload = false
     private var pendingHasAccess = false
     private var loadGeneration = 0
@@ -53,17 +51,13 @@ final class KeyboardEngine {
             return
         }
         self.schema = schema
-        if status == .loading, !isSuspended { return }
-        if AppGroup.isDeploying {
-            suspend(hasAccess: hasAccess)
-            return
-        }
+        if status == .loading { return }
 
-        isSuspended = false
         set(.loading)
         let oldSession = session
         session = 0
         let stamp = state.deployStamp
+        let build = state.buildDir
         loadingStamp = stamp
         let traditional = self.traditional
         loadGeneration += 1
@@ -73,7 +67,7 @@ final class KeyboardEngine {
             if oldSession != 0 { rime.destroySession(oldSession) }
             rime.shutDown()
             rime.setUp(appName: "keyboard")
-            rime.initialize()
+            rime.initialize(build: build)
             let s = rime.createSession()
             if s != 0 {
                 rime.selectSchema(s, schema)
@@ -108,6 +102,7 @@ final class KeyboardEngine {
             start(schema: schema, hasAccess: access)
             return
         }
+        isSwitching = false
         guard s != 0 else { set(.failed); return }
         session = s
         loadedStamp = stamp
@@ -116,54 +111,19 @@ final class KeyboardEngine {
         onStatusChange?()
     }
 
-    /// Releases librime's userdb lock when the main app is about to deploy.
-    func suspendForDeploy(hasAccess: Bool) {
-        // A frozen keyboard gets this late, when the deployment is long over: keep going then.
-        guard AppGroup.isDeploying else { return }
-        switch status {
-        case .ready, .loading, .failed: suspend(hasAccess: hasAccess)
-        case .idle, .notDeployed, .noAccess: break
-        }
-    }
-
-    /// Closes librime and loads again once the app is done, whether or not its
-    /// `deployed` notification arrives (the deployment may fail or the app be stopped).
-    private func suspend(hasAccess: Bool) {
-        guard !isSuspended else { return }
-        isSuspended = true
-        loadGeneration += 1
-        let oldSession = session
-        session = 0
-        pendingReload = false
-        set(.loading)
-        Self.rimeQueue.async {
-            let rime = RimeEngine.shared
-            if oldSession != 0 { rime.destroySession(oldSession) }
-            rime.shutDown()
-        }
-        resumeTask?.cancel()
-        resumeTask = Task { [weak self] in
-            while AppGroup.isDeploying {
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
-            }
-            guard let self, self.isSuspended else { return }
-            self.isSuspended = false
-            self.status = .idle
-            self.start(schema: self.schema, hasAccess: hasAccess)   // waits again if another deployment began
-        }
-    }
-
     /// Reloads after the app deployed new data (settings, hot words…).
     func reload(hasAccess: Bool) {
         if status == .ready, !isStale { return }
-        if status == .loading, !isSuspended {
+        if status == .loading {
             if loadingStamp == EngineState.load().deployStamp { return }
             pendingReload = true
             pendingHasAccess = hasAccess
             return
         }
-        if status == .ready { status = .idle }
+        if status == .ready {
+            isSwitching = true
+            status = .idle
+        }
         start(schema: schema, hasAccess: hasAccess)
     }
 
@@ -171,7 +131,7 @@ final class KeyboardEngine {
     /// Call only while nothing is being composed.
     func syncUserData() async -> Bool {
         guard status == .ready else { return false }
-        isSyncing = true
+        isSwitching = true
         status = .loading
         let oldSession = session
         session = 0
@@ -194,12 +154,12 @@ final class KeyboardEngine {
                 cont.resume(returning: (ok, s))
             }
         }
-        isSyncing = false
         finishLoading(session: result.session, stamp: stamp, loadedSchema: schema, generation: gen)
         return result.ok
     }
 
     private func set(_ s: Status) {
+        if s != .loading { isSwitching = false }
         guard s != status else { return }
         status = s
         onStatusChange?()

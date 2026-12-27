@@ -40,7 +40,7 @@ struct InputSettingsView: View {
             } header: {
                 Text("模糊音")
             } footer: {
-                Text("适用于全键盘拼音。修改后会在后台自动重新部署，几秒后生效。")
+                Text("适用于全键盘拼音。修改后几秒内自动生效，不影响打字。")
             }
         }
         .navigationTitle("输入")
@@ -149,18 +149,18 @@ struct DictionaryView: View {
 
             Section {
                 LabeledContent("万象拼音", value: DataInstaller.wanxiangVersion.isEmpty ? "—" : DataInstaller.wanxiangVersion)
-                LabeledContent("上次部署", value: Self.format(model.engineState.deployStamp))
+                LabeledContent("上次更新", value: Self.format(model.engineState.deployStamp))
                 DeployStatusRow()
                 Button {
                     Task { await model.deploy(force: true) }
                 } label: {
-                    Text("重新部署")
+                    Text("重建词库")
                 }
                 .disabled(model.deployState == .deploying)
             } header: {
                 Text("词库")
             } footer: {
-                Text("基础词库由万象拼音提供（CC BY 4.0）。重新部署会重新编译词库，通常不需要手动操作。")
+                Text("基础词库由万象拼音提供（CC BY 4.0）。新词和设置会自动生效；词库出现异常时才需要重建。")
             }
         }
         .navigationTitle("词库与热词")

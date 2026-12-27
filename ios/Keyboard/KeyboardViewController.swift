@@ -80,12 +80,9 @@ final class KeyboardViewController: UIInputViewController {
         }
 
         DarwinNotificationBridge.observe(.settingsChanged)
-        DarwinNotificationBridge.observe(.willDeploy)
         DarwinNotificationBridge.observe(.deployed)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange),
                                                name: CrossProcessNotification.settingsChanged.name, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(dataWillDeploy),
-                                               name: CrossProcessNotification.willDeploy.name, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dataDidDeploy),
                                                name: CrossProcessNotification.deployed.name, object: nil)
 
@@ -348,12 +345,12 @@ final class KeyboardViewController: UIInputViewController {
     private func bannerMessage() -> String? {
         if isSecureField { return nil }
         if !hasFullAccess { return "开启「完全访问」后可使用中文输入" }
-        if engine.isSyncing { return nil }
+        if engine.isSwitching { return nil }
         switch engine.status {
         case .noAccess: return "无法读取共享数据，请重新开启「完全访问」"
         case .notDeployed: return "请先打开「月影输入法」App 完成初始化"
         case .loading: return "正在加载词库…"
-        case .failed: return "词库加载失败，请在 App 中重新部署"
+        case .failed: return "词库加载失败，请在 App 的「词库与热词」里重建"
         case .idle, .ready: return nil
         }
     }
@@ -384,15 +381,6 @@ final class KeyboardViewController: UIInputViewController {
         if engine.traditional != settings.input.traditional { engine.setTraditional(settings.input.traditional) }
         refreshLayout()
         updateHeight()
-    }
-
-    @objc private func dataWillDeploy() {
-        pendingKeys.removeAll()
-        if isComposing {
-            engine.clear()
-            refreshSnapshot()
-        }
-        engine.suspendForDeploy(hasAccess: hasAccess)
     }
 
     @objc private func dataDidDeploy() {

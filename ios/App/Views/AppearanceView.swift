@@ -10,7 +10,6 @@ struct AppearanceView: View {
         ("#34C759", "绿色", .green), ("#FF9500", "橙色", .orange), ("#FF3B30", "红色", .red),
         ("#8E8E93", "灰色", .gray),
     ]
-    private static let weights: [(Int, String)] = [(300, "细"), (400, "常规"), (500, "中等"), (600, "半粗"), (700, "粗")]
 
     var body: some View {
         @Bindable var model = model
@@ -74,8 +73,17 @@ struct AppearanceView: View {
                         Image(systemName: "textformat.size.larger")
                     }
                 }
-                Picker("粗细", selection: $model.settings.appearance.fontWeight) {
-                    ForEach(Self.weights, id: \.0) { Text($0.1).tag($0.0) }
+                VStack(alignment: .leading) {
+                    LabeledContent("粗细", value: "\(model.settings.appearance.fontWeight)")
+                    Slider(value: Binding(get: { Double(model.settings.appearance.fontWeight) },
+                                          set: { model.settings.appearance.fontWeight = Int($0) }),
+                           in: 100...900, step: 10) {
+                        Text("粗细")
+                    } minimumValueLabel: {
+                        Text("字").fontWeight(.ultraLight)
+                    } maximumValueLabel: {
+                        Text("字").fontWeight(.black)
+                    }
                 }
                 Toggle("候选栏上方显示拼音", isOn: $model.settings.appearance.showPinyin)
             } header: {

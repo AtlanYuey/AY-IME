@@ -56,12 +56,40 @@ enum DataInstaller {
 }
 
 /// Compiles schemes and dictionaries. Runs off the main thread.
+///
+/// There are two folders with compiled data. The keyboard uses one of them; the app compiles
+/// into the other, then writes its name into `EngineState`. The keyboard switches over between
+/// two words, so typing never waits for a compilation.
 enum Deployer {
     private static let deployLock = NSLock()
 
     struct Outcome: Sendable {
         var ok: Bool
         var message: String?
+    }
+
+    /// Whether `dir` holds a build the keyboard can open.
+    static func isUsable(_ dir: URL) -> Bool {
+        ["wanxiang.schema.yaml", "wanxiang_t9.schema.yaml", "wanxiang.table.bin"].allSatisfy {
+            FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path)
+        }
+    }
+
+    /// Makes `target` a copy of `source` (or empty), so that only what changed gets compiled.
+    /// Files are replaced, never overwritten: a keyboard that is still on them keeps the old ones.
+    private static func prepare(_ target: URL, from source: URL?) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        let keys: [URLResourceKey] = [.isRegularFileKey]
+        func files(in dir: URL) throws -> [URL] {
+            try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)
+                .filter { (try? $0.resourceValues(forKeys: Set(keys)))?.isRegularFile == true }
+        }
+        for file in try files(in: target) { try fm.removeItem(at: file) }
+        guard let source else { return }
+        for file in try files(in: source) {
+            try fm.copyItem(at: file, to: target.appendingPathComponent(file.lastPathComponent))
+        }
     }
 
     static func run(settings: AYSettings, force: Bool) -> Outcome {
@@ -71,45 +99,39 @@ enum Deployer {
         AppGroup.ensureDirectories()
         var state = EngineState.load()
         do {
-            let copied = try DataInstaller.installIfNeeded(state: &state)
+            _ = try DataInstaller.installIfNeeded(state: &state)
             let hash = RimeConfigWriter.write(settings)
-            // Ask any live keyboard extension to release librime's userdb lock first.
-            AppGroup.setDeploying(true)
-            CrossProcessNotification.willDeploy.post()
-            Thread.sleep(forTimeInterval: 0.15)
+
+            let current = state.buildDir
+            let usable = state.deployStamp > 0 && isUsable(current)
+            let target = usable ? state.otherBuildDir : current
+            try prepare(target, from: usable && !force ? current : nil)
 
             let rime = RimeEngine.shared
             rime.setUp(appName: "app")
-            rime.deploy(fullCheck: copied || force)
-            // Release the user dictionaries so the keyboard can open them.
-            rime.shutDown()
+            rime.compile(into: target)
             AppGroup.pruneLogs()
 
             let fm = FileManager.default
-            let buildDir = AppGroup.rimeUserDir.appendingPathComponent("build", isDirectory: true)
-            let hasQwerty = fm.fileExists(atPath: buildDir.appendingPathComponent("wanxiang.schema.yaml").path)
-            let hasT9 = fm.fileExists(atPath: buildDir.appendingPathComponent("wanxiang_t9.schema.yaml").path)
             let hasHotwordSource = fm.fileExists(atPath: DataInstaller.userHotwordsURL.path)
                 || fm.fileExists(atPath: AppGroup.rimeSharedDir.appendingPathComponent("ay_hotwords.dict.yaml").path)
             let hasHotwordBuilt = !hasHotwordSource
-                || fm.fileExists(atPath: buildDir.appendingPathComponent("ay_hotwords.prism.bin").path)
-                || fm.fileExists(atPath: buildDir.appendingPathComponent("ay_hotwords.table.bin").path)
+                || fm.fileExists(atPath: target.appendingPathComponent("ay_hotwords.prism.bin").path)
+                || fm.fileExists(atPath: target.appendingPathComponent("ay_hotwords.table.bin").path)
 
-            let ok = hasQwerty && hasT9 && hasHotwordBuilt
+            let ok = isUsable(target) && hasHotwordBuilt
             if ok {
+                state.use(target)
                 state.deployedConfigHash = hash
                 state.deployStamp = Date().timeIntervalSince1970
                 state.lastDeployError = nil
             } else {
-                state.lastDeployError = "部署没有生成完整的方案文件，请查看日志"
+                state.lastDeployError = "词库没有编译完整，键盘继续使用原来的词库。请查看日志"
             }
             state.save()
-            // Also after a failure: the keyboard closed librime and must reopen it.
-            AppGroup.setDeploying(false)
-            CrossProcessNotification.deployed.post()
+            if ok { CrossProcessNotification.deployed.post() }
             return Outcome(ok: ok, message: state.lastDeployError)
         } catch {
-            RimeEngine.shared.shutDown()
             state.lastDeployError = error.localizedDescription
             state.save()
             return Outcome(ok: false, message: error.localizedDescription)

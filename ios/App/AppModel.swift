@@ -136,7 +136,7 @@ final class AppModel {
         }.value
         endDeployBackgroundTask()
         engineState = EngineState.load()
-        deployState = outcome.ok ? .idle : .failed(outcome.message ?? "部署失败")
+        deployState = outcome.ok ? .idle : .failed(outcome.message ?? "词库没有编译成功")
         if deployAgain {
             deployAgain = false
             await deploy()

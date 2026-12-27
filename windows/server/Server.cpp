@@ -764,6 +764,7 @@ bool Server::OpenEngine(const fs::path& staging, bool keepGrammarModel) {
         ready_ = rime_.Start({dataDir_, userDir_, staging, Settings::Directory() / L"Logs"}) && rime_.WarmUp();
         log::Write(L"engine: " + staging.filename().wstring() + (ready_ ? L" open in " : L" cannot be used, ") +
                    std::to_wstring(GetTickCount64() - started) + L" ms");
+        if (!ready_) rime_.Stop();   // lets go of the files, which get compiled again
         return ready_;
     });
 }

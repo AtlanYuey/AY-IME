@@ -1,6 +1,7 @@
 #include "Backdrop.h"
 
 #include <unknwn.h>
+#include <dxgi.h>
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
 #include <windows.ui.composition.interop.h>
@@ -46,6 +47,32 @@ Backdrop::~Backdrop() {
 
 std::unique_ptr<Backdrop> Backdrop::Create(HWND hwnd) { return Make(hwnd, false); }
 std::unique_ptr<Backdrop> Backdrop::CreateBehindChildren(HWND hwnd) { return Make(hwnd, true); }
+
+bool Backdrop::Enabled() {
+    // Without a graphics driver DWM draws in software and leaves the blur out.
+    static const bool hardware = [] {
+        IDXGIFactory1* factory = nullptr;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+        bool found = false;
+        IDXGIAdapter1* adapter = nullptr;
+        for (UINT i = 0; !found && SUCCEEDED(factory->EnumAdapters1(i, &adapter)); ++i) {
+            DXGI_ADAPTER_DESC1 desc{};
+            const bool basic = FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
+                               (desc.VendorId == 0x1414 && desc.DeviceId == 0x8C);   // Microsoft Basic Render Driver
+            found = !basic;
+            adapter->Release();
+        }
+        factory->Release();
+        return found;
+    }();
+    if (!hardware || GetSystemMetrics(SM_REMOTESESSION)) return false;
+    SYSTEM_POWER_STATUS power{};
+    if (GetSystemPowerStatus(&power) && power.SystemStatusFlag == 1) return false;   // battery saver
+    DWORD value = 1, size = sizeof(value);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return value != 0;
+}
 
 std::unique_ptr<Backdrop> Backdrop::Make(HWND hwnd, bool behindChildren) {
     // Lets a desktop (non-UWP) window sample what is behind it. Windows 11 only.

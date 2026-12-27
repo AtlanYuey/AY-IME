@@ -306,7 +306,7 @@ button:focus-visible, select:focus-visible, input[type="range"]:focus-visible, .
 .preview-doc .typed { color: var(--label); border-bottom: 1.5px solid var(--label); }
 
 .candidates {
-  --c-bg: rgba(251, 251, 253, calc(1 - 0.75 * var(--clear))); --c-text: #1C1C1E; --c-secondary: rgba(60, 60, 67, 0.62); --c-border: rgba(0, 0, 0, 0.10);
+  --c-bg: rgba(251, 251, 253, calc(1 - 0.75 * var(--clear))); --c-text: #1C1C1E; --c-secondary: rgba(60, 60, 67, calc(0.62 + 0.3 * var(--clear))); --c-border: rgba(0, 0, 0, 0.10);
   --c-accent-text: #FFFFFF; --c-accent-sub: rgba(255, 255, 255, 0.80);
   backdrop-filter: blur(24px) saturate(1.6);
   background: var(--c-bg); color: var(--c-text);
@@ -316,7 +316,7 @@ button:focus-visible, select:focus-visible, input[type="range"]:focus-visible, .
   transition: border-radius .2s ease, font-size .2s ease, padding .2s ease;
   width: fit-content;
 }
-.candidates.dark { --c-bg: rgba(26, 27, 29, calc(1 - 0.85 * var(--clear))); --c-text: #F5F5F7; --c-secondary: rgba(235, 235, 245, 0.63); --c-border: rgba(255, 255, 255, 0.13); }
+.candidates.dark { --c-bg: rgba(26, 27, 29, calc(1 - 0.85 * var(--clear))); --c-text: #F5F5F7; --c-secondary: rgba(235, 235, 245, calc(0.63 + 0.2 * var(--clear))); --c-border: rgba(255, 255, 255, 0.13); }
 .candidates .pinyin { padding: 2px var(--c-pad-x, 8px) 4px; margin-bottom: 4px; border-bottom: 0.5px solid var(--c-border); color: var(--c-secondary); font-size: .80em; }
 .candidates .list { display: flex; }
 .candidates.vertical .list { flex-direction: column; }

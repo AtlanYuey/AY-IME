@@ -286,8 +286,12 @@ bool TestEdge(HWND stage) {
     Sleep(1000);
     bool ok = true;
     auto expect = [&](const wchar_t* what, const wchar_t* value) {
-        Sleep(300);
-        const std::wstring now = Title(edge).substr(7);
+        // The page puts its text into the title; give a slow machine a moment.
+        std::wstring now;
+        for (int i = 0; i < 15 && now != value; ++i) {
+            Sleep(200);
+            now = Title(edge).substr(7);
+        }
         std::printf("Edge, %s: [%s]\n", Utf8(what).c_str(), Utf8(now).c_str());
         if (now == value) return;
         std::printf("FAILED: expected [%s]\n", Utf8(value).c_str());
@@ -377,9 +381,21 @@ bool TestSettings(HWND stage, const std::wstring& installDir) {
         std::printf("FAILED: the settings window did not open\n");
         return false;
     }
-    Pump(8000);
+    // Its page is there once the red close button is.
     SetForegroundWindow(window);
-    Pump(500);
+    bool loaded = false;
+    const ULONGLONG opened = GetTickCount64();
+    while (!loaded && GetTickCount64() - opened < 60'000) {
+        Pump(200);
+        POINT at{31, 30};
+        ClientToScreen(window, &at);
+        HDC screen = GetDC(nullptr);
+        const COLORREF c = GetPixel(screen, at.x - 4, at.y);
+        ReleaseDC(nullptr, screen);
+        loaded = c != CLR_INVALID && GetRValue(c) > 200 && GetGValue(c) < 140 && GetBValue(c) < 140;
+    }
+    std::printf("settings page: %s after %llu ms\n", loaded ? "there" : "NOT there", GetTickCount64() - opened);
+    Pump(1000);
     RECT before{}, client{}, after{};
     GetWindowRect(window, &before);
     GetClientRect(window, &client);

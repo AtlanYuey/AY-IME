@@ -111,7 +111,9 @@ bool CandidateWindow::Create(HINSTANCE instance, const fs::path& fontsDir, const
                             kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, this);
     if (!hwnd_) return false;
     backdrop_ = Backdrop::Create(hwnd_);
-    log::Write(backdrop_ ? "candidate window: frosted backdrop on" : "candidate window: no backdrop");
+    log::Write(!backdrop_             ? "candidate window: no backdrop"
+               : Backdrop::Enabled() ? "candidate window: frosted backdrop on"
+                                     : "candidate window: frosted backdrop off (effects are disabled)");
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                                    reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf()))))
         return false;
@@ -296,20 +298,21 @@ void CandidateWindow::ReadSystemColors() {
     }
     // Over the frosted backdrop the card is a neutral tint; windows.transparency says how thin.
     const float clear = float(settings_.transparency) / 100.f;
-    translucent_ = backdrop_ && ReadDword(HKEY_CURRENT_USER,
-                                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                                          L"EnableTransparency", 1) != 0;
+    translucent_ = backdrop_ && Backdrop::Enabled();
     if (dark_) {
         // Neutral graphite, no tint.
         background_ = Rgba(0.10f, 0.105f, 0.115f, translucent_ ? 1.0f - 0.85f * clear : 1.0f);
         border_ = Rgba(1, 1, 1, 0.13f);
         text_ = Rgba(0.96f, 0.96f, 0.97f);
-        secondary_ = Rgba(0.63f, 0.63f, 0.67f);
+        // The thinner the tint, the closer the small print moves to the text colour.
+        const float lift = translucent_ ? 0.18f * clear : 0.f;
+        secondary_ = Rgba(0.63f + lift, 0.63f + lift, 0.67f + lift);
     } else {
         background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 1.0f - 0.75f * clear : 1.0f);
         border_ = Rgba(0, 0, 0, 0.10f);
         text_ = Rgba(0.11f, 0.11f, 0.12f);
-        secondary_ = Rgba(0.45f, 0.45f, 0.48f);
+        const float lift = translucent_ ? 0.24f * clear : 0.f;
+        secondary_ = Rgba(0.45f - lift, 0.45f - lift, 0.48f - lift);
     }
     // Adaptive foreground for WCAG readability on bright/yellow/cyan accent colors.
     selectedText_ = RelativeLuminance(accent_) > 0.40f ? Rgba(0.07f, 0.07f, 0.08f) : Rgba(1, 1, 1);
@@ -623,6 +626,8 @@ void CandidateWindow::Update(const CandidateState& state, const RECT& caret) {
         return;
     }
     if (HasRect(caret)) caret_ = caret;
+    // Battery saver and remote sessions switch the blur off without telling.
+    if (backdrop_ && !highContrast_ && !IsWindowVisible(hwnd_) && translucent_ != Backdrop::Enabled()) ReadSystemColors();
     Layout();
 
     const int hi = state_.highlighted;

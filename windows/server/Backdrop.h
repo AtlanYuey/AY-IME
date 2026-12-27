@@ -19,6 +19,10 @@ public:
     static std::unique_ptr<Backdrop> Create(HWND hwnd);
     // The same glass filling a whole window, behind its child windows (the settings window).
     static std::unique_ptr<Backdrop> CreateBehindChildren(HWND hwnd);
+    // Whether Windows blurs what is behind a window right now. Otherwise (transparency effects
+    // off, battery saver, a remote session, no graphics driver) the blur comes out black, and
+    // the caller paints a solid colour instead.
+    static bool Enabled();
 
     // The swap chain fills the window, pixel for pixel. nullptr detaches it.
     void SetSwapChain(IDXGISwapChain1* swapChain);

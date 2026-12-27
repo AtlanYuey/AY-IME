@@ -566,6 +566,13 @@ async function openDoc(url, title) {
   }
 }
 
+function setGlass(on) {
+  document.documentElement.dataset.mica = String(!!on);
+  $("#clear-detail").textContent = on
+    ? "候选窗和设置窗口的毛玻璃。"
+    : "Windows 现在没有开启透明效果（系统设置里关闭了，或正处于省电模式），所以显示为纯色。";
+}
+
 function setupWindow() {
   const op = (name) => send({ cmd: "window", op: name });
   $$("[data-window]").forEach((b) => b.addEventListener("click", () => {
@@ -654,7 +661,7 @@ function applyAccent(accent) {
 function onMessage(msg) {
   switch (msg.type) {
     case "init": {
-      document.documentElement.dataset.mica = String(!!msg.mica);
+      setGlass(msg.mica);
       document.documentElement.dataset.dark = String(!!msg.dark);
       applyAccent(msg.accent);
       doc = merge(DEFAULTS, msg.settings);
@@ -695,7 +702,7 @@ function onMessage(msg) {
       break;
     case "theme":
       document.documentElement.dataset.dark = String(!!msg.dark);
-      if (msg.mica !== undefined) document.documentElement.dataset.mica = String(!!msg.mica);
+      if (msg.mica !== undefined) setGlass(msg.mica);
       applyAccent(msg.accent);
       renderPreview();
       break;

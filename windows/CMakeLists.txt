@@ -113,6 +113,6 @@ if(AYIME_BUILD_SERVER AND WEBVIEW2_DIR)
     settings/AYIMESettings.rc)
   target_include_directories(AYIMESettings PRIVATE "${WEBVIEW2_DIR}/include")
   target_link_libraries(AYIMESettings PRIVATE "${WEBVIEW2_DIR}/${AYIME_ARCH}/WebView2LoaderStatic.lib"
-    dwmapi dwrite shell32 ole32 oleaut32 advapi32 user32 gdi32 version uxtheme windowsapp CoreMessaging)
+    dwmapi dwrite shell32 ole32 oleaut32 advapi32 user32 gdi32 version dxgi uxtheme windowsapp CoreMessaging)
   target_link_options(AYIMESettings PRIVATE /MANIFEST:NO)
 endif()

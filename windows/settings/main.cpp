@@ -186,17 +186,11 @@ struct App {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> webview;
     std::unique_ptr<Backdrop> glass;
+    bool effects = false;        // Windows shows transparency effects
     bool mica = false;           // the page is translucent
     bool systemBackdrop = false; // …over the system's acrylic, not `glass`
     bool dark = false;
 } g;
-
-bool TransparencyEnabled() {
-    DWORD value = 1, size = sizeof(value);
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                 L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size);
-    return value != 0;
-}
 
 void UpdateWebViewBackground() {
     if (!g.controller) return;
@@ -220,7 +214,7 @@ void ApplyFrame() {
     // What is behind the window shows through, blurred, under the page's neutral tint. The
     // candidate window's glass first: the system's own acrylic adds a heavy tint and turns
     // solid whenever the window is inactive.
-    g.mica = TransparencyEnabled();
+    g.mica = g.effects = Backdrop::Enabled();
     if (!g.mica) g.glass.reset();
     else if (!g.glass) g.glass = Backdrop::CreateBehindChildren(g.hwnd);
     if (!g.glass) {
@@ -768,6 +762,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "," + AccentJson() + "}");
             return 0;
         case WM_ACTIVATE:
+            // The transparency setting or battery saver may have changed meanwhile.
+            if (LOWORD(wp) != WA_INACTIVE && g.effects != Backdrop::Enabled())
+                SendMessageW(hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
             PostWindowState(LOWORD(wp) != WA_INACTIVE);
             // Refresh status (hot words, engine) whenever the window comes back.
             if (LOWORD(wp) != WA_INACTIVE) Post("{\"type\":\"status\"," + StatusJson() + "}");

@@ -12,12 +12,19 @@ on:
       runner:
         description: macOS image (macos-26-intel when the ARM ones are out of capacity)
         default: macos-26
+      screens:
+        description: macOS image for the pictures (an ARM one, for example macos-15)
+        default: macos-26
+      only_screens:
+        description: Only the pictures, no IPA
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}
+  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}-${{ inputs.only_screens && inputs.screens || 'app' }}
   cancel-in-progress: true
 
 env:
@@ -27,6 +34,7 @@ jobs:
   # One job on purpose: macOS machines are scarce, so queue for one only once.
   app:
     name: App (unsigned IPA)
+    if: ${{ !inputs.only_screens }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 120
     env:
@@ -106,7 +114,8 @@ jobs:
   screens:
     name: Screens (simulator)
     needs: app
-    runs-on: macos-26
+    if: ${{ !cancelled() && (needs.app.result == 'success' || inputs.only_screens) }}
+    runs-on: ${{ inputs.screens || 'macos-26' }}
     timeout-minutes: 45
     continue-on-error: true
     env:
@@ -124,6 +133,10 @@ jobs:
 
       - name: Prepare
         run: |
+          if [[ "$(xcodebuild -version | head -1)" != "Xcode 26"* ]]; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          fi
+          xcodebuild -version
           bash ios/scripts/prepare-data.sh
           command -v xcodegen >/dev/null || brew install xcodegen
           cd ios && xcodegen generate
@@ -134,7 +147,10 @@ jobs:
           cd ios
           udid=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          found = [d for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"].startswith("iPhone")]
+          runtimes = json.load(sys.stdin)["devices"]
+          newest = max((r for r in runtimes if ".iOS-" in r and any(d["name"].startswith("iPhone") for d in runtimes[r])),
+                       key=lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")])
+          found = [d for d in runtimes[newest] if d["name"].startswith("iPhone")]
           print(next((d for d in found if "Pro" in d["name"]), found[0])["udid"])')
           echo "UDID=$udid" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO

@@ -28,6 +28,23 @@ struct KeyboardTestView: View {
     }
 }
 
+/// Inside an app nothing tells the keyboard's view its size before it appears, and iOS takes the
+/// empty frame it starts with for its height: the keyboard would be there, but 0 points high.
+@MainActor private func hostedKeyboard() -> KeyboardViewController {
+    let keyboard = KeyboardViewController()
+    let view = keyboard.view!
+    view.frame = CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 290)
+    if ProcessInfo.processInfo.arguments.contains("-fixedKeyboard") {
+        (view as? UIInputView)?.allowsSelfSizing = false
+    } else {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        let height = view.heightAnchor.constraint(equalToConstant: 290)
+        height.priority = UILayoutPriority(998)   // until the keyboard sets its own
+        height.isActive = true
+    }
+    return keyboard
+}
+
 private struct TestField: UIViewRepresentable {
     let multiline: Bool
 
@@ -51,12 +68,12 @@ private struct TestField: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {}
 
     private final class TextView: UITextView {
-        private lazy var keyboard = KeyboardViewController()
+        private lazy var keyboard = hostedKeyboard()
         override var inputViewController: UIInputViewController? { keyboard }
     }
 
     private final class TextField: UITextField {
-        private lazy var keyboard = KeyboardViewController()
+        private lazy var keyboard = hostedKeyboard()
         override var inputViewController: UIInputViewController? { keyboard }
     }
 }

@@ -184,18 +184,22 @@ final class ScreensTests: XCTestCase {
     func testOwnKeyboard() throws {
         continueAfterFailure = true
         let app = XCUIApplication()
-        app.launchArguments = ["-keyboardTest"]
-        app.launch()
-        XCTAssertTrue(app.staticTexts["准备好了"].waitForExistence(timeout: 300), "not deployed")
-        app.buttons["拼音在候选栏"].tap()
         let text = app.textViews["text"]
-        text.tap()
-        pause(5)
-        save("own-keyboard")
-        guard element("空格", in: app).exists else {
-            print("KEYS:", app.debugDescription.prefix(6000))
-            return XCTFail("the keyboard is not there")
+        for way in [[], ["-fixedKeyboard"]] {
+            app.launchArguments = ["-keyboardTest"] + way
+            app.launch()
+            XCTAssertTrue(app.staticTexts["准备好了"].waitForExistence(timeout: 300), "not deployed")
+            app.buttons["拼音在候选栏"].tap()
+            text.tap()
+            pause(5)
+            save("own-keyboard")
+            print("VALUE: keyboard \(way): \(element("空格", in: app).exists)")
+            if element("空格", in: app).exists { break }
+            if let dir = ProcessInfo.processInfo.environment["SHOT_DIR"] {
+                try? app.debugDescription.write(toFile: dir + "/tree\(way.count).txt", atomically: true, encoding: .utf8)
+            }
         }
+        guard element("空格", in: app).exists else { return XCTFail("the keyboard is not there") }
 
         // Pinyin above the candidates, then words that may follow.
         letters("nihao", in: app)

@@ -20,8 +20,8 @@
 - 外观：字体导入、字号、粗细、候选数量、横排/竖排、圆角、配色、深浅色
 - 手感：按键音、震动、键盘高度（iOS）
 - 快捷键：中英切换键、翻页键、第二/三候选键（Windows）
-- AI 翻译（Windows）：打中文，候选窗直接给出译文，<kbd>Enter</kbd> 上屏。支持 DeepSeek、通义、智谱、Kimi、豆包、OpenAI、Claude、Gemini 等 45 家在线服务、本机模型与任何兼容 OpenAI 的接口，也可以用 ChatGPT 账号登录
-- 局域网同步：电脑与 iPhone 互传剪贴板、合并自造词和词频、共享 AI 翻译的配置，端到端加密，不经过任何服务器（之后加入云端模式）
+- AI 翻译：打中文，停一下就给出译文，回车上屏。电脑按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> 打开，iPhone 点键盘上方的「译」。支持 DeepSeek、通义、智谱、Kimi、豆包、OpenAI、Claude、Gemini 等 45 家在线服务、本机模型与任何兼容 OpenAI 的接口，也可以在电脑上用 ChatGPT 账号登录，配对的 iPhone 直接共用
+- 局域网同步：电脑与 iPhone 互传剪贴板、互相备份自造词和常用词、共享 AI 翻译的配置，端到端加密，不经过任何服务器（之后加入云端模式）
 
 ## 安装
 

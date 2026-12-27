@@ -271,7 +271,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         root.clipboard.onPick = { [weak self] text in
             guard let self else { return }
-            self.insert(text)
+            self.insertIntoDocument(text)   // pasted text stays as it is, translating or not
             self.root?.setClipboardOpen(false, animated: true)
             self.updateAutoShift()
             self.refreshLayout()
@@ -704,7 +704,7 @@ final class KeyboardViewController: UIInputViewController {
     private func pasteSuggestion() {
         guard let item = sync.suggestion else { return }
         if isComposing { commitHighlighted() }
-        insert(item.text)
+        insertIntoDocument(item.text)
         sync.dismissSuggestion()
         updateAutoShift()
     }

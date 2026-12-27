@@ -62,7 +62,7 @@ struct HomeView: View {
                     }
                     NavigationLink { AiView() } label: {
                         SettingsRow(title: "AI 翻译", symbol: "character.bubble.fill", color: .indigo,
-                                    detail: model.ai.data.activeID == nil ? "未设置" : model.ai.data.activeName)
+                                    detail: model.ai.data.activeName)
                     }
                     NavigationLink { SyncView() } label: {
                         SettingsRow(title: "电脑同步", symbol: "arrow.triangle.2.circlepath", color: .teal,

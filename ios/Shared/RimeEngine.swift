@@ -11,6 +11,7 @@ struct RimeCandidateItem: Hashable, Sendable {
 /// Snapshot of the current composition.
 struct RimeSnapshot: Equatable, Sendable {
     var preedit = ""
+    var caret = 0               // in `preedit`, UTF-16
     var input = ""
     var candidates: [RimeCandidateItem] = []
     var highlighted = 0
@@ -219,6 +220,8 @@ final class RimeEngine: @unchecked Sendable {
         if api.pointee.get_context!(session, &context) != 0 {
             if let preedit = context.composition.preedit {
                 snap.preedit = String(cString: preedit)
+                let bytes = min(max(0, Int(context.composition.cursor_pos)), strlen(preedit))
+                snap.caret = String(decoding: UnsafeRawBufferPointer(start: preedit, count: bytes), as: UTF8.self).utf16.count
             }
             snap.highlighted = Int(context.menu.highlighted_candidate_index)
                 + Int(context.menu.page_no) * Int(max(context.menu.page_size, 1))

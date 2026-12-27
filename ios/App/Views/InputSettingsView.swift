@@ -23,8 +23,14 @@ struct InputSettingsView: View {
             Section {
                 Toggle("空格键选择第一个候选", isOn: $model.settings.input.spaceSelectsFirst)
                 Toggle("繁体输出", isOn: $model.settings.input.traditional)
+                Toggle("联想下一个词", isOn: Binding(
+                    get: { model.settings.input.nextWords },
+                    set: { on in
+                        model.settings.input.nextWords = on
+                        if !on { try? FileManager.default.removeItem(at: AppGroup.nextWordsURL) }
+                    }))
             } footer: {
-                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。")
+                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。\n联想会记住你常连着输入的词，只保存在这台手机上，关闭时一并删除。")
             }
 
             Section {
@@ -83,6 +89,12 @@ struct KeyboardFeelView: View {
                 Toggle("按键放大预览", isOn: $model.settings.keyboard.keyPopup)
             } footer: {
                 Text("震动需要开启「完全访问」。按键音会跟随手机的静音开关。")
+            }
+
+            Section {
+                Toggle("智能触控范围", isOn: $model.settings.keyboard.smartKeys)
+            } footer: {
+                Text("根据已经输入的字母，可能性大的按键触控范围变大，可能性小的变小，按在两个键之间时更少出错。按键的外观不变，按在按键中间永远是这个键。")
             }
 
             Section {

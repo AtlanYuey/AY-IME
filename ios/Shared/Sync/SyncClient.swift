@@ -26,20 +26,125 @@ final class SyncConnection: @unchecked Sendable {
 
     deinit { connection.cancel() }
 
-    /// Connects to whichever endpoint answers first and runs the handshake.
+    /// Tries every endpoint at once. The first one that completes the handshake wins: the computer may be
+    /// on several networks, and another machine can have one of its addresses on ours.
     static func open(computerID: String, endpoints: [NWEndpoint], deviceID: String, deviceKey: Data,
                      pairing: Bool, timeout: TimeInterval) async throws -> SyncConnection {
-        let queue = DispatchQueue(label: "com.atlanyuey.ayime.sync")
-        let nw = try await ConnectRace().run(endpoints: endpoints, queue: queue, timeout: timeout)
-        let conn = SyncConnection(connection: nw, queue: queue)
-        do {
-            try await conn.handshake(computerID: computerID, deviceID: deviceID, deviceKey: deviceKey,
-                                     pairing: pairing, timeout: timeout)
-        } catch {
-            conn.close()
-            throw error
+        var attempts: [(endpoint: NWEndpoint, wifiOnly: Bool, delay: TimeInterval)] = []
+        for endpoint in endpoints {
+            var delay = 0.0
+            if case .service = endpoint, endpoints.count > 1 { delay = 0.25 }
+            // Bound to Wi-Fi the connection does not go through a VPN or proxy app; without that it can
+            // use the personal hotspot or a cable.
+            attempts.append((endpoint, true, delay))
+            attempts.append((endpoint, false, delay + 0.3))
         }
-        return conn
+        return try await withThrowingTaskGroup(of: Result<SyncConnection, SyncError>?.self) { group in
+            for (endpoint, wifiOnly, delay) in attempts {
+                group.addTask {
+                    if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+                    do {
+                        return .success(try await attempt(endpoint, wifiOnly: wifiOnly, computerID: computerID,
+                                                          deviceID: deviceID, deviceKey: deviceKey, pairing: pairing,
+                                                          timeout: timeout))
+                    } catch let error as SyncError {
+                        return .failure(error)
+                    } catch {
+                        return .failure(.unreachable)
+                    }
+                }
+            }
+            var left = attempts.count
+            var failure = SyncError.unreachable
+            while left > 0, let result = try await group.next() {
+                switch result {
+                case .success(let connection):
+                    group.cancelAll()
+                    return connection
+                case .failure(let error):
+                    left -= 1
+                    // A clear answer from the computer; another address can still do better, but soon.
+                    if case .rejected = error {
+                        if case .rejected = failure {} else {
+                            group.addTask { try await Task.sleep(for: .seconds(1)); return nil }
+                        }
+                        failure = error
+                    } else if error == .permission, failure == .unreachable {
+                        failure = error
+                    }
+                case nil:
+                    left = 0
+                }
+            }
+            group.cancelAll()
+            throw failure
+        }
+    }
+
+    private static func attempt(_ endpoint: NWEndpoint, wifiOnly: Bool, computerID: String, deviceID: String,
+                                deviceKey: Data, pairing: Bool, timeout: TimeInterval) async throws -> SyncConnection {
+        let parameters = NWParameters.tcp
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        parameters.preferNoProxies = true
+        if wifiOnly { parameters.requiredInterfaceType = .wifi }
+        if let tcp = parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+            tcp.connectionTimeout = max(1, Int(timeout.rounded(.up)))
+            tcp.noDelay = true
+        }
+        let queue = DispatchQueue(label: "com.atlanyuey.ayime.sync")
+        let conn = SyncConnection(connection: NWConnection(to: endpoint, using: parameters), queue: queue)
+        return try await withTaskCancellationHandler {
+            do {
+                try await conn.start(timeout: timeout)
+                try await conn.handshake(computerID: computerID, deviceID: deviceID, deviceKey: deviceKey,
+                                         pairing: pairing, timeout: timeout)
+                try Task.checkCancellation()
+                return conn
+            } catch {
+                conn.close()
+                throw error
+            }
+        } onCancel: {
+            conn.close()
+        }
+    }
+
+    /// Waits until the TCP connection stands.
+    private func start(timeout: TimeInterval) async throws {
+        let once = Once()
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            connection.stateUpdateHandler = { [connection] state in
+                switch state {
+                case .ready:
+                    once.run { cont.resume() }
+                case .waiting:
+                    // Not the end: iOS keeps connections waiting while its Local Network question is on screen.
+                    if connection.currentPath?.unsatisfiedReason == .localNetworkDenied { once.denied = true }
+                case .failed, .cancelled:
+                    once.run { cont.resume(throwing: once.denied ? SyncError.permission : SyncError.unreachable) }
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { [connection] in
+                guard !once.isDone else { return }
+                connection.cancel()
+            }
+        }
+        connection.stateUpdateHandler = nil
+    }
+
+    /// Only touched on the queue of one connection.
+    private final class Once: @unchecked Sendable {
+        private(set) var isDone = false
+        var denied = false
+
+        func run(_ body: () -> Void) {
+            guard !isDone else { return }
+            isDone = true
+            body()
+        }
     }
 
     func close() {
@@ -236,117 +341,6 @@ final class SyncConnection: @unchecked Sendable {
     }
 }
 
-/// Connects to known IPv4 addresses first and staggers Bonjour slightly behind
-/// (Happy Eyeballs) so normal reconnects do not flood the server with cancelled sockets.
-private final class ConnectRace: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<NWConnection, Error>?
-    private var connections: [NWConnection] = []
-    private var lost = 0
-    private var total = 0
-    private var done = false
-
-    func run(endpoints: [NWEndpoint], queue: DispatchQueue, timeout: TimeInterval) async throws -> NWConnection {
-        guard !endpoints.isEmpty else { throw SyncError.unreachable }
-        let direct = endpoints.filter {
-            if case .service = $0 { return false }
-            return true
-        }
-        let bonjour = endpoints.filter {
-            if case .service = $0 { return true }
-            return false
-        }
-        let staggerBonjour = !direct.isEmpty && !bonjour.isEmpty
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<NWConnection, Error>) in
-                lock.lock()
-                continuation = cont
-                total = endpoints.count
-                lock.unlock()
-
-                if staggerBonjour {
-                    startGroup(direct, queue: queue, timeout: timeout)
-                    queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                        guard let self else { return }
-                        self.lock.lock()
-                        let stillRunning = !self.done
-                        self.lock.unlock()
-                        if stillRunning { self.startGroup(bonjour, queue: queue, timeout: timeout) }
-                    }
-                } else {
-                    startGroup(endpoints, queue: queue, timeout: timeout)
-                }
-                queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(winner: nil) }
-            }
-        } onCancel: { [weak self] in
-            self?.finish(winner: nil)
-        }
-    }
-
-    private func startGroup(_ list: [NWEndpoint], queue: DispatchQueue, timeout: TimeInterval) {
-        var started: [NWConnection] = []
-        lock.lock()
-        guard !done else { lock.unlock(); return }
-        for endpoint in list {
-            let parameters = NWParameters.tcp
-            parameters.prohibitedInterfaceTypes = [.cellular]
-            if let tcp = parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
-                tcp.connectionTimeout = max(1, Int(timeout.rounded(.up)))
-                tcp.noDelay = true
-            }
-            let c = NWConnection(to: endpoint, using: parameters)
-            connections.append(c)
-            started.append(c)
-        }
-        lock.unlock()
-
-        for c in started {
-            c.stateUpdateHandler = { [weak self, weak c] state in
-                guard let self, let c else { return }
-                switch state {
-                case .ready: self.finish(winner: c)
-                case .failed, .cancelled: self.connectionLost()
-                // Do not cancel on .waiting: iOS holds connections in .waiting while
-                // the Local Network permission prompt is on screen.
-                default: break
-                }
-            }
-            c.start(queue: queue)
-        }
-    }
-
-    private func connectionLost() {
-        lock.lock()
-        lost += 1
-        let allLost = lost >= total
-        lock.unlock()
-        if allLost { finish(winner: nil) }
-    }
-
-    private func finish(winner: NWConnection?) {
-        lock.lock()
-        guard !done, let cont = continuation else {
-            lock.unlock()
-            return
-        }
-        done = true
-        continuation = nil
-        let others = connections.filter { $0 !== winner }
-        lock.unlock()
-        for c in others {
-            c.stateUpdateHandler = nil
-            c.cancel()
-        }
-        if let winner {
-            winner.stateUpdateHandler = nil
-            cont.resume(returning: winner)
-        } else {
-            cont.resume(throwing: SyncError.unreachable)
-        }
-    }
-}
-
 extension PairedComputer {
     /// Last known addresses first (fast), then the Bonjour service (survives address changes).
     var endpoints: [NWEndpoint] {
@@ -372,8 +366,8 @@ enum SyncClient {
             computer.name = String(name.prefix(40))
         }
         if let addresses = response.addresses {
-            let valid = addresses.filter(PairingLink.isIPv4)
-            if !valid.isEmpty { computer.addresses = Array(valid.prefix(4)) }
+            let valid = addresses.filter(LocalNetwork.isIPv4)
+            if !valid.isEmpty { computer.addresses = Array(valid.prefix(PairingLink.maxAddresses)) }
         }
         if let port = response.port, port > 0 {
             computer.port = port
@@ -383,14 +377,27 @@ enum SyncClient {
         }
     }
 
-    /// Completes pairing with the computer that showed `link`.
-    static func pair(_ link: PairingLink, deviceName: String) async throws -> PairedComputer {
+    /// Completes pairing with the computer that showed `link`. Keeps trying for `patience` seconds:
+    /// the Local Network question may still be open, or the Wi-Fi just being changed.
+    static func pair(_ link: PairingLink, deviceName: String, patience: TimeInterval = 24) async throws -> PairedComputer {
         let state = SyncStore.load()
         let key = SyncCrypto.deviceKey(secret: link.secret, computerID: link.computerID, deviceID: state.deviceID)
         var computer = PairedComputer(id: link.computerID, name: link.name, serviceName: link.serviceName,
                                       addresses: link.addresses, port: link.port, pairedAt: now)
-        let conn = try await SyncConnection.open(computerID: link.computerID, endpoints: computer.endpoints,
-                                                 deviceID: state.deviceID, deviceKey: key, pairing: true, timeout: 6)
+        let deadline = now + patience
+        var opened: SyncConnection?
+        while opened == nil {
+            do {
+                opened = try await SyncConnection.open(computerID: link.computerID, endpoints: computer.endpoints,
+                                                       deviceID: state.deviceID, deviceKey: key, pairing: true, timeout: 5)
+            } catch SyncError.rejected(let code) {
+                throw SyncError.rejected(code)
+            } catch {
+                guard now + 1 < deadline else { throw error }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        guard let conn = opened else { throw SyncError.unreachable }
         defer { conn.close() }
         let response = try await conn.request(SyncRequest(op: "pair", name: deviceName))
         applyMetadata(response, to: &computer)

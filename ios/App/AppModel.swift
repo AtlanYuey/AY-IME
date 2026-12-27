@@ -210,28 +210,21 @@ final class AppModel {
     func pair(_ link: PairingLink) async {
         guard pairingPhase != .working else { return }
         pairingPhase = .working
-        if await LocalNetworkProbe.check() == .denied {
+        do {
+            _ = try await SyncClient.pair(link, deviceName: UIDevice.current.model)
+            if !settings.sync.enabled { settings.sync.enabled = true }
+            syncState = SyncStore.load()
+            syncConnection = .online
+            pairingPhase = .done
+            Task { await ai.sync() }
+        } catch SyncError.permission {
             pairingPhase = .needsPermission
-            return
+        } catch SyncError.unreachable {
+            let denied = await LocalNetworkProbe.check() == .denied
+            pairingPhase = denied ? .needsPermission : .failed(LocalNetwork.advice(computer: link.addresses))
+        } catch {
+            pairingPhase = .failed(error.localizedDescription)
         }
-        var failure: Error?
-        for attempt in 0..<2 {
-            do {
-                _ = try await SyncClient.pair(link, deviceName: UIDevice.current.model)
-                if !settings.sync.enabled { settings.sync.enabled = true }
-                syncState = SyncStore.load()
-                syncConnection = .online
-                pairingPhase = .done
-                Task { await ai.sync() }
-                return
-            } catch {
-                failure = error
-                // The first attempt can race the Local Network prompt.
-                guard attempt == 0, (error as? SyncError) == .unreachable else { break }
-                try? await Task.sleep(for: .milliseconds(1500))
-            }
-        }
-        pairingPhase = .failed(failure?.localizedDescription ?? "配对失败")
     }
 
     func checkSyncConnection() async {

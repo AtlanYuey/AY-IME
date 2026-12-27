@@ -7,6 +7,7 @@ import Security
 enum SyncError: LocalizedError, Equatable {
     case notPaired
     case unreachable
+    case permission            // the Local Network switch of this app is off
     case rejected(String)
     case server(String)
     case message(String)       // in words, from the computer
@@ -16,7 +17,8 @@ enum SyncError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notPaired: return "还没有与电脑配对"
-        case .unreachable: return "找不到电脑。请确认电脑已开机、打开了局域网同步，并与这台设备连接同一个 Wi-Fi。"
+        case .unreachable: return "找不到电脑。请确认电脑已开机、打开了局域网同步，并与这台设备在同一个网络里。"
+        case .permission: return "没有「本地网络」权限。请在系统设置里为月影输入法打开它。"
         case .rejected("unpaired"): return "电脑已移除这台设备，请重新配对"
         case .rejected("no-pairing"): return "二维码已失效，请在电脑上重新生成"
         case .rejected("busy"): return "电脑暂时拒绝连接，请稍后再试"
@@ -161,6 +163,8 @@ struct PairingLink: Equatable, Sendable {
     let port: UInt16
     let secret: Data
 
+    static let maxAddresses = 8
+
     init?(url: URL) {
         guard url.scheme?.lowercased() == "ayime", url.host?.lowercased() == "pair",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
@@ -174,20 +178,9 @@ struct PairingLink: Equatable, Sendable {
         let rawName = (q["n"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         name = rawName.isEmpty ? "电脑" : String(rawName.prefix(40))
         serviceName = Self.truncateUTF8(q["sn"] ?? "", maxBytes: 63)
-        addresses = (q["a"] ?? "").split(separator: ",").map(String.init).filter(Self.isIPv4).prefix(4).map { $0 }
+        addresses = (q["a"] ?? "").split(separator: ",").map(String.init).filter(LocalNetwork.isIPv4).prefix(Self.maxAddresses).map { $0 }
         self.port = port
         self.secret = secret
-    }
-
-    static func isIPv4(_ s: String) -> Bool {
-        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return false }
-        return parts.allSatisfy { part in
-            guard !part.isEmpty, part.count <= 3,
-                  part.allSatisfy({ $0.isASCII && $0.isNumber }),
-                  !(part.count > 1 && part.first == "0") else { return false }
-            return UInt8(part) != nil
-        }
     }
 
     static func truncateUTF8(_ s: String, maxBytes: Int) -> String {

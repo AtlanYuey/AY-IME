@@ -25,6 +25,8 @@ enum AppGroup {
     static var logsDir: URL { root.appendingPathComponent("Logs", isDirectory: true) }
     static var settingsURL: URL { root.appendingPathComponent("settings.json") }
     static var stateURL: URL { root.appendingPathComponent("state.json") }
+    /// Which word the user typed after which (`WordHistory`); stays on this device.
+    static var nextWordsURL: URL { root.appendingPathComponent("next-words.json") }
     static var hotwordsStagingDir: URL { root.appendingPathComponent("HotwordsStaging", isDirectory: true) }
 
     /// True when the container can actually be read and written.

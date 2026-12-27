@@ -82,7 +82,7 @@ enum AiTranslator {
         } catch SyncError.notPaired {
             throw AiFailure(message: "这个服务在电脑上，请先与电脑配对")
         } catch SyncError.unreachable {
-            throw AiFailure(message: "连不上电脑，它要开机并在同一个 Wi-Fi 里")
+            throw AiFailure(message: "连不上电脑，它要开机并和这台设备在同一个网络里")
         }
     }
 }

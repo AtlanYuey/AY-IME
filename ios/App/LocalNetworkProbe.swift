@@ -1,8 +1,7 @@
 import Foundation
 import Network
 
-/// Browses for the computer's Bonjour service. Finding it proves that Local
-/// Network access is allowed; the first browse also brings up the permission prompt.
+/// Tells whether this app may use the local network, by browsing for the computer's Bonjour service.
 final class LocalNetworkProbe: @unchecked Sendable {
     enum Result: Sendable {
         case allowed, denied, unknown
@@ -19,7 +18,7 @@ final class LocalNetworkProbe: @unchecked Sendable {
         browser = NWBrowser(for: .bonjour(type: "_ayime._tcp", domain: "local."), using: NWParameters())
     }
 
-    static func check(timeout: TimeInterval = 12) async -> Result {
+    static func check(timeout: TimeInterval = 3) async -> Result {
         let probe = LocalNetworkProbe()
         return await probe.run(timeout: timeout)
     }
@@ -34,12 +33,11 @@ final class LocalNetworkProbe: @unchecked Sendable {
                     guard let self else { return }
                     switch state {
                     case .ready:
-                        // Local Network browsing is authorized; do not stall 15 s if mDNS is filtered on this LAN.
-                        self.finish(.allowed)
+                        // Without permission it is ready at first too, and hears about it right after.
+                        self.queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.finish(.allowed) }
                     case .waiting(let error):
                         guard case .dns(let code) = error, code == Self.policyDenied else { return }
-                        // Denied, or the prompt is still on screen: give the user time to answer.
-                        self.queue.asyncAfter(deadline: .now() + 8) { [weak self] in self?.finish(.denied) }
+                        self.finish(.denied)
                     case .failed:
                         self.finish(.unknown)
                     default:

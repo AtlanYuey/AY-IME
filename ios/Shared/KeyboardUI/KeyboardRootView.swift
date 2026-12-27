@@ -92,6 +92,7 @@ final class KeyboardRootView: UIView {
         bar.update(style: style, showPinyin: showPinyin)
         keys.update(layout: layout, style: style)
         panel.update(style: style)
+        panel.showPinyin = showPinyin
         clipboard.update(style: style)
         edit.update(style: style)
         strip.update(style: style)
@@ -99,9 +100,10 @@ final class KeyboardRootView: UIView {
         setNeedsLayout()
     }
 
-    func update(snapshot: RimeSnapshot) {
+    /// `nextWords`: what may follow the word just typed; shown while nothing is being composed.
+    func update(snapshot: RimeSnapshot, nextWords: [String] = []) {
         lastSnapshot = snapshot
-        bar.update(snapshot: snapshot)
+        bar.update(snapshot: snapshot, nextWords: nextWords)
         if isExpanded {
             if snapshot.isComposing { panel.update(snapshot: snapshot) }
             else { setExpanded(false, animated: true) }

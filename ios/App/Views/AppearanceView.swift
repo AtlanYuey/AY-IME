@@ -85,11 +85,20 @@ struct AppearanceView: View {
                         Text("字").fontWeight(.black)
                     }
                 }
-                Toggle("候选栏上方显示拼音", isOn: $model.settings.appearance.showPinyin)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("拼音显示在")
+                    Picker("拼音显示在", selection: $model.settings.appearance.showPinyin) {
+                        Text("候选栏").tag(true)
+                        Text("输入框").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                .padding(.vertical, 2)
             } header: {
                 Text("候选")
             } footer: {
-                Text("长按候选栏中的自造词可删除该词条。")
+                Text("选「输入框」时，拼音像电脑上那样直接出现在正在输入的位置，候选栏只放候选词。长按候选栏中的自造词可删除该词条。")
             }
         }
         .navigationTitle("外观与字体")

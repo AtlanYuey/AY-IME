@@ -5,6 +5,7 @@ on:
     paths:
       - 'ios/**'
       - 'data/**'
+      - 'tools/predict/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
     inputs:
@@ -60,6 +61,12 @@ jobs:
 
       - name: Bundle Rime data
         run: bash ios/scripts/prepare-data.sh
+
+      - name: Test the caret, the predictions and the touch areas
+        run: |
+          swiftc -swift-version 6 ios/CoreTests/main.swift ios/Shared/Predict/*.swift \
+            ios/Shared/Sync/LocalNetwork.swift -o "$RUNNER_TEMP/core-tests"
+          "$RUNNER_TEMP/core-tests" ios/Keyboard/Predict
 
       - name: Generate Xcode project
         run: |

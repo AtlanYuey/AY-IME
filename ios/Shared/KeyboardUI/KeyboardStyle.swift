@@ -49,6 +49,7 @@ struct KeyboardStyle: Equatable {
     var spaceText: UIColor { isDark ? UIColor(white: 1, alpha: 0.72) : UIColor(white: 0, alpha: 0.62) }
     var secondaryText: UIColor { isDark ? UIColor(white: 1, alpha: 0.55) : UIColor(white: 0, alpha: 0.5) }
     var separator: UIColor { isDark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.11) }
+    var pressedCandidate: UIColor { isDark ? UIColor(white: 1, alpha: 0.2) : UIColor(white: 0, alpha: 0.13) }
     var popupFill: UIColor { isDark ? UIColor(white: 0.42, alpha: 1) : .white }
     var panelBackground: UIColor {
         isDark ? UIColor(red: 0.11, green: 0.115, blue: 0.125, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)

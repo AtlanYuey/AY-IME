@@ -320,7 +320,7 @@ struct AiServiceEditor: View {
                 Text("接口地址")
             } footer: {
                 if AiURL.isLoopback(url) {
-                    Text("这里的 127.0.0.1 指你的电脑。翻译时由配对的电脑代为调用，电脑要开着并在同一个 Wi-Fi 里。")
+                    Text("这里的 127.0.0.1 指你的电脑。翻译时由配对的电脑代为调用，电脑要开着并在同一个局域网里。")
                 }
             }
 

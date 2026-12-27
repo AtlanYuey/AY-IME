@@ -4,7 +4,8 @@ import UIKit
 ///
 /// Behaviour follows the system keyboard: a key fires on touch-up, a new touch
 /// commits the previous one immediately (fast two-thumb typing), the finger may
-/// slide onto a neighbouring key, delete repeats while held (with a tick of
+/// slide onto a neighbouring key (a real slide: a fingertip that rolls stays on its key),
+/// likely letters have larger touch areas (`KeyTargets`), delete repeats while held (with a tick of
 /// feedback for every character), a swipe up or down on keys with an alternate
 /// character types that character, swiping up on delete clears everything before
 /// the cursor and swiping down brings it back, and dragging the space bar moves
@@ -19,6 +20,8 @@ final class KeysView: UIView {
     var onCursorModeChange: ((Bool) -> Void)?
     var onShiftChordEnd: (() -> Void)?
     var onSideListSelect: ((Int) -> Void)?
+    /// How unlikely each letter a…z is now (-ln p); nil: every key counts the same.
+    var letterCosts: (() -> [Double]?)?
 
     var calloutsEnabled = true
     var cursorDragEnabled = true
@@ -148,6 +151,37 @@ final class KeysView: UIView {
         return best
     }
 
+    /// The key meant by a finger that lands at `p`: the nearest one, or between two letters the one
+    /// that fits the text better. Never takes anything from the other keys.
+    private func landingIndex(at p: CGPoint) -> Int? {
+        guard let nearest = keyIndex(at: p), nearest < keyViews.count,
+              Self.letter(keyViews[nearest].model) != nil, let costs = letterCosts?() else { return keyIndex(at: p) }
+        var indices: [Int] = [], keys: [KeyTargets.Key] = []
+        for (i, v) in keyViews.enumerated() {
+            guard let letter = Self.letter(v.model) else { continue }
+            indices.append(i)
+            keys.append(KeyTargets.Key(letter: letter, frame: v.frame))
+        }
+        return KeyTargets.key(at: p, keys: keys, costs: costs).map { indices[$0] } ?? nearest
+    }
+
+    /// 0…25 for the letter keys.
+    private static func letter(_ model: KeyModel) -> Int? {
+        guard model.role == .character, case .character(let s) = model.action, s.utf8.count == 1, let c = s.utf8.first,
+              (97...122).contains(c) else { return nil }
+        return Int(c) - 97
+    }
+
+    /// The key a finger has slid to, once it has clearly left the one it landed on.
+    private func slideIndex(_ t: Tracked, to p: CGPoint) -> Int? {
+        let from = keyViews[t.index]
+        let dx = abs(p.x - t.start.x), dy = abs(p.y - t.start.y)
+        guard dx > from.frame.width * 0.6 || (from.model.alternate == nil && dy > from.frame.height * 0.6),
+              from.model.alternate == nil || dx >= dy,
+              let j = keyIndex(at: p), j != t.index, j < keyViews.count, Self.canSlide(keyViews[j].model) else { return nil }
+        return j
+    }
+
     private func markShiftChordUsed() {
         for (id, var other) in tracked where other.index < keyViews.count && keyViews[other.index].model.action == .shift {
             other.shiftChordUsed = true
@@ -187,7 +221,7 @@ final class KeysView: UIView {
             }
 
             // Re-resolve the new touch if committing the earlier key rebuilt the layout.
-            guard let i = keyIndex(at: p), i < keyViews.count else { continue }
+            guard let i = landingIndex(at: p), i < keyViews.count else { continue }
             let model = keyViews[i].model
             guard model.enabled else { continue }
 
@@ -274,16 +308,13 @@ final class KeysView: UIView {
                         hideCalloutImmediately()
                     }
                 } else if !t.alternate && !model.repeats && model.action != .shift && !t.fired,
-                          let j = keyIndex(at: p), j != t.index, j < keyViews.count,
-                          Self.canSlide(keyViews[j].model) {
+                          let j = slideIndex(t, to: p) {
                     release(t.index, linger: false)
                     t.index = j
                     t.start = p
                     press(j)
                 }
-            } else if !model.repeats, model.action != .shift, !t.fired,
-                      let j = keyIndex(at: p), j != t.index, j < keyViews.count,
-                      Self.canSlide(keyViews[j].model) {
+            } else if !model.repeats, model.action != .shift, !t.fired, let j = slideIndex(t, to: p) {
                 release(t.index, linger: false)
                 t.index = j
                 t.start = p

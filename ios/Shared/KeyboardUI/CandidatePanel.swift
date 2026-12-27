@@ -4,6 +4,8 @@ import UIKit
 /// widths so the grid lines up, like the system keyboard's expanded list.
 final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     var onSelect: ((Int) -> Void)?
+    var onPress: (() -> Void)?
+    var showPinyin = true { didSet { preeditLabel.isHidden = !showPinyin } }
     var onCollapse: (() -> Void)?
     var onBackspace: (() -> Void)?
     var onReinput: (() -> Void)?
@@ -15,6 +17,7 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     private var highlighted = 0
     private var lastInput = ""
     private var hasMoreCandidates = false
+    private let press = CandidatePress()
     private var lastCollectionSize = CGSize.zero
     private let backdrop = UIVisualEffectView(effect: nil)
     private let header = UIView()
@@ -53,6 +56,8 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
         collection.dataSource = self
         collection.delegate = self
         collection.alwaysBounceVertical = true
+        collection.delaysContentTouches = false
+        press.onPress = { [weak self] in self?.onPress?() }
         collection.register(PanelCell.self, forCellWithReuseIdentifier: PanelCell.reuseID)
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.45
@@ -171,8 +176,12 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < candidates.count else { return }
+        press.selected()
         onSelect?(candidates[indexPath.item].index)
     }
+
+    func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) { press.began() }
+    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) { press.ended() }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
@@ -189,6 +198,7 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
 final class PanelCell: UICollectionViewCell {
     static let reuseID = "PanelCell"
     private let label = UILabel()
+    private let fill = UIView()
     private let right = UIView()
     private let bottom = UIView()
     private var style: KeyboardStyle?
@@ -198,6 +208,10 @@ final class PanelCell: UICollectionViewCell {
         label.textAlignment = .center
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.7
+        fill.layer.cornerCurve = .continuous
+        fill.layer.cornerRadius = 9
+        fill.alpha = 0
+        contentView.addSubview(fill)
         contentView.addSubview(label)
         contentView.addSubview(right)
         contentView.addSubview(bottom)
@@ -213,19 +227,27 @@ final class PanelCell: UICollectionViewCell {
         label.text = text
         label.font = style.candidateFont
         label.textColor = highlighted ? style.accentText : style.keyText
+        fill.backgroundColor = style.pressedCandidate
         right.backgroundColor = style.separator
         bottom.backgroundColor = style.separator
         accessibilityLabel = text
     }
 
     override var isHighlighted: Bool {
-        didSet { contentView.backgroundColor = isHighlighted ? style?.separator : .clear }
+        didSet { if isHighlighted != oldValue { fill.showPressed(isHighlighted) } }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        fill.layer.removeAllAnimations()
+        fill.alpha = 0
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let hair = 1 / max(traitCollection.displayScale, 1)
         let b = contentView.bounds
+        fill.frame = b.insetBy(dx: 4, dy: 5)
         label.frame = b.insetBy(dx: 8, dy: 0)
         right.frame = CGRect(x: b.width - hair, y: 10, width: hair, height: b.height - 20)
         bottom.frame = CGRect(x: 0, y: b.height - hair, width: b.width, height: hair)

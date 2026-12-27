@@ -17,7 +17,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "fontSize": 20,             // iOS：14…30（pt）。Windows 用 windows.fontSize
     "fontWeight": 400,          // 100…900。Windows 可取任意值（可变字体），iOS 按 100 取整
     "candidateCount": 6,        // 3…9（保留兼容字段；iOS 为连续滚动候选栏，Windows 使用 windows.candidateCount）
-    "showPinyin": true,         // iOS：候选上方显示正在输入的拼音。Windows 用 windows.showPinyin
+    "showPinyin": true,         // iOS：正在输入的拼音显示在哪里。true 候选栏，false 输入框。Windows 用 windows.showPinyin
     "accent": "system"          // system 或 #RRGGBB
   },
   "input": {
@@ -28,7 +28,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     },
     "defaultLayout": "qwerty",  // iOS：qwerty（26 键）| t9（九键）
     "spaceSelectsFirst": true,
-    "traditional": false        // 繁体输出（iOS 与 Windows 通用）
+    "traditional": false,       // 繁体输出（iOS 与 Windows 通用）
+    "nextWords": true           // iOS：上屏后联想下一个词（学到的搭配在 next-words.json，只存在本机）
   },
   "keyboard": {                 // 仅 iOS
     "heightScale": 1.0,         // 0.85…1.25
@@ -36,6 +37,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "hapticStrength": "light",  // light | medium | rigid
     "sound": true,
     "keyPopup": true,
+    "smartKeys": true,          // 按已输入的字母调整字母键的触控范围
     "toolbarAlignment": "center" // center | trailing：工具栏圆形按钮居中或靠右
   },
   "hotwords": {

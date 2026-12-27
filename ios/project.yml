@@ -29,6 +29,8 @@ targets:
           - "Resources/RimeShared/**"
           - "Resources/Legal/**"
       - path: Shared
+      - path: Keyboard          # for KeyboardTestView; debug builds only, see EXCLUDED_SOURCE_FILE_NAMES
+        excludes: ["Fonts/**", "Predict/**", "*.plist", "*.entitlements"]
       - path: App/Resources/RimeShared
         type: folder
         buildPhase: resources
@@ -59,7 +61,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.atlanyuey.ayime.pair
             CFBundleURLSchemes: [ayime]
-        NSLocalNetworkUsageDescription: 用于在同一个 Wi-Fi 内与电脑上的月影输入法配对，同步剪贴板、用户词库和 AI 翻译设置。
+        NSLocalNetworkUsageDescription: 用于在局域网内与电脑上的月影输入法配对，同步剪贴板、用户词库和 AI 翻译设置。
         NSBonjourServices: [_ayime._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true   # http:// only to models on the user's own network
@@ -81,6 +83,9 @@ targets:
         PRODUCT_NAME: AYIME
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+      configs:
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: [KeyboardViewController.swift, KeyboardEngine.swift, KeyboardSync.swift, KeyboardTranslator.swift]
 
   AYIMEKeyboard:
     type: app-extension
@@ -89,8 +94,13 @@ targets:
       - path: Keyboard
         excludes:
           - "Fonts/**"
+          - "Predict/**"
       - path: Shared
       - path: Keyboard/Fonts   # shared with the app, see BuiltInFont
+        type: folder
+        buildPhase: resources
+        optional: true
+      - path: Keyboard/Predict # next words and letter statistics, see Prediction
         type: folder
         buildPhase: resources
         optional: true
@@ -114,7 +124,7 @@ targets:
             PrefersRightToLeft: false
             PrimaryLanguage: zh-Hans
             RequestsOpenAccess: true
-        NSLocalNetworkUsageDescription: 用于在同一个 Wi-Fi 内与电脑上的月影输入法同步剪贴板和用户词库。
+        NSLocalNetworkUsageDescription: 用于在局域网内与电脑上的月影输入法同步剪贴板和用户词库。
         NSBonjourServices: [_ayime._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

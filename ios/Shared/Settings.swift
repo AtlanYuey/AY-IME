@@ -18,7 +18,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var fontSize: Double = 20          // candidate text size (pt)
         var fontWeight: Int = 400          // 100…900
         var candidateCount: Int = 6        // page size used by the engine
-        var showPinyin: Bool = true        // show the pinyin being composed above candidates
+        var showPinyin: Bool = true        // the pinyin being typed: true above the candidates, false in the text field
         var accent: String = "system"      // "system" or #RRGGBB
     }
 
@@ -27,6 +27,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var defaultLayout: Layout = .qwerty
         var spaceSelectsFirst = true
         var traditional = false            // 繁体输出 (toolbar 繁 button)
+        var nextWords = true               // 联想: after a word, the words that often follow it
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -35,6 +36,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             defaultLayout = (try? c.decode(Layout.self, forKey: .defaultLayout)) ?? .qwerty
             spaceSelectsFirst = (try? c.decode(Bool.self, forKey: .spaceSelectsFirst)) ?? true
             traditional = (try? c.decode(Bool.self, forKey: .traditional)) ?? false
+            nextWords = (try? c.decode(Bool.self, forKey: .nextWords)) ?? true
         }
     }
 
@@ -58,6 +60,8 @@ struct AYSettings: Codable, Equatable, Sendable {
         var hapticStrength: HapticStrength = .light
         var sound = true
         var keyPopup = true
+        /// Likely letters reach further, unlikely ones less (`KeyTargets`).
+        var smartKeys = true
         /// Where the round toolbar buttons sit between the mark and the hide button.
         var toolbarAlignment: ToolbarAlignment = .center
 
@@ -70,6 +74,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             hapticStrength = (try? c.decode(HapticStrength.self, forKey: .hapticStrength)) ?? d.hapticStrength
             sound = (try? c.decode(Bool.self, forKey: .sound)) ?? d.sound
             keyPopup = (try? c.decode(Bool.self, forKey: .keyPopup)) ?? d.keyPopup
+            smartKeys = (try? c.decode(Bool.self, forKey: .smartKeys)) ?? d.smartKeys
             toolbarAlignment = (try? c.decode(ToolbarAlignment.self, forKey: .toolbarAlignment)) ?? d.toolbarAlignment
         }
     }

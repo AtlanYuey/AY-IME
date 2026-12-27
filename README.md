@@ -19,6 +19,8 @@
 - 热词：云端每小时检查搜狗新词库，有变化才重新生成；设备每 2 小时在后台检查并更新，无需重装
 - 外观：字体导入、字号、粗细、候选数量、横排/竖排、圆角、配色、深浅色
 - 手感：按键音、震动、键盘高度（iOS）
+- 智能触控范围（iOS）：按已输入的字母放大可能的键、缩小不可能的键，按键中间永远是它自己。做法来自论文 [Usability Guided Key-Target Resizing for Soft Keyboards](https://www.microsoft.com/en-us/research/publication/usability-guided-key-target-resizing-for-soft-keyboards)（IUI 2010）
+- 上屏后联想下一个词（iOS），会记住你常连着打的词，只存在本机
 - 快捷键：中英切换键、翻页键、第二/三候选键（Windows）
 - AI 翻译：打中文，停一下就给出译文，回车上屏。电脑按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> 打开，iPhone 点键盘上方的「译」。支持 DeepSeek、通义、智谱、Kimi、豆包、OpenAI、Claude、Gemini 等 45 家在线服务、本机模型与任何兼容 OpenAI 的接口，也可以在电脑上用 ChatGPT 账号登录，配对的 iPhone 直接共用
 - 局域网同步：电脑与 iPhone 互传剪贴板、互相备份自造词和常用词、共享 AI 翻译的配置，端到端加密，不经过任何服务器（之后加入云端模式）
@@ -42,7 +44,7 @@
    电脑收到后会提示，直接 <kbd>Ctrl</kbd> + <kbd>V</kbd> 即可。
 4. 自造词和词频在打开键盘时自动合并，每 30 分钟一次。
 
-两台设备需要在同一个 Wi-Fi，iPhone 键盘需要开启「完全访问」。协议与安全设计见 [docs/SYNC.md](docs/SYNC.md)。
+两台设备需要在同一个局域网（电脑连着几个网络时，手机会逐个寻找），iPhone 键盘需要开启「完全访问」。协议与安全设计见 [docs/SYNC.md](docs/SYNC.md)。
 
 ## 目录
 

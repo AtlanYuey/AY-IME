@@ -34,7 +34,7 @@ struct SyncView: View {
                 } header: {
                     Text("同步内容")
                 } footer: {
-                    Text("只在同一个 Wi-Fi 内加密传输，不经过任何服务器。键盘需要开启「完全访问」才能连接电脑。")
+                    Text("只在局域网内加密传输，不经过任何服务器。键盘需要开启「完全访问」才能连接电脑。")
                 }
 
                 if sync.enabled && sync.clipboard {
@@ -176,7 +176,7 @@ private struct UnpairedSections: View {
             VStack(spacing: 14) {
                 PairingGraphic(phase: .ready)
                 Text("与电脑同步").font(.title3.bold())
-                Text("和 Windows 版月影输入法互传剪贴板、互相备份自造词、共用 AI 翻译。只在同一个 Wi-Fi 内加密传输，不经过任何服务器。")
+                Text("和 Windows 版月影输入法互传剪贴板、互相备份自造词、共用 AI 翻译。只在局域网内加密传输，不经过任何服务器。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -192,7 +192,7 @@ private struct UnpairedSections: View {
         } header: {
             Text("配对步骤")
         } footer: {
-            Text("两台设备需要连接同一个 Wi-Fi。")
+            Text("两台设备要在同一个局域网里。电脑同时连着几个网络也没关系，这台设备会自己找到能用的那个。")
         }
     }
 }
@@ -336,13 +336,15 @@ struct PairingSheet: View {
     private func message(_ phase: AppModel.PairingPhase) -> String {
         switch phase {
         case .ready:
-            var text = "配对后，这台设备可以和电脑互传剪贴板、合并自造词。数据只在同一个 Wi-Fi 内加密传输。"
+            var text = "配对后，这台设备可以和电脑互传剪贴板、合并自造词。数据只在局域网内加密传输。"
             if let old = model.syncState.computer, old.id != link.computerID {
                 text += "\n将替换已配对的「\(old.name)」。"
             }
             return text
         case .working:
-            return "如果出现「查找并连接本地网络上的设备」提示，请选择「允许」。"
+            let count = link.addresses.count
+            return (count > 1 ? "正在电脑连接的 \(count) 个网络里寻找。\n" : "")
+                + "如果出现「查找并连接本地网络上的设备」提示，请选择「允许」。"
         case .done:
             return "在键盘候选栏点击剪贴板按钮，就能看到电脑上复制的文字。"
         case .needsPermission:

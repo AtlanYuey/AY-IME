@@ -5,9 +5,17 @@ struct AYIMEApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
+    @ViewBuilder private var page: some View {
+        #if DEBUG
+        if KeyboardTestView.isOn { KeyboardTestView() } else { HomeView() }
+        #else
+        HomeView()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            HomeView()
+            page
                 .environment(model)
                 .task { await model.onLaunch() }
                 .onOpenURL { model.handleOpenURL($0) }

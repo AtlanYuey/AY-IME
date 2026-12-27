@@ -1,13 +1,17 @@
 import UIKit
 
-/// Top strip of the keyboard. While typing it shows the pinyin being composed
-/// and a horizontally scrolling candidate row; otherwise a toolbar: the app mark,
+/// Top strip of the keyboard. While typing it shows the pinyin being composed (unless that is in
+/// the text field) and a horizontally scrolling candidate row; after a word the words that often
+/// follow it, in the same row; otherwise a toolbar: the app mark,
 /// round buttons (layout, 繁/简, translation, clipboard overview, text editing) and a button
 /// that hides the keyboard.
 final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     enum ToolbarItem { case toggleLayout, traditional, translate, clipboard, edit, dismiss, suggestion, dismissSuggestion }
 
     var onSelect: ((Int) -> Void)?
+    var onSelectNextWord: ((String) -> Void)?
+    var onDismissNextWords: (() -> Void)?
+    var onPress: (() -> Void)?                    // feedback: a finger rests on a candidate
     var onExpand: (() -> Void)?
     var onLoadMore: (() -> Void)?
     var onDeleteCandidate: ((Int) -> Void)?
@@ -21,6 +25,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private(set) var candidates: [RimeCandidateItem] = []
     private var highlighted = 0
     private var composing = false
+    private var suggesting = false                // `candidates` are words that may follow
+    private var showsCandidates: Bool { composing || suggesting }
+    private let press = CandidatePress()
     private var lastInput = ""
     private var hasMoreCandidates = false
     private var lastCollectionSize = CGSize.zero
@@ -58,7 +65,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         layout.scrollDirection = .horizontal
         layout.minimumLineSpacing = 0
         layout.minimumInteritemSpacing = 0
-        layout.sectionInset = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 4)
+        layout.sectionInset = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 5)
         flow = layout
         collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
@@ -69,6 +76,8 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         collection.backgroundColor = .clear
         collection.showsHorizontalScrollIndicator = false
         collection.alwaysBounceHorizontal = true
+        collection.delaysContentTouches = false   // the candidate lights up at once
+        press.onPress = { [weak self] in self?.onPress?() }
         collection.dataSource = self
         collection.delegate = self
         collection.register(CandidateCell.self, forCellWithReuseIdentifier: CandidateCell.reuseID)
@@ -77,10 +86,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         collection.addGestureRecognizer(longPress)
         addSubview(collection)
 
-        expandButton.setImage(UIImage(systemName: "chevron.down",
-                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
-        expandButton.accessibilityLabel = "展开候选"
         addSubview(expandSeparator)
         addSubview(expandButton)
 
@@ -151,14 +157,22 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         self.showPinyin = showPinyin
         if changed {
             applyStyle()
+            updateVisibility(animated: false)
             collection.reloadData()
             setNeedsLayout()
         }
     }
 
-    func update(snapshot: RimeSnapshot) {
-        let wasComposing = composing
+    func update(snapshot: RimeSnapshot, nextWords: [String] = []) {
+        let was = (composing, suggesting)
+        var snapshot = snapshot
         composing = snapshot.isComposing
+        suggesting = !composing && !nextWords.isEmpty
+        if suggesting {
+            snapshot.candidates = nextWords.enumerated().map { RimeCandidateItem(index: $0.offset, text: $0.element, comment: "") }
+            snapshot.highlighted = -1
+            snapshot.hasMoreCandidates = false
+        }
         hasMoreCandidates = snapshot.hasMoreCandidates
         preeditLabel.text = snapshot.preedit
         let isAppend = snapshot.input == lastInput
@@ -173,7 +187,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
             collection.reloadData()
             if listChanged && !isAppend { collection.setContentOffset(.zero, animated: false) }
         }
-        if wasComposing != composing { updateVisibility(animated: true) }
+        if was != (composing, suggesting) { updateVisibility(animated: true) }
         setNeedsLayout()
     }
 
@@ -221,16 +235,23 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     }
 
     private func updateVisibility(animated: Bool) {
+        let shows = showsCandidates
         let apply = {
-            self.toolbar.alpha = self.composing ? 0 : 1
-            self.collection.alpha = self.composing ? 1 : 0
-            self.preeditLabel.alpha = self.composing ? 1 : 0
-            self.expandButton.alpha = self.composing ? 1 : 0
-            self.expandSeparator.alpha = self.composing ? 1 : 0
+            self.toolbar.alpha = shows ? 0 : 1
+            self.collection.alpha = shows ? 1 : 0
+            self.preeditLabel.alpha = self.composing && self.showPinyin ? 1 : 0
+            self.expandButton.alpha = shows ? 1 : 0
+            self.expandSeparator.alpha = shows ? 1 : 0
         }
-        toolbar.isUserInteractionEnabled = !composing
-        collection.isUserInteractionEnabled = composing
-        expandButton.isUserInteractionEnabled = composing
+        toolbar.isUserInteractionEnabled = !shows
+        collection.isUserInteractionEnabled = shows
+        expandButton.isUserInteractionEnabled = shows
+        if shows {
+            expandButton.setImage(UIImage(systemName: suggesting ? "xmark" : "chevron.down",
+                                          withConfiguration: UIImage.SymbolConfiguration(pointSize: suggesting ? 13 : 15, weight: .medium)),
+                                  for: .normal)
+            expandButton.accessibilityLabel = suggesting ? "关闭联想" : "展开候选"
+        }
         if animated {
             UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
         } else {
@@ -311,22 +332,27 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let text = candidates[indexPath.item].text as NSString
         let w = ceil(text.size(withAttributes: [.font: style.candidateFont]).width)
-        return CGSize(width: max(36, w + 22), height: max(1, collectionView.bounds.height))
+        return CGSize(width: max(44, w + 28), height: max(1, collectionView.bounds.height))
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < candidates.count else { return }
-        onSelect?(candidates[indexPath.item].index)
+        press.selected()
+        let c = candidates[indexPath.item]
+        if suggesting { onSelectNextWord?(c.text) } else { onSelect?(c.index) }
     }
 
+    func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) { press.began() }
+    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) { press.ended() }
+
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
+        guard gesture.state == .began, composing else { return }
         let p = gesture.location(in: collection)
         guard let indexPath = collection.indexPathForItem(at: p), indexPath.item < candidates.count else { return }
         onDeleteCandidate?(candidates[indexPath.item].index)
     }
 
-    @objc private func expandTapped() { onExpand?() }
+    @objc private func expandTapped() { if suggesting { onDismissNextWords?() } else { onExpand?() } }
     @objc private func layoutTapped() { onToolbar?(.toggleLayout) }
     @objc private func traditionalTapped() { onToolbar?(.traditional) }
     @objc private func dismissTapped() { onToolbar?(.dismiss) }
@@ -455,17 +481,57 @@ final class MoonMark: UIView {
     }
 }
 
-/// A single candidate. The current one is told apart by colour only, no box.
+/// When to click and tap for a candidate: as soon as a finger rests on it, but not when the finger
+/// only came to scroll. A tap too short for that gets its feedback when it ends.
+@MainActor
+final class CandidatePress {
+    var onPress: (() -> Void)?
+    private var waiting: DispatchWorkItem?
+    private var given = false
+
+    func began() {
+        waiting?.cancel()
+        given = false
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.give() } }
+        waiting = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
+    }
+
+    /// The finger is up or has begun to scroll; a tap is `selected()` right after this.
+    func ended() {
+        waiting?.cancel()
+        waiting = nil
+    }
+
+    func selected() {
+        waiting?.cancel()
+        waiting = nil
+        if !given { give() }
+        given = false
+    }
+
+    private func give() {
+        given = true
+        onPress?()
+    }
+}
+
+/// A single candidate. The current one is told apart by colour only, no box; a pressed one
+/// has a soft fill.
 final class CandidateCell: UICollectionViewCell {
     static let reuseID = "CandidateCell"
     private let label = UILabel()
+    private let fill = UIView()
     private var style: KeyboardStyle?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         label.textAlignment = .center
+        fill.layer.cornerCurve = .continuous
+        fill.layer.cornerRadius = 9
+        fill.alpha = 0
+        contentView.addSubview(fill)
         contentView.addSubview(label)
-        contentView.layer.cornerCurve = .continuous
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -478,20 +544,38 @@ final class CandidateCell: UICollectionViewCell {
         label.text = text
         label.font = font
         label.textColor = highlighted ? style.accentText : style.keyText
+        fill.backgroundColor = style.pressedCandidate
         accessibilityLabel = text
         accessibilityTraits = highlighted ? [.button, .selected] : .button
     }
 
     override var isHighlighted: Bool {
-        didSet {
-            guard let style else { return }
-            contentView.backgroundColor = isHighlighted ? style.separator : .clear
-        }
+        didSet { if isHighlighted != oldValue { fill.showPressed(isHighlighted) } }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        fill.layer.removeAllAnimations()
+        fill.alpha = 0
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        contentView.layer.cornerRadius = 8
-        label.frame = contentView.bounds
+        let b = contentView.bounds
+        let height = min(b.height - 4, label.font.lineHeight + 12)
+        fill.frame = CGRect(x: 3, y: (b.height - height) / 2, width: b.width - 6, height: height)
+        label.frame = b
+    }
+}
+
+extension UIView {
+    /// The fill of a pressed candidate: there at once, gone softly.
+    func showPressed(_ pressed: Bool) {
+        if pressed {
+            layer.removeAllAnimations()
+            alpha = 1
+        } else {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.alpha = 0 }
+        }
     }
 }

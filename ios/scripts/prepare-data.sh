@@ -3,8 +3,10 @@
 #   - 万象拼音 base package (latest release of amzxyz/rime-wanxiang)
 #   - today's AY hot-word dictionary (release "hotwords" of this repository)
 #   - AtlanYuey Sans SC and AtlanYuey Sans R SC (variable fonts), placed in the keyboard extension
+#   - what the keyboard needs to look ahead (next words, letter statistics), made from the dictionaries
 #   - license texts shown in the app
-# Output: ios/App/Resources/RimeShared (+ Legal files) and ios/Keyboard/Fonts, ignored by git.
+# Output: ios/App/Resources/RimeShared (+ Legal files), ios/Keyboard/Fonts and ios/Keyboard/Predict,
+# ignored by git.
 # Needs: gh (authenticated via GH_TOKEN in CI), curl, unzip.
 set -euo pipefail
 
@@ -30,6 +32,10 @@ cp -R "$SRC/." "$OUT/"
 # Desktop front-end configs and docs are not used on iOS.
 rm -f "$OUT"/weasel*.yaml "$OUT"/squirrel*.yaml "$OUT"/*.md "$OUT"/*.png "$OUT"/*.gram
 rm -rf "$OUT"/.github "$OUT"/custom "$OUT"/简纯+.trime.yaml 2>/dev/null || true
+
+echo "==> next words and letter statistics"
+rm -rf "$IOS_DIR/Keyboard/Predict"
+python3 "$ROOT/tools/predict/build_predict.py" "$OUT" "$IOS_DIR/Keyboard/Predict"
 
 echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"

@@ -151,6 +151,144 @@ final class ScreensTests: XCTestCase {
         print("VALUE:", String(describing: field.value))
     }
 
+    // MARK: the real keyboard, on the test page of the app
+
+    private func element(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    @discardableResult
+    private func press(_ label: String, in app: XCUIApplication, for seconds: TimeInterval? = nil) -> Bool {
+        let e = element(label, in: app)
+        guard e.waitForExistence(timeout: 3) else {
+            XCTFail("no element \(label)")
+            return false
+        }
+        // By place: what lies on the keyboard is not always "hittable" for the test.
+        let middle = e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        if let seconds { middle.press(forDuration: seconds) } else { middle.tap() }
+        return true
+    }
+
+    private func letters(_ text: String, in app: XCUIApplication) {
+        for c in text { press(String(c).uppercased(), in: app) }
+    }
+
+    private func expect(_ field: XCUIElement, _ wanted: String, _ what: String) {
+        pause(0.6)
+        let value = field.value as? String ?? "nil"
+        print("VALUE: \(what): [\(value)]")
+        XCTAssertEqual(value, wanted, what)
+    }
+
+    func testOwnKeyboard() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-keyboardTest"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["准备好了"].waitForExistence(timeout: 300), "not deployed")
+        app.buttons["拼音在候选栏"].tap()
+        let text = app.textViews["text"]
+        text.tap()
+        pause(5)
+        save("own-keyboard")
+        guard element("空格", in: app).exists else {
+            print("KEYS:", app.debugDescription.prefix(6000))
+            return XCTFail("the keyboard is not there")
+        }
+
+        // Pinyin above the candidates, then words that may follow.
+        letters("nihao", in: app)
+        pause(1)
+        save("own-typing")
+        expect(text, "", "pinyin stays out of the field")
+        press("空格", in: app)
+        expect(text, "你好", "a word")
+        letters("rengong", in: app)
+        press("人工", in: app)
+        pause(0.5)
+        save("own-next-words")
+        expect(text, "你好人工", "a tapped candidate")
+        press("智能", in: app)
+        expect(text, "你好人工智能", "a next word")
+        press("，", in: app)
+        pause(0.5)
+        save("own-after-comma")
+        expect(text, "你好人工智能，", "a comma")
+
+        // Between O and P: after "zh" it is an O.
+        letters("zh", in: app)
+        let o = element("O", in: app).frame, p = element("P", in: app).frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: (o.maxX + p.minX) / 2 + 2, dy: o.midY)).tap()
+        letters("ngguo", in: app)
+        pause(0.5)
+        save("own-between-keys")
+        press("空格", in: app)
+        expect(text, "你好人工智能，中国", "between two keys")
+
+        // The editing panel.
+        press("关闭联想", in: app)
+        pause(0.5)
+        press("文字编辑", in: app)
+        pause(1)
+        save("own-edit")
+        press("选择", in: app)
+        for _ in 0..<3 { press("光标左移", in: app) }
+        pause(0.5)
+        save("own-select-left")
+        XCTAssertTrue(element("已选 3 字：，中国", in: app).exists, "three characters chosen")
+        press("剪切", in: app)
+        expect(text, "你好人工智能", "cut")
+        press("开头", in: app)
+        pause(1)
+        press("选择", in: app)
+        press("光标右移", in: app, for: 0.05)
+        press("光标右移", in: app, for: 0.05)
+        pause(0.5)
+        save("own-select-right")
+        XCTAssertTrue(element("已选 2 字：你好", in: app).exists, "two characters chosen")
+        press("删除", in: app)
+        expect(text, "人工智能", "delete")
+        press("末尾", in: app)
+        pause(1)
+        press("粘贴", in: app)
+        pause(1)
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        if allow.exists { allow.tap() }
+        expect(text, "人工智能，中国", "paste at the end")
+        press("光标左移", in: app, for: 1.6)
+        press("返回键盘", in: app)
+        pause(0.5)
+        letters("wo", in: app)
+        press("空格", in: app)
+        expect(text, "我人工智能，中国", "a held arrow goes to the start")
+
+        // Pinyin in the text field.
+        for (name, field) in [("view", text), ("field", app.textFields["field"])] {
+            app.buttons["拼音在输入框"].tap()
+            field.tap()
+            pause(3)
+            let before = name == "view" ? field.value as? String ?? "" : ""
+            letters("ceshi", in: app)
+            pause(1)
+            save("own-inline-\(name)")
+            let value = field.value as? String ?? ""
+            print("VALUE: inline \(name): [\(value)]")
+            XCTAssertTrue(value.contains("ce shi") || value.contains("ce'shi"), "pinyin in the \(name)")
+            press("空格", in: app)
+            pause(0.6)
+            let after = field.value as? String ?? ""
+            print("VALUE: inline word \(name): [\(after)]")
+            XCTAssertTrue(after.contains("测试") && !after.contains("ce") && after.count == before.count + 2, "word in the \(name)")
+            letters("ni", in: app)
+            press("删除", in: app)
+            press("删除", in: app)
+            expect(field, after, "deleted pinyin leaves nothing in the \(name)")
+        }
+        save("own-end")
+    }
+
     private func type(_ text: String, in app: XCUIApplication) {
         for ch in text {
             let key = app.keys[String(ch).uppercased()].exists ? app.keys[String(ch).uppercased()] : app.keys[String(ch)]

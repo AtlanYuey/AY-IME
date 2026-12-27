@@ -13,7 +13,7 @@ Windows 的 AYIMEServer 是同步中心，iPhone / iPad 连接它。两边只在
 
 - 电脑用 DNS-SD 注册服务 `_ayime._tcp`（实例名为电脑名，TXT 记录 `id=<电脑 ID>`、`v=1`）。
 - 默认端口 `47321`，被占用时改用系统分配的端口；实际端口写在服务记录和配对链接里。
-- iOS 先连服务记录（地址变化也能找到），失败再试配对时记录的 IP 地址。
+- iOS 优先尝试上次记录的直连 IPv4（快速），250 ms 后再并发探测 Bonjour 服务记录（地址或端口变化时仍能自动重连）。
 
 ## 配对
 
@@ -29,11 +29,11 @@ ayime://pair?v=1&id=<电脑ID>&n=<电脑名>&sn=<服务实例名>&a=<IP1>,<IP2>&
 deviceKey = HKDF-SHA256(ikm = S, salt = "AY-IME pair v1", info = 电脑ID + "|" + 设备ID, 32 字节)
 ```
 
-电脑用 DPAPI 加密保存设备密钥（`%APPDATA%\AY-IME\sync\devices.json`），iOS 存进钥匙串（App Group 共享，键盘扩展在「允许完全访问」后可以读取）。
+电脑用 DPAPI 加密保存设备密钥（`%APPDATA%\AY-IME\sync\devices.json`），iOS 存进共享钥匙串组（`keychain-access-groups` / App Group，App 与键盘扩展共享读取）。
 
 ## 连接
 
-TCP。每一帧是 4 字节大端长度加内容。握手前单帧不超过 4 KB，握手后不超过 32 MB。
+TCP。每一帧是 4 字节大端长度加内容。握手前单帧不超过 4 KB，握手后不超过 64 MB。
 
 1. 客户端发送明文 JSON：`{"v":1,"op":"hello","id":"<设备ID>","nonce":"<16 字节 base64>","pair":false}`
 2. 服务端回复明文 JSON：`{"v":1,"id":"<电脑ID>","nonce":"<16 字节 base64>"}`，或 `{"v":1,"error":"unpaired" | "no-pairing" | "busy"}` 后断开。
@@ -54,13 +54,14 @@ TCP。每一帧是 4 字节大端长度加内容。握手前单帧不超过 4 KB
 
 | 请求 | 响应 |
 |---|---|
-| `{"op":"pair","name":"iPhone"}`（仅配对连接的第一条） | `{"ok":true,"name":"<电脑名>"}` |
+| `{"op":"pair","name":"iPhone"}`（仅配对连接的第一条） | `{"ok":true,"name":"<电脑名>","addresses":[…],"port":<端口>,"serviceName":"<实例名>"}` |
+| `{"op":"ping"}` | `{"ok":true,"name":"<电脑名>","addresses":[…],"port":<端口>,"serviceName":"<实例名>","clipboard":true,"dictionary":true}` |
 | `{"op":"clip.get","after":<序号>}` | `{"ok":true,"seq":<最新序号>,"items":[{"seq":1,"text":"…","time":<Unix 秒>,"from":"<来源设备ID>"}]}`（最多 20 条，新的在前） |
-| `{"op":"clip.put","text":"…"}` | `{"ok":true}`，电脑剪贴板随即变成这段文字 |
+| `{"op":"clip.put","text":"…"}` | `{"ok":true}`，电脑剪贴板随即变成这段文字（单次上限 1 MB） |
 | `{"op":"dict.get"}` | 电脑先执行一次 `sync_user_data`，再返回 `{"ok":true,"installation":"<电脑安装ID>","files":[{"name":"wanxiang.userdb.txt","data":"<base64>"}]}` |
-| `{"op":"dict.put","installation":"<设备安装ID>","files":[…]}` | `{"ok":true}`，电脑写入 `sync/<设备安装ID>/` 后在后台合并 |
+| `{"op":"dict.put","installation":"<设备安装ID>","files":[…]}` | `{"ok":true}`，电脑写入 `sync/<设备安装ID>/` 后在后台合并（单次最多 64 个文件、合计 44 MB） |
 
-出错时返回 `{"ok":false,"error":"<原因>"}`。文件名必须匹配 `^[A-Za-z0-9_.-]+\.userdb\.txt$`，安装 ID 必须匹配 `^[A-Za-z0-9_-]{1,64}$`。
+出错时返回 `{"ok":false,"error":"<原因>"}`。文件名必须匹配 `^[A-Za-z0-9_.-]+\.userdb\.txt$`（拒绝 Windows 保留设备名），安装 ID 必须匹配 `^[A-Za-z0-9_-]{1,64}$`。
 
 ## 词库合并顺序（由 iOS 键盘发起）
 
@@ -73,6 +74,6 @@ librime 的合并按词条的使用次数和时间计算，重复合并同一份
 ## 安全
 
 - 同步默认关闭；只有打开「局域网同步」后电脑才监听端口。
-- 只接受来自局域网地址（私有地址、链路本地地址、100.64.0.0/10）的连接；安装程序只为「专用网络」添加防火墙规则。
-- 电脑剪贴板历史只保存在内存里，最多 20 条，退出即清空；带有「不记录到剪贴板历史」标记的内容（密码管理器等）不会被同步。
-- 移除设备后，它的密钥立即作废。
+- 只接受来自局域网地址（私有地址、链路本地地址、100.64.0.0/10）的连接；安装程序只为「专用 / 域网络」添加防火墙放行规则，公用网络显式阻止。
+- 电脑剪贴板历史只保存在内存里，最多 20 条，退出即清空；Windows 带有「不记录到剪贴板历史 / 忽略剪贴板查看器」标记、iOS 带有受保护/临时剪贴板标记的内容（密码管理器等）不会被同步。
+- 移除设备后，它的密钥立即作废，且已建立的活跃连接会被立即切断。

@@ -10,23 +10,34 @@ import sys
 
 
 def syllables(data: bytes) -> list[str]:
+    if len(data) < 0x1544 or data[5:8] != b"CS\x01":
+        raise ValueError("not a Sogou .scel file")
     pos = 0x1540
     count = struct.unpack_from("<I", data, pos)[0]
     pos += 4
+    if count > 10_000:
+        raise ValueError(f"unreasonable syllable count: {count}")
     out = []
     for _ in range(count):
+        if pos + 4 > len(data):
+            raise ValueError("truncated .scel pinyin table")
         _idx, size = struct.unpack_from("<HH", data, pos)
         pos += 4
-        out.append(data[pos:pos + size].decode("utf-16-le"))
+        if pos + size > len(data):
+            raise ValueError("truncated .scel syllable entry")
+        out.append(data[pos:pos + size].decode("utf-16-le", "ignore"))
         pos += size
     return out
 
 
 def main() -> None:
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: gen_syllables.py <file.scel> <output.swift>")
     src, dst = sys.argv[1], sys.argv[2]
-    items = syllables(open(src, "rb").read())
-    # Sogou spells ü as v; 万象 also accepts "ue" after n/l.
-    items = sorted({s for s in items if s.isascii() and s.isalpha()})
+    with open(src, "rb") as f:
+        items = syllables(f.read())
+    # Sogou spells ü as v; 万象 also accepts "ue" after n/l. Exclude uppercase A-Z headers.
+    items = sorted({s for s in items if s.isascii() and s.isalpha() and s.islower()})
     for extra in ("lue", "nue"):
         if extra not in items:
             items.append(extra)

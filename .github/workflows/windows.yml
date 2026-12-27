@@ -8,6 +8,9 @@ on:
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true

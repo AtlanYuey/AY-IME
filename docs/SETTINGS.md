@@ -16,7 +16,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "fontFamily": "system",     // "system"：iOS 系统字体 / Windows 鸿蒙黑体；或导入字体的家族名
     "fontSize": 20,             // iOS：14…30（pt）。Windows 用 windows.fontSize
     "fontWeight": 400,          // 100…900，按 100 取整
-    "candidateCount": 6,        // iOS：3…6。Windows 用 windows.candidateCount
+    "candidateCount": 6,        // 3…9（保留兼容字段；iOS 为连续滚动候选栏，Windows 使用 windows.candidateCount）
     "showPinyin": true,         // iOS：候选上方显示正在输入的拼音。Windows 用 windows.showPinyin
     "accent": "system"          // system 或 #RRGGBB
   },
@@ -27,7 +27,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
       "an_ang": false, "en_eng": false, "in_ing": false
     },
     "defaultLayout": "qwerty",  // iOS：qwerty（26 键）| t9（九键）
-    "spaceSelectsFirst": true
+    "spaceSelectsFirst": true,
+    "traditional": false        // 繁体输出（iOS 与 Windows 通用）
   },
   "keyboard": {                 // 仅 iOS
     "heightScale": 1.0,         // 0.85…1.25

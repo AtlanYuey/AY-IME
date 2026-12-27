@@ -8,6 +8,9 @@ on:
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -34,7 +37,7 @@ jobs:
 
       - name: Install build tools
         if: steps.cache.outputs.cache-hit != 'true'
-        run: brew install ninja || true
+        run: command -v ninja >/dev/null || brew install ninja
 
       - name: Build librime for iOS
         if: steps.cache.outputs.cache-hit != 'true'
@@ -64,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v7
         with:
           name: CRime.xcframework
           path: ios/Vendor
@@ -80,7 +83,7 @@ jobs:
 
       - name: Generate Xcode project
         run: |
-          brew install xcodegen || true
+          command -v xcodegen >/dev/null || brew install xcodegen
           cd ios && xcodegen generate
 
       - name: Build

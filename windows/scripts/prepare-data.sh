@@ -38,6 +38,15 @@ echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"
 curl -fsSL --retry 3 -o "$DATA/ay_hotwords.dict.yaml" "$base/ay_hotwords.dict.yaml"
 curl -fsSL --retry 3 -o "$DATA/ay_hotwords.manifest.json" "$base/manifest.json"
+"$PY" - "$DATA/ay_hotwords.dict.yaml" "$DATA/ay_hotwords.manifest.json" <<'PYEOF'
+import hashlib, json, sys
+dict_path, manifest_path = sys.argv[1], sys.argv[2]
+m = json.load(open(manifest_path, encoding="utf-8"))
+raw = open(dict_path, "rb").read()
+got_sha = hashlib.sha256(raw).hexdigest()
+if len(raw) != int(m["size"]) or got_sha != str(m["sha256"]).lower():
+    raise SystemExit(f"hotwords integrity mismatch: size={len(raw)} vs {m['size']}, sha={got_sha} vs {m['sha256']}")
+PYEOF
 
 echo "==> version stamp"
 wx_version="$(cat "$DATA/version.txt" 2>/dev/null | tr -d '\r\n' || echo unknown)"
@@ -46,8 +55,9 @@ data_hash="$("$PY" - "$DATA" <<'PYEOF'
 import hashlib, os, sys
 root = sys.argv[1]
 h = hashlib.sha256()
-for dirpath, _, files in os.walk(root):
-    for name in files:
+for dirpath, dirs, files in os.walk(root):
+    dirs.sort()
+    for name in sorted(files):
         path = os.path.join(dirpath, name)
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         if rel == "ay_data_version.txt":

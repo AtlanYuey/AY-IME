@@ -37,8 +37,12 @@ jobs:
       - name: Fetch previous hotword release
         run: |
           mkdir -p prev
-          gh release download hotwords -R "$GITHUB_REPOSITORY" -D prev \
-            -p manifest.json -p state.json || echo "No previous release yet"
+          if gh release view hotwords -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download hotwords -R "$GITHUB_REPOSITORY" -D prev \
+              -p manifest.json -p state.json
+          else
+            echo "No previous release yet"
+          fi
 
       - name: Check upstream
         id: check
@@ -46,6 +50,10 @@ jobs:
           FORCE: ${{ github.event_name == 'push' || inputs.force == true }}
         run: |
           tag=$(gh api repos/amzxyz/rime-wanxiang/releases/latest --jq .tag_name)
+          if [[ ! "$tag" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+            echo "error: invalid wanxiang release tag: $tag" >&2
+            exit 1
+          fi
           echo "wanxiang release: $tag"
           echo "wanxiang=$tag" >> "$GITHUB_OUTPUT"
           args=(--check --upstream "wanxiang=$tag")
@@ -59,7 +67,7 @@ jobs:
           TAG: ${{ steps.check.outputs.wanxiang }}
         run: |
           mkdir -p wanxiang
-          gh release download "$TAG" -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang
+          gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang -- "$TAG"
           unzip -q wanxiang/rime-wanxiang-base.zip -d wanxiang/base
 
       - name: Build dictionary

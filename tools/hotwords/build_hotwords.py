@@ -42,6 +42,9 @@ CJK = re.compile(r"^[㐀-䶿一-鿿\U00020000-\U0002ebef]+$")
 SYLLABLE = re.compile(r"^[a-z]{1,6}$")
 
 
+MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+
+
 # --------------------------------------------------------------------- scel
 class ScelError(ValueError):
     pass
@@ -49,13 +52,20 @@ class ScelError(ValueError):
 
 def parse_scel(data: bytes) -> tuple[dict, list[tuple[str, list[str], int]]]:
     """Return (info, [(word, [pinyin...], frequency)]) from a Sogou .scel file."""
-    if len(data) < 0x1544 or data[5:8] != b"CS\x01":  # "DCS"/"ECS" variants
+    n = len(data)
+    if n < 0x1544 or data[5:8] != b"CS\x01":  # "DCS"/"ECS" variants
         raise ScelError("not a Sogou scel file")
+
+    def require(pos: int, need: int) -> None:
+        if pos < 0 or need < 0 or pos + need > n:
+            raise ScelError(f"truncated scel file at {pos:#x} (need {need} bytes)")
 
     def text(start: int, end: int) -> str:
         return data[start:end].decode("utf-16-le", "ignore").split("\x00", 1)[0].strip()
 
     groups, words_total = struct.unpack_from("<II", data, 0x120)
+    if groups > 5_000_000:
+        raise ScelError(f"unreasonable group count: {groups}")
     info = {
         "title": text(0x130, 0x338),
         "category": text(0x338, 0x540),
@@ -64,31 +74,48 @@ def parse_scel(data: bytes) -> tuple[dict, list[tuple[str, list[str], int]]]:
     }
 
     pos = 0x1540
+    require(pos, 4)
     (count,) = struct.unpack_from("<I", data, pos)
     pos += 4
+    if count > 10_000:
+        raise ScelError(f"unreasonable pinyin table count: {count}")
     table: dict[int, str] = {}
     for _ in range(count):
+        require(pos, 4)
         idx, length = struct.unpack_from("<HH", data, pos)
         pos += 4
+        if length > 256:
+            raise ScelError(f"unreasonable pinyin length {length} at {pos:#x}")
+        require(pos, length)
         table[idx] = data[pos:pos + length].decode("utf-16-le", "ignore")
         pos += length
 
     entries: list[tuple[str, list[str], int]] = []
     for _ in range(groups):
+        require(pos, 4)
         same, plen = struct.unpack_from("<HH", data, pos)
         pos += 4
-        if plen % 2:
-            raise ScelError(f"corrupt pinyin index at {pos:#x}")
+        if plen % 2 or plen > 2048 or same > 10_000:
+            raise ScelError(f"corrupt pinyin group at {pos:#x}")
+        require(pos, plen)
         idxs = struct.unpack_from(f"<{plen // 2}H", data, pos)
         pos += plen
         pinyin = [table.get(i, "") for i in idxs]
         for _ in range(same):
+            require(pos, 2)
             (wlen,) = struct.unpack_from("<H", data, pos)
             pos += 2
+            if wlen > 2048:
+                raise ScelError(f"unreasonable word length {wlen} at {pos:#x}")
+            require(pos, wlen)
             word = data[pos:pos + wlen].decode("utf-16-le", "ignore")
             pos += wlen
+            require(pos, 2)
             (elen,) = struct.unpack_from("<H", data, pos)
             pos += 2
+            if elen > 65536:
+                raise ScelError(f"unreasonable ext length {elen} at {pos:#x}")
+            require(pos, elen)
             ext = data[pos:pos + elen]
             pos += elen
             freq = struct.unpack_from("<H", ext, 0)[0] if len(ext) >= 2 else 0
@@ -103,7 +130,10 @@ def fetch(url: str, attempts: int = 4) -> bytes:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=60) as resp:
-                return resp.read()
+                data = resp.read(MAX_DOWNLOAD_BYTES + 1)
+                if len(data) > MAX_DOWNLOAD_BYTES:
+                    raise RuntimeError(f"response exceeds {MAX_DOWNLOAD_BYTES} bytes")
+                return data
         except Exception as exc:  # network errors are retried
             last = exc
             time.sleep(2 ** i)
@@ -138,7 +168,7 @@ def valid_entry(word: str, pinyin: list[str]) -> bool:
 def weight_for(freq: int, seen_days: int) -> int:
     """Map Sogou frequency to a Rime weight. Recent words weigh a bit more."""
     base = 200 + int(120 * math.log1p(max(freq, 0)))
-    return max(100, base - 2 * seen_days)
+    return max(100, base - 2 * max(seen_days, 0))
 
 
 def fetch_sources(sources: list[dict]) -> list[tuple[dict, bytes]]:
@@ -164,8 +194,22 @@ def upstream_fingerprint(downloads: list[tuple[dict, bytes]], extra: list[str]) 
 
 def load_json(path: str | None) -> dict:
     if path and Path(path).is_file():
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"warning: ignoring unreadable JSON {path}: {exc}", file=sys.stderr)
     return {}
+
+
+def parse_date(value: object, fallback: dt.date) -> dt.date:
+    if isinstance(value, str):
+        try:
+            return dt.date.fromisoformat(value)
+        except ValueError:
+            pass
+    return fallback
 
 
 def set_output(name: str, value: str) -> None:
@@ -196,7 +240,7 @@ def check(args: argparse.Namespace) -> int:
         built = dt.datetime.fromisoformat(previous["generated_at"])
         if dt.datetime.now(dt.timezone.utc) - built > dt.timedelta(days=args.rebuild_after_days):
             reasons.append(f"older than {args.rebuild_after_days} days")
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError):
         pass
     if reasons and (downloads or not previous):
         print("rebuild: " + "; ".join(reasons))
@@ -214,7 +258,9 @@ def build(args: argparse.Namespace) -> int:
 
     state: dict[str, dict] = {}
     if args.state and Path(args.state).is_file():
-        state = json.loads(Path(args.state).read_text(encoding="utf-8")).get("words", {})
+        loaded_words = load_json(args.state).get("words", {})
+        if isinstance(loaded_words, dict):
+            state = {k: v for k, v in loaded_words.items() if isinstance(k, str) and isinstance(v, dict)}
         print(f"previous state: {len(state)} words")
 
     fetched = 0
@@ -234,6 +280,7 @@ def build(args: argparse.Namespace) -> int:
             item = state.setdefault(word, {
                 "pinyin": " ".join(pinyin), "freq": freq,
                 "first_seen": today.isoformat(),
+                "last_seen": today.isoformat(),
             })
             item["pinyin"] = " ".join(pinyin)
             item["freq"] = max(freq, int(item.get("freq", 0)))
@@ -246,8 +293,15 @@ def build(args: argparse.Namespace) -> int:
         return 2
 
     cutoff = today - dt.timedelta(days=args.max_age_days)
-    state = {w: v for w, v in state.items()
-             if dt.date.fromisoformat(v.get("last_seen", today.isoformat())) >= cutoff}
+    cleaned_state: dict[str, dict] = {}
+    for w, v in state.items():
+        if not isinstance(v.get("pinyin"), str):
+            continue
+        last_seen = parse_date(v.get("last_seen"), today)
+        if last_seen >= cutoff:
+            v["last_seen"] = last_seen.isoformat()
+            cleaned_state[w] = v
+    state = cleaned_state
 
     excluded: set[str] = set()
     if args.exclude_dir:
@@ -258,7 +312,7 @@ def build(args: argparse.Namespace) -> int:
     for word, v in state.items():
         if word in excluded:
             continue
-        age = (today - dt.date.fromisoformat(v["last_seen"])).days
+        age = (today - parse_date(v.get("last_seen"), today)).days
         rows.append((word, v["pinyin"], weight_for(int(v.get("freq", 0)), age)))
     rows.sort(key=lambda r: (-r[2], r[1], r[0]))
     rows = rows[: args.max_words]
@@ -267,14 +321,16 @@ def build(args: argparse.Namespace) -> int:
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
 
     previous = load_json(args.previous_manifest)
-    if previous.get("content_sha256") == digest:
+    if previous.get("content_sha256") == digest and isinstance(previous.get("version"), str):
         version = previous["version"]
         print(f"content unchanged, keeping version {version}")
     else:
         version = today.strftime("%Y.%m.%d")
-        if previous.get("version", "").startswith(version):
-            n = previous["version"][len(version):].lstrip(".") or "0"
-            version = f"{version}.{int(n) + 1}"
+        prev_ver = str(previous.get("version", ""))
+        if prev_ver == version or prev_ver.startswith(version + "."):
+            suffix = prev_ver[len(version):].lstrip(".") or "0"
+            n = int(suffix) if suffix.isdigit() else 0
+            version = f"{version}.{n + 1}"
 
     header = (
         "# AY-IME 每日热词\n"

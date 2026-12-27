@@ -5,6 +5,8 @@
 #include <DispatcherQueue.h>
 #include <windows.ui.composition.interop.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -116,11 +118,16 @@ void Backdrop::SetSwapChain(IDXGISwapChain1* swapChain) {
 
 void Backdrop::Update(float left, float top, float width, float height, float radius, bool glass) {
     try {
+        const float l = std::round(left);
+        const float t = std::round(top);
+        const float w = std::max(0.0f, std::round(width));
+        const float h = std::max(0.0f, std::round(height));
+        const float r = std::max(0.0f, std::round(radius));
         impl_->glass.IsVisible(glass);
-        impl_->glass.Offset({left, top, 0.0f});
-        impl_->glass.Size({width, height});
-        impl_->shape.Size({width, height});
-        impl_->shape.CornerRadius({radius, radius});
+        impl_->glass.Offset({l, t, 0.0f});
+        impl_->glass.Size({w, h});
+        impl_->shape.Size({w, h});
+        impl_->shape.CornerRadius({r, r});
     } catch (...) {
     }
 }

@@ -11,6 +11,9 @@
 #include "Server.h"
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    SetDllDirectoryW(L"");
+
     const std::wstring args = cmdLine ? cmdLine : L"";
     auto has = [&](const wchar_t* flag) { return args.find(flag) != std::wstring::npos; };
     // Commands for a running instance (installer, settings app). Menu ids match Server.cpp.
@@ -22,7 +25,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
                 GetWindowThreadProcessId(running, &pid);
                 PostMessageW(running, WM_CLOSE, 0, 0);
                 if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
-                    WaitForSingleObject(p, 5000);
+                    WaitForSingleObject(p, 15000);
                     CloseHandle(p);
                 }
             }

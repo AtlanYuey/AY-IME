@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <vector>
 
 #include "Settings.h"
@@ -16,8 +17,10 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr wchar_t kUrl[] = L"https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram";
-// Anything smaller is an error page or a truncated file, not the model.
+// Anything smaller is an error page or a truncated file; cap upper size to prevent disk exhaustion.
 constexpr uint64_t kMinSize = 16ull << 20;
+constexpr uint64_t kMaxSize = 1024ull << 20;  // 1 GB safety cap
+std::mutex g_statusMutex;
 
 std::string Escape(const std::string& s) {
     std::string out;
@@ -38,6 +41,8 @@ std::wstring Header(HINTERNET request, DWORD query) {
                              WINHTTP_NO_HEADER_INDEX))
         return {};
     value.resize(size / sizeof(wchar_t));
+    while (!value.empty() && (value.back() == L'\0' || value.back() == L'\r' || value.back() == L'\n'))
+        value.pop_back();
     return value;
 }
 
@@ -47,21 +52,71 @@ fs::path PartPath(const fs::path& userDir) {
     return part;
 }
 
+fs::path EtagPath(const fs::path& userDir) {
+    fs::path p = userDir / kFileName;
+    p += L".etag";
+    return p;
+}
+
+std::wstring ReadEtag(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::string s;
+    std::getline(f, s);
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back();
+    // Accept only safe single-line ASCII ETag/Last-Modified header values.
+    if (s.empty() || s.size() > 256) return {};
+    for (unsigned char c : s) {
+        if (c < 0x20 || c >= 0x7f) return {};
+    }
+    return std::wstring(s.begin(), s.end());
+}
+
+void WriteEtag(const fs::path& p, const std::wstring& etag) {
+    if (etag.empty() || etag.size() > 256) return;
+    std::string ascii;
+    ascii.reserve(etag.size());
+    for (wchar_t c : etag) {
+        if (c < 0x20 || c >= 0x7f) return;
+        ascii.push_back(char(c));
+    }
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    if (f) f << ascii;
+}
+
+// Parses "bytes <start>-<end>/<total>" and confirms start == expectedStart.
+bool ParseContentRange(const std::wstring& header, uint64_t expectedStart, uint64_t& totalOut) {
+    if (header.rfind(L"bytes ", 0) != 0) return false;
+    const wchar_t* p = header.c_str() + 6;
+    wchar_t* endPtr = nullptr;
+    const uint64_t start = _wcstoui64(p, &endPtr, 10);
+    if (endPtr == p || *endPtr != L'-' || start != expectedStart) return false;
+    const size_t slash = header.rfind(L'/');
+    if (slash == std::wstring::npos) return false;
+    const uint64_t total = _wcstoui64(header.c_str() + slash + 1, &endPtr, 10);
+    if (total == 0) return false;
+    totalOut = total;
+    return true;
+}
+
 }  // namespace
 
 bool Installed(const fs::path& userDir) {
     std::error_code ec;
     const fs::path p = userDir / kFileName;
-    return fs::is_regular_file(p, ec) && fs::file_size(p, ec) >= kMinSize && !ec;
+    if (!fs::is_regular_file(p, ec) || ec) return false;
+    const uint64_t sz = fs::file_size(p, ec);
+    return !ec && sz >= kMinSize && sz <= kMaxSize;
 }
 
 void Remove(const fs::path& userDir) {
     std::error_code ec;
     fs::remove(userDir / kFileName, ec);
     fs::remove(PartPath(userDir), ec);
+    fs::remove(EtagPath(userDir), ec);
 }
 
 void WriteStatus(const std::string& state, uint64_t done, uint64_t total, const std::string& error) {
+    std::lock_guard lock(g_statusMutex);
     char numbers[96];
     snprintf(numbers, sizeof(numbers), ",\"done\":%llu,\"total\":%llu", static_cast<unsigned long long>(done),
              static_cast<unsigned long long>(total));
@@ -70,23 +125,40 @@ void WriteStatus(const std::string& state, uint64_t done, uint64_t total, const 
     const fs::path dir = Settings::Directory();
     std::error_code ec;
     fs::create_directories(dir, ec);
-    const fs::path tmp = dir / L"grammar.json.tmp";
+    const fs::path target = dir / L"grammar.json";
+    const fs::path tmp = dir / (L"grammar." + std::to_wstring(GetCurrentThreadId()) + L".json.tmp");
+    bool ok = false;
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        f << json;
+        if (f) {
+            f << json;
+            f.flush();
+            ok = bool(f);
+        }
     }
-    MoveFileExW(tmp.c_str(), (dir / L"grammar.json").c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (!ok || !MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        fs::remove(tmp, ec);
+    }
 }
 
 bool Download(const fs::path& userDir, const std::atomic<bool>& cancel, std::string& error) {
     const fs::path target = userDir / kFileName;
     const fs::path part = PartPath(userDir);
+    const fs::path etagFile = EtagPath(userDir);
     std::error_code ec;
     fs::create_directories(userDir, ec);
     uint64_t have = 0;
-    if (fs::is_regular_file(part, ec)) {
+    std::wstring savedEtag = ReadEtag(etagFile);
+    if (fs::is_regular_file(part, ec) && !ec) {
         have = fs::file_size(part, ec);
-        if (ec) have = 0;
+        if (ec || have > kMaxSize || savedEtag.empty()) {
+            // Never resume without a matching validator (ETag/Last-Modified): prevents silent
+            // splicing if upstream published a new LTS model between attempts.
+            fs::remove(part, ec);
+            fs::remove(etagFile, ec);
+            have = 0;
+            savedEtag.clear();
+        }
     }
     uint64_t total = 0;
 
@@ -96,13 +168,14 @@ bool Download(const fs::path& userDir, const std::atomic<bool>& cancel, std::str
         error = "WinHttpOpen " + std::to_string(GetLastError());
         return false;
     }
-    WinHttpSetTimeouts(session, 15000, 15000, 30000, 60000);
+    // Keep receive timeout moderate so cancellation/shutdown responds promptly.
+    WinHttpSetTimeouts(session, 15000, 15000, 20000, 15000);
 
     bool ok = false;
     std::wstring url = kUrl;
     for (int hop = 0; hop < 8 && !cancel; ++hop) {
         // GitHub answers with a redirect to signed object storage; follow it by hand so the
-        // Range header goes along.
+        // Range / If-Range headers go along.
         URL_COMPONENTS uc{};
         uc.dwStructSize = sizeof(uc);
         wchar_t host[256]{}, path[4096]{}, extra[4096]{};
@@ -134,9 +207,12 @@ bool Download(const fs::path& userDir, const std::atomic<bool>& cancel, std::str
         }
         DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-        const std::wstring range = have ? L"Range: bytes=" + std::to_wstring(have) + L"-\r\n" : std::wstring();
-        if (!WinHttpSendRequest(request, range.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : range.c_str(),
-                                range.empty() ? 0 : static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        std::wstring headers;
+        if (have && !savedEtag.empty()) {
+            headers = L"Range: bytes=" + std::to_wstring(have) + L"-\r\nIf-Range: " + savedEtag + L"\r\n";
+        }
+        if (!WinHttpSendRequest(request, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
+                                headers.empty() ? 0 : static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
             !WinHttpReceiveResponse(request, nullptr)) {
             error = "network " + std::to_string(GetLastError());
             close();
@@ -155,20 +231,44 @@ bool Download(const fs::path& userDir, const std::atomic<bool>& cancel, std::str
             continue;
         }
         if (status == 416 && have) {
-            // The partial file is not a prefix of what is published now: start over.
+            // The partial file is not a prefix of what is published now: start over cleanly.
             close();
             fs::remove(part, ec);
+            fs::remove(etagFile, ec);
             have = 0;
+            total = 0;
+            savedEtag.clear();
             url = kUrl;
             continue;
         }
         if (status == 206) {
-            const std::wstring contentRange = Header(request, WINHTTP_QUERY_CONTENT_RANGE);   // bytes a-b/total
-            const size_t slash = contentRange.rfind(L'/');
-            if (slash != std::wstring::npos) total = _wcstoui64(contentRange.c_str() + slash + 1, nullptr, 10);
+            const std::wstring contentRange = Header(request, WINHTTP_QUERY_CONTENT_RANGE);
+            if (!ParseContentRange(contentRange, have, total) || total > kMaxSize) {
+                close();
+                fs::remove(part, ec);
+                fs::remove(etagFile, ec);
+                have = 0;
+                total = 0;
+                savedEtag.clear();
+                url = kUrl;
+                continue;
+            }
         } else if (status == 200) {
-            have = 0;   // no range support: the whole file comes again
+            have = 0;   // fresh download (or server rejected If-Range because upstream changed)
             total = _wcstoui64(Header(request, WINHTTP_QUERY_CONTENT_LENGTH).c_str(), nullptr, 10);
+            if (total > kMaxSize) {
+                error = "unexpected size";
+                close();
+                break;
+            }
+            std::wstring validator = Header(request, WINHTTP_QUERY_ETAG);
+            if (validator.empty()) validator = Header(request, WINHTTP_QUERY_LAST_MODIFIED);
+            if (!validator.empty()) {
+                savedEtag = validator;
+                WriteEtag(etagFile, validator);
+            } else {
+                fs::remove(etagFile, ec);
+            }
         } else {
             error = "HTTP " + std::to_string(status);
             close();
@@ -184,8 +284,12 @@ bool Download(const fs::path& userDir, const std::atomic<bool>& cancel, std::str
         }
         LARGE_INTEGER position{};
         position.QuadPart = static_cast<LONGLONG>(have);
-        SetFilePointerEx(file, position, nullptr, FILE_BEGIN);
-        SetEndOfFile(file);
+        if (!SetFilePointerEx(file, position, nullptr, FILE_BEGIN) || !SetEndOfFile(file)) {
+            error = "seek " + std::to_string(GetLastError());
+            CloseHandle(file);
+            close();
+            break;
+        }
 
         std::vector<char> buffer(256 * 1024);
         auto lastReport = std::chrono::steady_clock::now() - std::chrono::seconds(10);
@@ -198,6 +302,11 @@ bool Download(const fs::path& userDir, const std::atomic<bool>& cancel, std::str
                 break;
             }
             if (!read) break;
+            if (have + read > kMaxSize) {
+                error = "too large";
+                streamOk = false;
+                break;
+            }
             DWORD written = 0;
             if (!WriteFile(file, buffer.data(), read, &written, nullptr) || written != read) {
                 error = "disk " + std::to_string(GetLastError());
@@ -221,12 +330,14 @@ bool Download(const fs::path& userDir, const std::atomic<bool>& cancel, std::str
         if (have < kMinSize) {
             error = "unexpected content";
             fs::remove(part, ec);
+            fs::remove(etagFile, ec);
             break;
         }
-        if (!MoveFileExW(part.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        if (!MoveFileExW(part.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             error = "rename " + std::to_string(GetLastError());
             break;
         }
+        fs::remove(etagFile, ec);
         ok = true;
         break;
     }

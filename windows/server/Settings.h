@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 
 namespace ayime {
@@ -22,6 +23,7 @@ struct Settings {
     bool fuzzy_n_l = false, fuzzy_f_h = false, fuzzy_r_l = false;
     bool fuzzy_an_ang = false, fuzzy_en_eng = false, fuzzy_in_ing = false;
     bool spaceSelectsFirst = true;
+    bool traditional = false;
     // hot words
     bool hotwordsAutoUpdate = true;
     // LAN sync (docs/SYNC.md)
@@ -39,6 +41,7 @@ struct Settings {
 
     static std::filesystem::path Directory();     // %APPDATA%\AY-IME
     static std::filesystem::path FilePath();
+    static std::optional<Settings> TryLoad();
     static Settings Load();
     void Save() const;
     Settings Sanitized() const;

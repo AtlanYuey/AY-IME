@@ -90,12 +90,27 @@ DWORD ReadCompartmentOf(IUnknown* owner, const GUID& guid, DWORD fallback) {
 }
 
 bool IsReleaseRelevant(uint32_t keysym) {
-    // Shift / Ctrl toggle 中/英 when tapped alone. 万象's backspace guard eats Backspace
-    // after a held Backspace has emptied the input, until it sees the key released;
+    // Shift / Ctrl / CapsLock toggle 中/英 when tapped alone. 万象's backspace guard eats
+    // Backspace after a held Backspace has emptied the input, until it sees the key released;
     // without the release it kept eating every later Backspace, so committed text
     // could no longer be deleted.
     return keysym == k::Shift_L || keysym == k::Shift_R || keysym == k::Control_L || keysym == k::Control_R ||
-           keysym == k::BackSpace;
+           keysym == k::Caps_Lock || keysym == k::BackSpace;
+}
+
+bool IsModeToggleModifier(uint32_t keysym) {
+    return keysym == k::Shift_L || keysym == k::Shift_R || keysym == k::Control_L || keysym == k::Control_R;
+}
+
+bool IsRimeHotkey(WPARAM vk, uint32_t mask) {
+    if (mask & (k::AltMask | k::SuperMask)) return false;
+    if (!(mask & k::ControlMask)) return false;
+    if (mask & k::ShiftMask) {
+        // 万象 built-in shortcuts: Ctrl+Shift+3 (punct), Ctrl+Shift+4 (简/繁).
+        return vk == '3' || vk == '4';
+    }
+    // Rime switcher (Ctrl+`) and punctuation toggle (Ctrl+.).
+    return vk == VK_OEM_3 || vk == VK_OEM_PERIOD;
 }
 }  // namespace
 
@@ -130,10 +145,12 @@ STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppv) {
 
 STDMETHODIMP TextService::Activate(ITfThreadMgr* tm, TfClientId id) { return ActivateEx(tm, id, 0); }
 
-STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* tm, TfClientId id, DWORD) {
+STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* tm, TfClientId id, DWORD flags) {
     if (!tm) return E_INVALIDARG;
     threadMgr_ = tm;
     clientId_ = id;
+    secureMode_ = (flags & TF_TMAE_SECUREMODE) != 0;
+    if (secureMode_) return S_OK;   // stay strictly pass-through on UAC / lock screen / secure desktop
 
     ComPtr<ITfSource> source;
     if (SUCCEEDED(tm->QueryInterface(IID_PPV_ARGS(&source)))) {
@@ -146,7 +163,8 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* tm, TfClientId id, DWORD) {
 
     AdviseCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, openCloseCookie_);
     AdviseCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, conversionCookie_);
-    WriteCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
+    if (ReadCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) == DWORD(-1))
+        WriteCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
 
     inputAtom_ = RegisterAtom(kDisplayAttrInput);
     CreateRefreshWindow();
@@ -177,7 +195,11 @@ STDMETHODIMP TextService::Deactivate() {
     }
     FocusOut();
     pipe_.Close();
+    focusedGeneration_ = 0;
+    focused_ = false;
     pending_ = PendingKey();
+    modTapDirty_ = false;
+    secureMode_ = false;
 
     if (langBar_) {
         ComPtr<ITfLangBarItemMgr> items;
@@ -210,6 +232,21 @@ STDMETHODIMP TextService::Deactivate() {
 // ---------------------------------------------------------------- focus
 
 STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) {
+    if (composition_ && compositionContext_) {
+        ComPtr<ITfContext> nextCtx;
+        if (focus) focus->GetTop(&nextCtx);
+        if (nextCtx.Get() != compositionContext_.Get()) {
+            ComPtr<ITfTextInputProcessorEx> self(this);
+            ComPtr<ITfContext> oldCtx = compositionContext_;
+            RunEditSession(oldCtx.Get(), clientId_, TF_ES_SYNC | TF_ES_READWRITE,
+                           [this, self](TfEditCookie ec) { EndComposition(ec, true); });
+            if (composing_) {
+                proto::Response ignored;
+                pipe_.Call(proto::Command::ClearComposition, ignored);
+                composing_ = false;
+            }
+        }
+    }
     if (focus) FocusIn();
     else FocusOut();
     return S_OK;
@@ -229,10 +266,16 @@ STDMETHODIMP TextService::OnKillThreadFocus() {
 STDMETHODIMP TextService::OnSetFocus(BOOL) { return S_OK; }
 
 void TextService::FocusIn() {
+    if (secureMode_) return;
+    focused_ = true;
+    pending_ = PendingKey();
+    modTapDirty_ = false;
     proto::Response r;
     const uint32_t refresh = uint32_t(reinterpret_cast<uintptr_t>(refreshWindow_));
     if (!pipe_.Call(proto::Command::FocusIn, r, refresh)) return;
+    focusedGeneration_ = pipe_.Generation();
     SetAscii(r.asciiMode());
+    SetTraditional(r.traditional());
     if (r.composing() && !composition_) {
         // Rime still holds input from before, but the document no longer shows it.
         proto::Response cleared;
@@ -248,10 +291,15 @@ void TextService::FocusIn() {
         }
     } else if (composition_ && compositionContext_) {
         RequestCaret(compositionContext_.Get());
+    } else if (auto ctx = FocusContext()) {
+        RequestCaret(ctx.Get());
     }
 }
 
 void TextService::FocusOut() {
+    focused_ = false;
+    pending_ = PendingKey();
+    modTapDirty_ = false;
     if (!pipe_.Connected()) return;
     proto::Response r;
     pipe_.Call(proto::Command::FocusOut, r);
@@ -267,7 +315,7 @@ ComPtr<ITfContext> TextService::FocusContext() {
 // ---------------------------------------------------------------- keys
 
 bool TextService::Enabled(ITfContext* ctx) {
-    if (!threadMgr_) return false;
+    if (!threadMgr_ || secureMode_) return false;
     if (ReadCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) == 0) return false;
     if (ctx) {
         // Password boxes and read-only views mark their context as disabled or empty.
@@ -293,10 +341,40 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     pending_ = PendingKey();
 
     const KeyInfo key = TranslateKey(vk, lp);
-    if (!key.keysym) return false;
-    if (up && !IsReleaseRelevant(key.keysym)) return false;
-    // Shortcuts such as Ctrl+C go straight to the application unless we're composing.
-    if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask))) return false;
+    if (!up && (vk == VK_LWIN || vk == VK_RWIN)) {
+        modTapDirty_ = true;
+        return false;
+    }
+    if (!key.keysym) {
+        if (!up) modTapDirty_ = true;
+        return false;
+    }
+
+    // Track single-modifier tap vs multi-key chords so Ctrl+C / Ctrl+Shift+P / Win+Shift+S
+    // never accidentally trigger Shift/Ctrl 中/英 toggle on key release.
+    if (!up) {
+        if (IsModeToggleModifier(key.keysym)) {
+            const uint32_t selfBit =
+                (key.keysym == k::Shift_L || key.keysym == k::Shift_R) ? k::ShiftMask : k::ControlMask;
+            const uint32_t otherMods = key.mask & (k::ShiftMask | k::ControlMask | k::AltMask | k::SuperMask) & ~selfBit;
+            if (otherMods != 0) modTapDirty_ = true;
+            else if (!(lp & (1 << 30))) modTapDirty_ = false;
+        } else {
+            modTapDirty_ = true;
+        }
+    } else {
+        if (!IsReleaseRelevant(key.keysym)) return false;
+        if (IsModeToggleModifier(key.keysym) && modTapDirty_) return false;
+    }
+
+    // Application shortcuts (Ctrl+C, Alt+Tab, Win+V) go straight to the app unless we're
+    // composing or the key is one of Rime's own mode shortcuts (Ctrl+`, Ctrl+., Ctrl+Shift+3/4).
+    if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask | k::SuperMask))) {
+        if (!IsRimeHotkey(vk, key.mask)) return false;
+    }
+
+    // If the pipe disconnected (e.g. server restarted), re-register our refresh window first.
+    if (focused_ && (!pipe_.Connected() || pipe_.Generation() != focusedGeneration_)) FocusIn();
 
     if (!up && key.keysym == k::BackSpace && !(lp & (1 << 30))) {
         // A fresh press (not auto-repeat), so the key was released since the last one even
@@ -312,6 +390,17 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     p.vk = vk;
     p.at = now;
     p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0));
+    if (p.ok) {
+        if (focused_ && pipe_.Generation() != focusedGeneration_) {
+            proto::Response syncResp;
+            const uint32_t refresh = uint32_t(reinterpret_cast<uintptr_t>(refreshWindow_));
+            if (pipe_.Call(proto::Command::FocusIn, syncResp, refresh)) focusedGeneration_ = pipe_.Generation();
+        }
+        // Always sync mode indicators here: non-eaten key-ups (Shift/Ctrl/CapsLock toggles)
+        // may never receive a matching OnKeyUp call from TSF.
+        SetAscii(p.response.asciiMode());
+        SetTraditional(p.response.traditional());
+    }
     p.eaten = p.ok && p.response.eaten();
     pending_ = std::move(p);
     return pending_.eaten;
@@ -337,6 +426,7 @@ void TextService::HandleKey(ITfContext* ctx, WPARAM vk, LPARAM lp, bool up, BOOL
     }
     const proto::Response& r = key.response;
     SetAscii(r.asciiMode());
+    SetTraditional(r.traditional());
     const bool needsEdit = !r.commit.empty() || r.composing() || composing_ || composition_;
     composing_ = r.composing();
     if (needsEdit && ctx) RequestApply(ctx, r);
@@ -369,6 +459,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* ctx, WPARAM wp, LPARAM lp, BOOL* e
 // ---------------------------------------------------------------- document edits
 
 void TextService::RequestApply(ITfContext* ctx, const proto::Response& r) {
+    if (!threadMgr_ || !ctx) return;
     ComPtr<ITfTextInputProcessorEx> self(this);
     ComPtr<ITfContext> keep(ctx);
     RunEditSession(ctx, clientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
@@ -376,6 +467,7 @@ void TextService::RequestApply(ITfContext* ctx, const proto::Response& r) {
 }
 
 void TextService::RequestCaret(ITfContext* ctx) {
+    if (!threadMgr_ || !ctx) return;
     ComPtr<ITfTextInputProcessorEx> self(this);
     ComPtr<ITfContext> keep(ctx);
     RunEditSession(ctx, clientId_, TF_ES_ASYNCDONTCARE | TF_ES_READ,
@@ -383,6 +475,7 @@ void TextService::RequestCaret(ITfContext* ctx) {
 }
 
 void TextService::ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::Response& r) {
+    if (!threadMgr_ || !ctx) return;
     if (composition_ && compositionContext_.Get() != ctx) {
         // Focus moved to another document; that application ends the old composition.
         composition_.Reset();
@@ -452,7 +545,7 @@ void TextService::ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstri
     }
     ComPtr<ITfRange> range;
     if (FAILED(composition_->GetRange(&range))) return;
-    range->SetText(ec, TF_ST_CORRECTION, preedit.c_str(), LONG(preedit.size()));
+    range->SetText(ec, 0, preedit.c_str(), LONG(preedit.size()));
     SetInputAttribute(ec, ctx, range.Get());
 
     ComPtr<ITfRange> cursor;
@@ -461,7 +554,7 @@ void TextService::ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstri
     const LONG pos = LONG(std::min<size_t>(caret, preedit.size()));
     LONG moved = 0;
     cursor->ShiftEnd(ec, pos, &moved, nullptr);
-    cursor->ShiftStart(ec, pos, &moved, nullptr);
+    cursor->Collapse(ec, TF_ANCHOR_END);
     SetSelection(ec, ctx, cursor.Get());
 }
 
@@ -470,7 +563,11 @@ void TextService::EndComposition(TfEditCookie ec, bool clearText) {
     ComPtr<ITfRange> range;
     if (SUCCEEDED(composition_->GetRange(&range)) && compositionContext_) {
         ClearAttribute(ec, compositionContext_.Get(), range.Get());
-        if (clearText) range->SetText(ec, 0, L"", 0);
+        if (clearText) {
+            range->SetText(ec, 0, L"", 0);
+            range->Collapse(ec, TF_ANCHOR_START);
+            SetSelection(ec, compositionContext_.Get(), range.Get());
+        }
     }
     composition_->EndComposition(ec);
     composition_.Reset();
@@ -490,6 +587,7 @@ void TextService::SetInputAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* 
 }
 
 void TextService::ReportCaret(TfEditCookie ec, ITfContext* ctx) {
+    if (!threadMgr_ || !ctx) return;
     ComPtr<ITfRange> range;
     if (composition_ && compositionContext_.Get() == ctx) {
         // The first character of the composition: candidates line up under it.
@@ -498,6 +596,12 @@ void TextService::ReportCaret(TfEditCookie ec, ITfContext* ctx) {
             range->Collapse(ec, TF_ANCHOR_START);
             LONG moved = 0;
             range->ShiftEnd(ec, 1, &moved, nullptr);
+            if (moved == 1) {
+                wchar_t ch = 0;
+                ULONG got = 0;
+                if (SUCCEEDED(range->GetText(ec, 0, &ch, 1, &got)) && got == 1 && ch >= 0xD800 && ch <= 0xDBFF)
+                    range->ShiftEnd(ec, 1, &moved, nullptr);   // include low surrogate
+            }
         }
     } else {
         TF_SELECTION sel{};
@@ -505,23 +609,70 @@ void TextService::ReportCaret(TfEditCookie ec, ITfContext* ctx) {
         if (SUCCEEDED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) && fetched && sel.range)
             range.Attach(sel.range);
     }
-    if (!range) return;
-    ComPtr<ITfContextView> view;
-    if (FAILED(ctx->GetActiveView(&view)) || !view) return;
-    RECT rc{};
-    BOOL clipped = FALSE;
-    // TS_E_NOLAYOUT: the application hasn't laid out the text yet; OnLayoutChange follows.
-    if (view->GetTextExt(ec, range.Get(), &rc, &clipped) != S_OK) return;
-    if (rc.left == 0 && rc.top == 0 && rc.right == 0 && rc.bottom == 0) return;
 
-    // DPI-unaware applications report logical coordinates; the server works in physical pixels.
+    ComPtr<ITfContextView> view;
     HWND hwnd = nullptr;
-    if (FAILED(view->GetWnd(&hwnd)) || !hwnd) hwnd = GetFocus();
-    if (hwnd) {
-        POINT a{rc.left, rc.top}, b{rc.right, rc.bottom};
-        if (LogicalToPhysicalPointForPerMonitorDPI(hwnd, &a) && LogicalToPhysicalPointForPerMonitorDPI(hwnd, &b))
-            rc = RECT{a.x, a.y, b.x, b.y};
+    RECT rc{};
+    bool haveRect = false;
+    HRESULT extHr = E_FAIL;
+
+    if (SUCCEEDED(ctx->GetActiveView(&view)) && view) {
+        view->GetWnd(&hwnd);
+        if (range) {
+            BOOL clipped = FALSE;
+            extHr = view->GetTextExt(ec, range.Get(), &rc, &clipped);
+            if (extHr == S_OK && !(rc.left == 0 && rc.top == 0 && rc.right == 0 && rc.bottom == 0)) {
+                haveRect = true;
+            } else if (extHr != TS_E_NOLAYOUT) {
+                // Retry with a collapsed selection range (some Chromium / custom editors need it).
+                TF_SELECTION sel{};
+                ULONG fetched = 0;
+                if (SUCCEEDED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) && fetched && sel.range) {
+                    ComPtr<ITfRange> collapsed;
+                    collapsed.Attach(sel.range);
+                    collapsed->Collapse(ec, TF_ANCHOR_START);
+                    if (view->GetTextExt(ec, collapsed.Get(), &rc, &clipped) == S_OK &&
+                        !(rc.left == 0 && rc.top == 0 && rc.right == 0 && rc.bottom == 0)) {
+                        haveRect = true;
+                    }
+                }
+            }
+        }
     }
+    if (extHr == TS_E_NOLAYOUT) return;   // wait for OnLayoutChange
+
+    if (!hwnd) hwnd = GetFocus();
+    if (haveRect) {
+        // DPI-unaware applications report logical coordinates; the server works in physical pixels.
+        if (hwnd) {
+            POINT a{rc.left, rc.top}, b{rc.right, rc.bottom};
+            if (LogicalToPhysicalPointForPerMonitorDPI(hwnd, &a) && LogicalToPhysicalPointForPerMonitorDPI(hwnd, &b))
+                rc = RECT{a.x, a.y, b.x, b.y};
+        }
+    } else {
+        // Fallback for apps whose TSF TextStore omits GetTextExt (terminals, Win32 controls, etc.).
+        GUITHREADINFO gti{sizeof(gti)};
+        if (GetGUIThreadInfo(GetCurrentThreadId(), &gti) && gti.hwndCaret && !IsRectEmpty(&gti.rcCaret)) {
+            POINT a{gti.rcCaret.left, gti.rcCaret.top}, b{gti.rcCaret.right, gti.rcCaret.bottom};
+            if (ClientToScreen(gti.hwndCaret, &a) && ClientToScreen(gti.hwndCaret, &b)) {
+                LogicalToPhysicalPointForPerMonitorDPI(gti.hwndCaret, &a);
+                LogicalToPhysicalPointForPerMonitorDPI(gti.hwndCaret, &b);
+                rc = RECT{a.x, a.y, b.x, b.y};
+                haveRect = true;
+            }
+        } else if (hwnd) {
+            POINT pt{};
+            if (GetCaretPos(&pt) && (pt.x != 0 || pt.y != 0) && ClientToScreen(hwnd, &pt)) {
+                POINT b{pt.x + 2, pt.y + 20};
+                LogicalToPhysicalPointForPerMonitorDPI(hwnd, &pt);
+                LogicalToPhysicalPointForPerMonitorDPI(hwnd, &b);
+                rc = RECT{pt.x, pt.y, b.x, b.y};
+                haveRect = true;
+            }
+        }
+    }
+    if (!haveRect) return;
+
     proto::Response ignored;
     pipe_.Call(proto::Command::SetCaretRect, ignored, 0, 0, &rc);
 }
@@ -550,6 +701,7 @@ void TextService::UnadviseLayout() {
 }
 
 STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* composition) {
+    pending_ = PendingKey();
     if (composition_ && composition == composition_.Get()) {
         // The application ended it (click elsewhere, focus change): keep the text, drop the underline.
         ComPtr<ITfRange> range;
@@ -567,12 +719,12 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfCompositio
     return S_OK;
 }
 
-// ---------------------------------------------------------------- 中/英
+// ---------------------------------------------------------------- 中/英 & 简/繁
 
 void TextService::SetAscii(bool ascii) {
     ascii_ = ascii;
     if (langBar_) langBar_->SetAscii(ascii);
-    const DWORD mode = ascii ? TF_CONVERSIONMODE_ALPHANUMERIC : TF_CONVERSIONMODE_NATIVE;
+    const DWORD mode = ascii ? TF_CONVERSIONMODE_ALPHANUMERIC : (TF_CONVERSIONMODE_NATIVE | TF_CONVERSIONMODE_SYMBOL);
     if (ReadCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION) != mode) {
         updatingConversion_ = true;
         WriteCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, mode);
@@ -580,15 +732,30 @@ void TextService::SetAscii(bool ascii) {
     }
 }
 
+void TextService::SetTraditional(bool traditional) {
+    traditional_ = traditional;
+    if (langBar_) langBar_->SetTraditional(traditional);
+}
+
 void TextService::ToggleAsciiMode() {
+    pending_ = PendingKey();
     proto::Response r;
     if (!pipe_.Call(proto::Command::SetAsciiMode, r, ascii_ ? 0 : 1)) return;
     SetAscii(r.asciiMode());
+    SetTraditional(r.traditional());
     if (!r.commit.empty() || r.composing() != composing_) {
         composing_ = r.composing();
         ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
         if (ctx) RequestApply(ctx.Get(), r);
     }
+}
+
+void TextService::ToggleTraditional() {
+    pending_ = PendingKey();
+    proto::Response r;
+    if (!pipe_.Call(proto::Command::ToggleTraditional, r)) return;
+    SetAscii(r.asciiMode());
+    SetTraditional(r.traditional());
 }
 
 void TextService::OpenSettings() {
@@ -619,6 +786,11 @@ STDMETHODIMP TextService::OnChange(REFGUID guid) {
             if (pipe_.Call(proto::Command::SetAsciiMode, r, ascii ? 1 : 0)) {
                 ascii_ = r.asciiMode();
                 if (langBar_) langBar_->SetAscii(ascii_);
+                if (!r.commit.empty() || r.composing() != composing_) {
+                    composing_ = r.composing();
+                    ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
+                    if (ctx) RequestApply(ctx.Get(), r);
+                }
             }
         }
     }
@@ -706,9 +878,11 @@ LRESULT CALLBACK TextService::RefreshProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 }
 
 void TextService::OnRefresh() {
+    pending_ = PendingKey();
     proto::Response r;
     if (!pipe_.Call(proto::Command::Fetch, r)) return;
     SetAscii(r.asciiMode());
+    SetTraditional(r.traditional());
     composing_ = r.composing();
     ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();
     if (ctx) RequestApply(ctx.Get(), r);

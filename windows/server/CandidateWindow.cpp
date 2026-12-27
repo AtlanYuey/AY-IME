@@ -21,6 +21,10 @@ constexpr wchar_t kBundledFamily[] = L"HarmonyOS Sans SC";
 
 D2D1_COLOR_F Rgba(float r, float g, float b, float a = 1) { return D2D1::ColorF(r, g, b, a); }
 
+D2D1_COLOR_F FromColorRef(COLORREF c, float a = 1.f) {
+    return Rgba(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, a);
+}
+
 D2D1_COLOR_F FromHex(const std::string& hex, bool& ok) {
     ok = false;
     std::string s = hex;
@@ -38,6 +42,11 @@ D2D1_COLOR_F FromHex(const std::string& hex, bool& ok) {
     return Rgba(((v >> 16) & 255) / 255.f, ((v >> 8) & 255) / 255.f, (v & 255) / 255.f);
 }
 
+float RelativeLuminance(const D2D1_COLOR_F& c) {
+    auto lin = [](float v) { return v <= 0.03928f ? (v / 12.92f) : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
+}
+
 DWORD ReadDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD fallback) {
     DWORD value = 0, size = sizeof(value);
     if (RegGetValueW(root, path, name, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS) return value;
@@ -52,6 +61,35 @@ D2D1_RECT_F Lerp(const D2D1_RECT_F& a, const D2D1_RECT_F& b, float t) {
 D2D1_RECT_F Offset(const D2D1_RECT_F& r, float dx, float dy) {
     return D2D1::RectF(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy);
 }
+
+bool Contains(const D2D1_RECT_F& r, float x, float y) {
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+}
+
+float Snap(float v, float scale) { return std::round(v * scale) / scale; }
+
+// Strips control newlines/tabs so multi-line candidates cannot shatter single-line layout.
+std::wstring SanitizeSingleLine(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s) {
+        if (c == L'\r' || c == L'\n' || c == L'\t') out += L' ';
+        else if (c >= 0x20 || c == 0) {
+            if (c != 0) out += c;
+        }
+    }
+    return out;
+}
+
+// UTF-16 surrogate-safe truncation so emoji / CJK Ext-B pairs are never split in half.
+std::wstring TruncateSurrogateSafe(const std::wstring& s, size_t maxUnits) {
+    if (s.size() <= maxUnits) return s;
+    size_t n = maxUnits;
+    if (n > 0 && s[n - 1] >= 0xD800 && s[n - 1] <= 0xDBFF) --n;
+    return s.substr(0, n) + L"\x2026";
+}
+
+bool HasRect(const RECT& r) { return r.right > r.left || r.bottom > r.top || r.left != 0 || r.top != 0; }
 }  // namespace
 
 bool CandidateWindow::Create(HINSTANCE instance, const fs::path& fontsDir, const fs::path& userFontsDir) {
@@ -133,6 +171,7 @@ void CandidateWindow::ReleaseDevice() {
 
 bool CandidateWindow::EnsureSwapChain(UINT width, UINT height) {
     if (!d3d_ && !CreateDevice()) return false;
+    if (width == 0 || height == 0) return false;
     if (swapChain_ && width == swapWidth_ && height == swapHeight_) return true;
     dc_->SetTarget(nullptr);
     if (!swapChain_) {
@@ -159,7 +198,7 @@ bool CandidateWindow::EnsureSwapChain(UINT width, UINT height) {
 void CandidateWindow::LoadFonts() {
     fonts_.Reset();
     Microsoft::WRL::ComPtr<IDWriteFontSetBuilder1> builder;
-    if (FAILED(dwrite_->CreateFontSetBuilder(&builder))) return;
+    if (!dwrite_ || FAILED(dwrite_->CreateFontSetBuilder(&builder))) return;
     bool any = false;
     for (const auto& dir : {fontsDir_, userFontsDir_}) {
         std::error_code ec;
@@ -179,7 +218,29 @@ void CandidateWindow::LoadFonts() {
     if (SUCCEEDED(builder->CreateFontSet(&set))) dwrite_->CreateFontCollectionFromFontSet(set.Get(), &fonts_);
 }
 
+void CandidateWindow::ReloadFonts() {
+    LoadFonts();
+    if (hwnd_ && IsWindowVisible(hwnd_)) {
+        Layout();
+        Place(caret_);
+    }
+}
+
 void CandidateWindow::ReadSystemColors() {
+    HIGHCONTRASTW hc{sizeof(hc)};
+    highContrast_ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
+    if (highContrast_) {
+        translucent_ = false;
+        background_ = FromColorRef(GetSysColor(COLOR_WINDOW));
+        text_ = FromColorRef(GetSysColor(COLOR_WINDOWTEXT));
+        secondary_ = FromColorRef(GetSysColor(COLOR_GRAYTEXT));
+        border_ = text_;
+        accent_ = FromColorRef(GetSysColor(COLOR_HIGHLIGHT));
+        selectedText_ = FromColorRef(GetSysColor(COLOR_HIGHLIGHTTEXT));
+        dark_ = RelativeLuminance(background_) < 0.35f;
+        return;
+    }
+
     if (settings_.theme == "dark") dark_ = true;
     else if (settings_.theme == "light") dark_ = false;
     else
@@ -195,32 +256,35 @@ void CandidateWindow::ReadSystemColors() {
         accent_ = Rgba(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f);
     }
     // Over the frosted backdrop the card is a neutral tint about as dense as the
-    // system's acrylic menus (light stays light over dark content); otherwise nearly opaque.
+    // system's acrylic menus (light stays light over dark content); otherwise fully opaque.
     translucent_ = backdrop_ && ReadDword(HKEY_CURRENT_USER,
                                           L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                                           L"EnableTransparency", 1) != 0;
     if (dark_) {
         // Neutral graphite, no tint.
-        background_ = Rgba(0.125f, 0.13f, 0.14f, translucent_ ? 0.8f : 0.985f);
-        border_ = Rgba(1, 1, 1, 0.11f);
+        background_ = Rgba(0.125f, 0.13f, 0.14f, translucent_ ? 0.80f : 1.0f);
+        border_ = Rgba(1, 1, 1, 0.13f);
         text_ = Rgba(0.96f, 0.96f, 0.97f);
         secondary_ = Rgba(0.63f, 0.63f, 0.67f);
     } else {
-        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 0.86f : 0.98f);
+        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 0.86f : 1.0f);
         border_ = Rgba(0, 0, 0, 0.10f);
         text_ = Rgba(0.11f, 0.11f, 0.12f);
         secondary_ = Rgba(0.45f, 0.45f, 0.48f);
     }
-    selectedText_ = Rgba(1, 1, 1);
+    // Adaptive foreground for WCAG readability on bright/yellow/cyan accent colors.
+    selectedText_ = RelativeLuminance(accent_) > 0.40f ? Rgba(0.07f, 0.07f, 0.08f) : Rgba(1, 1, 1);
 }
 
 void CandidateWindow::ApplySettings(const Settings& settings) {
     settings_ = settings;
     LoadFonts();
     ReadSystemColors();
-    if (IsWindowVisible(hwnd_)) {
+    if (hwnd_ && IsWindowVisible(hwnd_)) {
         Layout();
-        Render();
+        if (!modeTip_ && state_.highlighted >= 0 && state_.highlighted < int(items_.size()))
+            pill_ = pillTo_ = items_[size_t(state_.highlighted)].rect;
+        Place(caret_);
     }
 }
 
@@ -243,20 +307,32 @@ Microsoft::WRL::ComPtr<IDWriteTextFormat> CandidateWindow::MakeFormat(float size
 void CandidateWindow::Layout() {
     items_.clear();
     preedit_.Reset();
+    preeditDividerY_ = -1.f;
+    preeditDisplayCaret_ = 0;
+    hasPager_ = false;
+    prevRect_ = nextRect_ = D2D1::RectF();
+    pagerDividerX_ = pagerDividerY_ = -1.f;
+
     const float size = float(settings_.fontSize);
+    const float s = Scale();
 
     if (modeTip_) {
-        auto f = MakeFormat(size * 1.15f, 500);
+        auto f = MakeFormat(size * 1.12f, 600);
         Item item;
         const wchar_t* t = tipAscii_ ? L"\x82F1" : L"\x4E2D";  // 英 / 中
-        dwrite_->CreateTextLayout(t, 1, f.Get(), 400, 200, &item.text);
-        DWRITE_TEXT_METRICS m{};
-        item.text->GetMetrics(&m);
-        float side = std::max(m.widthIncludingTrailingWhitespace, m.height) + 16;
-        item.rect = D2D1::RectF(0, 0, side, side);
-        item.textAt = D2D1::Point2F((side - m.widthIncludingTrailingWhitespace) / 2, (side - m.height) / 2);
-        items_.push_back(std::move(item));
-        card_ = D2D1::SizeF(side, side);
+        if (f && SUCCEEDED(dwrite_->CreateTextLayout(t, 1, f.Get(), 400, 200, &item.text)) && item.text) {
+            DWRITE_TEXT_METRICS m{};
+            item.text->GetMetrics(&m);
+            float side = Snap(std::max(m.widthIncludingTrailingWhitespace, m.height) + 18, s);
+            item.rect = D2D1::RectF(0, 0, side, side);
+            item.textAt = D2D1::Point2F(Snap((side - m.widthIncludingTrailingWhitespace) / 2, s),
+                                        Snap((side - m.height) / 2, s));
+            items_.push_back(std::move(item));
+            card_ = D2D1::SizeF(side, side);
+        } else {
+            card_ = D2D1::SizeF(36, 36);
+        }
+        cardRadius_ = std::min(12.f, card_.height / 2);
         pillRadius_ = 8;
         textInset_ = 0;
         return;
@@ -267,24 +343,37 @@ void CandidateWindow::Layout() {
     auto commentFormat = MakeFormat(size * 0.72f, 400);
     if (!textFormat || !labelFormat || !commentFormat) return;
 
+    // Cap maximum candidate/card width to 85% of the current monitor's work area.
+    float maxCardDip = 1200.f;
+    if (HMONITOR mon = MonitorFromRect(&caret_, MONITOR_DEFAULTTONEAREST)) {
+        MONITORINFO mi{sizeof(mi)};
+        if (GetMonitorInfoW(mon, &mi)) {
+            maxCardDip = std::max(320.f, float(mi.rcWork.right - mi.rcWork.left) * 0.85f / s);
+        }
+    }
+
     // One inset on every side, as in macOS menus: the highlight sits the same distance
     // from the card's top, bottom and leading edge, and its corners are concentric with
     // the card's (radius = card radius - inset, a capsule once the card is one).
     const float inset = std::max(4.f, std::round(size * 0.25f));
-    const float gap = 2, labelGap = std::round(size * 0.3f);
+    const float gap = 2.f, labelGap = std::round(size * 0.3f);
     float lineHeight = size * 1.33f;
+    float baseLineT = size * 1.05f;
     {
         ComPtr<IDWriteTextLayout> probe;
-        if (SUCCEEDED(dwrite_->CreateTextLayout(L"\x6C49", 1, textFormat.Get(), 400, 200, &probe))) {
+        if (SUCCEEDED(dwrite_->CreateTextLayout(L"\x6C49", 1, textFormat.Get(), 400, 200, &probe)) && probe) {
             DWRITE_TEXT_METRICS m{};
             probe->GetMetrics(&m);
             lineHeight = m.height;
+            DWRITE_LINE_METRICS lm{};
+            UINT32 n = 0;
+            if (SUCCEEDED(probe->GetLineMetrics(&lm, 1, &n)) && n > 0) baseLineT = lm.baseline;
         }
     }
     const float padY = std::round(3 + size * 0.12f);
     const float itemHeight = lineHeight + 2 * padY;
-    const float cardRadius = std::min(float(settings_.cornerRadius), itemHeight / 2 + inset);
-    pillRadius_ = std::clamp(cardRadius - inset, 3.f, itemHeight / 2);
+    cardRadius_ = std::min(float(settings_.cornerRadius), itemHeight / 2 + inset);
+    pillRadius_ = std::clamp(cardRadius_ - inset, 3.f, itemHeight / 2);
     // Text clears the highlight's curve; a capsule needs a little more room at its ends.
     const float padX = std::round(std::max(size * 0.5f, pillRadius_ * 0.6f + 2));
     textInset_ = inset + padX;
@@ -293,87 +382,182 @@ void CandidateWindow::Layout() {
     float top = edgeY;
     float preeditWidth = 0;
     if (settings_.showPinyin && !state_.preedit.empty()) {
+        std::wstring cleanPre = SanitizeSingleLine(state_.preedit);
+        const bool truncated = cleanPre.size() > 64;
+        std::wstring displayPre = TruncateSurrogateSafe(cleanPre, 64);
+        preeditDisplayCaret_ = std::min(state_.caret, truncated ? (displayPre.size() - 1) : displayPre.size());
         auto f = MakeFormat(size * 0.8f, 400);
-        dwrite_->CreateTextLayout(state_.preedit.c_str(), UINT32(state_.preedit.size()), f.Get(), 4096, 512, &preedit_);
-        DWRITE_TEXT_METRICS m{};
-        preedit_->GetMetrics(&m);
-        preeditAt_ = D2D1::Point2F(edgeX + padX, top + 2);
-        preeditWidth = m.widthIncludingTrailingWhitespace + 2 * (edgeX + padX);
-        top += m.height + 2;
+        if (f && SUCCEEDED(dwrite_->CreateTextLayout(displayPre.c_str(), UINT32(displayPre.size()), f.Get(),
+                                                     maxCardDip - 2 * (edgeX + padX), 256, &preedit_)) &&
+            preedit_) {
+            DWRITE_TEXT_METRICS m{};
+            preedit_->GetMetrics(&m);
+            preeditAt_ = D2D1::Point2F(Snap(edgeX + padX, s), Snap(top + 2, s));
+            preeditWidth = std::min(maxCardDip, m.widthIncludingTrailingWhitespace + 2 * (edgeX + padX) + 4);
+            top += m.height + 6;
+            if (!state_.candidates.empty()) {
+                preeditDividerY_ = Snap(top - 2, s);
+                top += 4;
+            }
+        }
     }
 
     const bool vertical = settings_.candidateLayout == "vertical";
-    float x = edgeX, y = top, maxRight = 0;
-    std::vector<float> widths;
+    const float maxItemTextW = std::max(140.f, maxCardDip - 2 * (edgeX + padX) - 60.f);
+    const bool showPager = !state_.candidates.empty() && (state_.pageNo > 0 || !state_.lastPage);
+
+    struct Measured {
+        Item item;
+        DWRITE_TEXT_METRICS lm{}, tm{}, cm{};
+        DWRITE_LINE_METRICS lineL{}, lineT{}, lineC{};
+        float h = 0;
+    };
+    std::vector<Measured> measured;
+    measured.reserve(state_.candidates.size());
+    float maxLabelW = 0;
+    float maxRowH = itemHeight;
+
     for (size_t i = 0; i < state_.candidates.size(); ++i) {
         const auto& c = state_.candidates[i];
-        Item item;
-        std::wstring label = std::to_wstring(i + 1);
-        dwrite_->CreateTextLayout(label.c_str(), UINT32(label.size()), labelFormat.Get(), 400, 200, &item.label);
-        dwrite_->CreateTextLayout(c.text.c_str(), UINT32(c.text.size()), textFormat.Get(), 4096, 512, &item.text);
-        std::wstring comment = c.comment.size() > 24 ? c.comment.substr(0, 24) + L"\x2026" : c.comment;
-        if (!comment.empty())
-            dwrite_->CreateTextLayout(comment.c_str(), UINT32(comment.size()), commentFormat.Get(), 4096, 512,
-                                      &item.comment);
-        DWRITE_TEXT_METRICS lm{}, tm{}, cm{};
-        item.label->GetMetrics(&lm);
-        item.text->GetMetrics(&tm);
-        if (item.comment) item.comment->GetMetrics(&cm);
-        const float h = std::max(itemHeight, padY * 2 + std::max({lm.height, tm.height, cm.height}));
-        const float w = padX + lm.widthIncludingTrailingWhitespace + labelGap + tm.widthIncludingTrailingWhitespace +
-                        (item.comment ? labelGap + cm.widthIncludingTrailingWhitespace : 0) + padX;
-        item.rect = D2D1::RectF(x, y, x + w, y + h);
-        float cx = x + padX;
-        // Numbers share the candidates' baseline.
-        DWRITE_LINE_METRICS lineL{}, lineT{};
+        Measured m;
+        std::wstring label = c.label.empty() ? std::to_wstring(i + 1) : TruncateSurrogateSafe(SanitizeSingleLine(c.label), 4);
+        std::wstring text = TruncateSurrogateSafe(SanitizeSingleLine(c.text), 36);
+        std::wstring comment = TruncateSurrogateSafe(SanitizeSingleLine(c.comment), 24);
+
+        if (FAILED(dwrite_->CreateTextLayout(label.c_str(), UINT32(label.size()), labelFormat.Get(), 120, 120, &m.item.label)) ||
+            !m.item.label)
+            continue;
+        if (FAILED(dwrite_->CreateTextLayout(text.c_str(), UINT32(text.size()), textFormat.Get(), maxItemTextW, 256, &m.item.text)) ||
+            !m.item.text)
+            continue;
+        if (!comment.empty()) {
+            dwrite_->CreateTextLayout(comment.c_str(), UINT32(comment.size()), commentFormat.Get(), maxItemTextW * 0.6f,
+                                      256, &m.item.comment);
+        }
+        m.item.label->GetMetrics(&m.lm);
+        m.item.text->GetMetrics(&m.tm);
+        if (m.item.comment) m.item.comment->GetMetrics(&m.cm);
         UINT32 n = 0;
-        item.label->GetLineMetrics(&lineL, 1, &n);
-        item.text->GetLineMetrics(&lineT, 1, &n);
-        const float textTop = y + (h - tm.height) / 2;
-        item.labelAt = D2D1::Point2F(cx, textTop + lineT.baseline - lineL.baseline);
-        cx += lm.widthIncludingTrailingWhitespace + labelGap;
-        item.textAt = D2D1::Point2F(cx, textTop);
-        cx += tm.widthIncludingTrailingWhitespace + labelGap;
-        DWRITE_LINE_METRICS lineC{};
-        if (item.comment) item.comment->GetLineMetrics(&lineC, 1, &n);
-        item.commentAt = D2D1::Point2F(cx, textTop + lineT.baseline - lineC.baseline);
-        maxRight = std::max(maxRight, x + w);
-        widths.push_back(w);
-        if (vertical) y += h + gap;
-        else x += w + gap;
-        items_.push_back(std::move(item));
+        m.item.label->GetLineMetrics(&m.lineL, 1, &n);
+        m.item.text->GetLineMetrics(&m.lineT, 1, &n);
+        if (m.item.comment) m.item.comment->GetLineMetrics(&m.lineC, 1, &n);
+
+        m.h = std::max(itemHeight, padY * 2 + std::max({m.lm.height, m.tm.height, m.cm.height}));
+        maxLabelW = std::max(maxLabelW, m.lm.widthIncludingTrailingWhitespace);
+        maxRowH = std::max(maxRowH, m.h);
+        measured.push_back(std::move(m));
     }
+
+    float x = edgeX, y = top, maxRight = 0;
+    for (auto& m : measured) {
+        const float lw = vertical ? maxLabelW : m.lm.widthIncludingTrailingWhitespace;
+        const float rowH = vertical ? m.h : maxRowH;
+        const float w = padX + lw + labelGap + m.tm.widthIncludingTrailingWhitespace +
+                        (m.item.comment ? labelGap + m.cm.widthIncludingTrailingWhitespace : 0) + padX;
+        m.item.rect = D2D1::RectF(x, y, x + w, y + rowH);
+        float cx = x + padX;
+        // Align labels, candidates, and comments on a shared optical baseline.
+        const float textTop = y + (rowH - lineHeight) / 2.f;
+        const float baseline = textTop + baseLineT;
+        m.item.labelAt = D2D1::Point2F(Snap(cx + (lw - m.lm.widthIncludingTrailingWhitespace) * 0.5f, s),
+                                       Snap(baseline - m.lineL.baseline, s));
+        cx += lw + labelGap;
+        m.item.textAt = D2D1::Point2F(Snap(cx, s), Snap(baseline - m.lineT.baseline, s));
+        cx += m.tm.widthIncludingTrailingWhitespace + labelGap;
+        if (m.item.comment) {
+            m.item.commentAt = D2D1::Point2F(Snap(cx, s), Snap(baseline - m.lineC.baseline, s));
+        }
+        maxRight = std::max(maxRight, x + w);
+        if (vertical) y += rowH + gap;
+        else x += w + gap;
+        items_.push_back(std::move(m.item));
+    }
+
     if (vertical && !items_.empty()) {
-        // Every row as wide as the widest one, so highlights line up.
-        float widest = 0;
-        for (float w : widths) widest = std::max(widest, w);
+        float widest = std::max(maxRight - edgeX, std::max(0.f, preeditWidth - 2 * edgeX));
+        if (showPager) widest = std::max(widest, 64.f);
         for (auto& item : items_) item.rect.right = item.rect.left + widest;
         maxRight = edgeX + widest;
         y -= gap;
+        if (showPager) {
+            hasPager_ = true;
+            pagerDividerY_ = Snap(y + 4.f, s);
+            const float btnW = 26.f, btnH = 20.f;
+            const float rowTop = y + 7.f;
+            nextRect_ = D2D1::RectF(maxRight - btnW, rowTop, maxRight, rowTop + btnH);
+            prevRect_ = D2D1::RectF(nextRect_.left - gap - btnW, rowTop, nextRect_.left - gap, rowTop + btnH);
+            y = rowTop + btnH;
+        }
     } else if (!items_.empty()) {
-        y += items_[0].rect.bottom - items_[0].rect.top;
-    } else {
-        y = top - 4;
+        if (showPager) {
+            hasPager_ = true;
+            pagerDividerX_ = Snap(x + 2.f, s);
+            const float btnW = std::max(20.f, std::round(size * 1.25f));
+            const float px = x + 6.f;
+            prevRect_ = D2D1::RectF(px, y, px + btnW, y + maxRowH);
+            nextRect_ = D2D1::RectF(prevRect_.right + 2.f, y, prevRect_.right + 2.f + btnW, y + maxRowH);
+            maxRight = std::max(maxRight, nextRect_.right);
+        }
+        y += maxRowH;
     }
-    card_ = D2D1::SizeF(std::max(maxRight + edgeX, preeditWidth), y + edgeY);
+
+    card_ = D2D1::SizeF(Snap(std::max(maxRight + edgeX, preeditWidth), s), Snap(y + edgeY, s));
+    cardRadius_ = std::min({cardRadius_, card_.height / 2, card_.width / 2});
 }
 
 void CandidateWindow::Place(const RECT& caret) {
-    HMONITOR monitor = MonitorFromRect(&caret, MONITOR_DEFAULTTONEAREST);
+    RECT anchor = caret;
+    if (!HasRect(anchor)) {
+        // Fallback when the focused app never reported a caret (e.g. games, legacy controls).
+        GUITHREADINFO gti{sizeof(gti)};
+        if (GetGUIThreadInfo(0, &gti) && gti.hwndCaret && !IsRectEmpty(&gti.rcCaret)) {
+            POINT a{gti.rcCaret.left, gti.rcCaret.top}, b{gti.rcCaret.right, gti.rcCaret.bottom};
+            if (ClientToScreen(gti.hwndCaret, &a) && ClientToScreen(gti.hwndCaret, &b))
+                anchor = RECT{a.x, a.y, b.x, b.y};
+        }
+        if (!HasRect(anchor)) {
+            if (HWND fg = GetForegroundWindow()) {
+                RECT wr{};
+                if (GetWindowRect(fg, &wr) && !IsRectEmpty(&wr))
+                    anchor = RECT{wr.left + 32, wr.bottom - 64, wr.left + 34, wr.bottom - 44};
+            }
+        }
+        if (!HasRect(anchor)) {
+            POINT pt{};
+            if (GetCursorPos(&pt)) anchor = RECT{pt.x, pt.y, pt.x + 2, pt.y + 20};
+        }
+    }
+
+    HMONITOR monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
     UINT dx = 96, dy = 96;
     if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dx, &dy))) dx = 96;
-    dpi_ = dx;
+    if (dx != dpi_) {
+        dpi_ = dx;
+        Layout();
+    }
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(monitor, &mi);
     const float s = Scale();
     const int w = int(std::ceil((card_.width + 2 * margin_) * s));
     const int h = int(std::ceil((card_.height + 2 * margin_) * s));
-    const int m = int(margin_ * s);
+    const int m = int(std::lround(margin_ * s));
     // The first candidate's number lines up with the caret.
-    int x = caret.left - m - int(textInset_ * s);
-    int y = caret.bottom + int(3 * s) - m;
-    if (y + h - m > mi.rcWork.bottom) y = caret.top - h + m - int(3 * s);
-    x = std::clamp(x, int(mi.rcWork.left) - m, std::max(int(mi.rcWork.left) - m, int(mi.rcWork.right) - w + m));
+    int x = anchor.left - m - int(std::lround(textInset_ * s));
+    const int gapPx = int(std::lround(4 * s));
+    int yBelow = anchor.bottom + gapPx - m;
+    int yAbove = anchor.top - h + m - gapPx;
+    int y = yBelow;
+    if (yBelow + h - m > mi.rcWork.bottom) {
+        const int spaceBelow = int(mi.rcWork.bottom) - anchor.bottom;
+        const int spaceAbove = anchor.top - int(mi.rcWork.top);
+        if (spaceAbove >= spaceBelow) y = yAbove;
+    }
+    const int minX = int(mi.rcWork.left) - m;
+    const int maxX = std::max(minX, int(mi.rcWork.right) - w + m);
+    const int minY = int(mi.rcWork.top) - m;
+    const int maxY = std::max(minY, int(mi.rcWork.bottom) - h + m);
+    x = std::clamp(x, minX, maxX);
+    y = std::clamp(y, minY, maxY);
     if (!EnsureSwapChain(UINT(w), UINT(h))) return;
     Render();
     SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -382,14 +566,14 @@ void CandidateWindow::Place(const RECT& caret) {
 void CandidateWindow::Update(const CandidateState& state, const RECT& caret) {
     if (state.composing || !state.candidates.empty()) KillTimer(hwnd_, kTipTimer);
     modeTip_ = false;
-    const bool samePage = IsWindowVisible(hwnd_) && state.pageNo == lastPage_ &&
+    const bool samePage = IsWindowVisible(hwnd_) && state.pageNo == lastPage_ && state.preedit == state_.preedit &&
                           state.candidates.size() == state_.candidates.size() && state_.composing;
     state_ = state;
-    if (!state.composing && state.candidates.empty()) {
+    if (state.candidates.empty() && (!settings_.showPinyin || state.preedit.empty())) {
         Hide();
         return;
     }
-    if (caret.right > caret.left || caret.bottom > caret.top || caret.left || caret.top) caret_ = caret;
+    if (HasRect(caret)) caret_ = caret;
     Layout();
 
     const int hi = state_.highlighted;
@@ -404,11 +588,13 @@ void CandidateWindow::Update(const CandidateState& state, const RECT& caret) {
         } else {
             pill_ = pillTo_ = target;
             animating_ = false;
+            KillTimer(hwnd_, kAnimTimer);
         }
     }
     lastHighlighted_ = hi;
     lastPage_ = state.pageNo;
-    hover_ = -1;
+    pressed_ = kHitNone;
+    RefreshHover();
     Place(caret_);
 }
 
@@ -416,7 +602,7 @@ void CandidateWindow::ShowModeTip(bool ascii, const RECT& caret) {
     if (state_.composing && IsWindowVisible(hwnd_)) return;
     modeTip_ = true;
     tipAscii_ = ascii;
-    if (caret.right > caret.left || caret.bottom > caret.top || caret.left || caret.top) caret_ = caret;
+    if (HasRect(caret)) caret_ = caret;
     Layout();
     if (!items_.empty()) pill_ = pillTo_ = items_[0].rect;
     Place(caret_);
@@ -429,12 +615,15 @@ void CandidateWindow::Hide() {
     animating_ = false;
     lastHighlighted_ = -1;
     lastPage_ = -1;
+    hover_ = kHitNone;
+    pressed_ = kHitNone;
+    wheelAccum_ = hwheelAccum_ = 0;
     modeTip_ = false;
     state_ = CandidateState();
     if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
 }
 
-void CandidateWindow::Render() {
+void CandidateWindow::Render(bool allowRetry) {
     if (!swapChain_ || !dc_) return;
     const float s = Scale();
     Microsoft::WRL::ComPtr<IDXGISurface> surface;
@@ -446,17 +635,20 @@ void CandidateWindow::Render() {
     if (FAILED(dc_->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap))) return;
     dc_->SetDpi(float(dpi_), float(dpi_));
 
-    // A radius beyond half the card's height would just be a capsule.
-    const float radius = std::min({modeTip_ ? 12.f : float(settings_.cornerRadius), card_.height / 2, card_.width / 2});
-    // The highlight follows the window's curve (concentric corners), set in Layout().
+    const float radius = cardRadius_;
     const float pillRadius = pillRadius_;
+    const float ox = Snap(margin_, s), oy = Snap(margin_, s);
     const D2D1_ROUNDED_RECT card =
-        D2D1::RoundedRect(D2D1::RectF(margin_, margin_, margin_ + card_.width, margin_ + card_.height), radius, radius);
+        D2D1::RoundedRect(D2D1::RectF(ox, oy, ox + card_.width, oy + card_.height), radius, radius);
+    const float halfPx = 0.5f / s;
+    const D2D1_ROUNDED_RECT borderRect =
+        D2D1::RoundedRect(D2D1::RectF(ox + halfPx, oy + halfPx, ox + card_.width - halfPx, oy + card_.height - halfPx),
+                          std::max(0.f, radius - halfPx), std::max(0.f, radius - halfPx));
 
     // Shape for the shadow, recorded into a command list.
     Microsoft::WRL::ComPtr<ID2D1CommandList> shape;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-    if (SUCCEEDED(dc_->CreateCommandList(&shape))) {
+    if (!highContrast_ && SUCCEEDED(dc_->CreateCommandList(&shape))) {
         dc_->SetTarget(shape.Get());
         dc_->BeginDraw();
         dc_->CreateSolidColorBrush(Rgba(0, 0, 0, 1), &brush);
@@ -484,19 +676,41 @@ void CandidateWindow::Render() {
     dc_->FillRoundedRectangle(card, brush.Get());
     dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     brush->SetColor(border_);
-    dc_->DrawRoundedRectangle(card, brush.Get(), 1.0f / s);
+    dc_->DrawRoundedRectangle(borderRect, brush.Get(), (highContrast_ ? 2.0f : 1.0f) / s);
 
-    const float ox = margin_, oy = margin_;
     if (modeTip_) {
         if (!items_.empty() && items_[0].text) {
-            brush->SetColor(text_);
+            if (!tipAscii_ && !highContrast_) {
+                const float inset = 4.f;
+                brush->SetColor(Rgba(accent_.r, accent_.g, accent_.b, dark_ ? 0.24f : 0.14f));
+                const D2D1_RECT_F badge = D2D1::RectF(ox + inset, oy + inset, ox + card_.width - inset, oy + card_.height - inset);
+                dc_->FillRoundedRectangle(D2D1::RoundedRect(badge, std::max(4.f, radius - inset), std::max(4.f, radius - inset)),
+                                          brush.Get());
+            }
+            brush->SetColor(tipAscii_ ? secondary_ : (highContrast_ ? text_ : accent_));
             dc_->DrawTextLayout(D2D1::Point2F(ox + items_[0].textAt.x, oy + items_[0].textAt.y), items_[0].text.Get(),
                                 brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
     } else {
         if (preedit_) {
             brush->SetColor(secondary_);
-            dc_->DrawTextLayout(D2D1::Point2F(ox + preeditAt_.x, oy + preeditAt_.y), preedit_.Get(), brush.Get());
+            dc_->DrawTextLayout(D2D1::Point2F(ox + preeditAt_.x, oy + preeditAt_.y), preedit_.Get(), brush.Get(),
+                                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            // Subtle caret bar inside the preedit row so Left/Right editing is visible.
+            float cx = 0, cy = 0;
+            DWRITE_HIT_TEST_METRICS hm{};
+            if (SUCCEEDED(preedit_->HitTestTextPosition(UINT32(preeditDisplayCaret_), FALSE, &cx, &cy, &hm))) {
+                brush->SetColor(accent_);
+                const float x0 = Snap(ox + preeditAt_.x + cx, s);
+                const float y0 = Snap(oy + preeditAt_.y + hm.top + 1.5f, s);
+                const float y1 = Snap(oy + preeditAt_.y + hm.top + hm.height - 1.5f, s);
+                dc_->FillRectangle(D2D1::RectF(x0, y0, x0 + std::max(1.5f, 1.5f / s), std::max(y0 + 2.f, y1)), brush.Get());
+            }
+            if (preeditDividerY_ >= 0.f) {
+                brush->SetColor(Rgba(text_.r, text_.g, text_.b, dark_ ? 0.08f : 0.07f));
+                const float dy = oy + preeditDividerY_;
+                dc_->DrawLine(D2D1::Point2F(ox + 8.f, dy), D2D1::Point2F(ox + card_.width - 8.f, dy), brush.Get(), 1.0f / s);
+            }
         }
         const int hi = state_.highlighted;
         if (hover_ >= 0 && hover_ != hi && hover_ < int(items_.size())) {
@@ -508,15 +722,18 @@ void CandidateWindow::Render() {
             brush->SetColor(accent_);
             dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(pill_, ox, oy), pillRadius, pillRadius), brush.Get());
         }
+        const D2D1_COLOR_F selLabel = Rgba(selectedText_.r, selectedText_.g, selectedText_.b, 0.80f);
+        const D2D1_COLOR_F selComment = Rgba(selectedText_.r, selectedText_.g, selectedText_.b, 0.75f);
         for (size_t i = 0; i < items_.size(); ++i) {
             const Item& item = items_[i];
-            // While the highlight slides, text turns white once the pill covers most of it.
+            // 2D intersection ratio handles both horizontal and vertical highlight slides cleanly.
             const D2D1_RECT_F& r = item.rect;
-            float overlap = std::max(0.f, std::min(r.right, pill_.right) - std::max(r.left, pill_.left)) /
-                            std::max(1.f, r.right - r.left);
-            const bool selected = int(i) == hi && overlap > 0.5f;
+            const float oxOverlap = std::max(0.f, std::min(r.right, pill_.right) - std::max(r.left, pill_.left));
+            const float oyOverlap = std::max(0.f, std::min(r.bottom, pill_.bottom) - std::max(r.top, pill_.top));
+            const float area = std::max(1.f, (r.right - r.left) * (r.bottom - r.top));
+            const bool selected = int(i) == hi && (oxOverlap * oyOverlap) / area > 0.5f;
             if (item.label) {
-                brush->SetColor(selected ? Rgba(1, 1, 1, 0.8f) : secondary_);
+                brush->SetColor(selected ? selLabel : secondary_);
                 dc_->DrawTextLayout(D2D1::Point2F(ox + item.labelAt.x, oy + item.labelAt.y), item.label.Get(), brush.Get());
             }
             if (item.text) {
@@ -525,10 +742,44 @@ void CandidateWindow::Render() {
                                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             }
             if (item.comment) {
-                brush->SetColor(selected ? Rgba(1, 1, 1, 0.75f) : secondary_);
+                brush->SetColor(selected ? selComment : secondary_);
                 dc_->DrawTextLayout(D2D1::Point2F(ox + item.commentAt.x, oy + item.commentAt.y), item.comment.Get(),
-                                    brush.Get());
+                                    brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             }
+        }
+        if (hasPager_) {
+            brush->SetColor(Rgba(text_.r, text_.g, text_.b, dark_ ? 0.08f : 0.07f));
+            if (pagerDividerX_ >= 0.f) {
+                const float dx = ox + pagerDividerX_;
+                dc_->DrawLine(D2D1::Point2F(dx, oy + prevRect_.top + 5.f),
+                              D2D1::Point2F(dx, oy + prevRect_.bottom - 5.f), brush.Get(), 1.0f / s);
+            }
+            if (pagerDividerY_ >= 0.f) {
+                const float dy = oy + pagerDividerY_;
+                dc_->DrawLine(D2D1::Point2F(ox + 8.f, dy), D2D1::Point2F(ox + card_.width - 8.f, dy), brush.Get(), 1.0f / s);
+            }
+            auto drawChevron = [&](const D2D1_RECT_F& rect, bool isPrev, bool enabled, bool hovered) {
+                const D2D1_RECT_F r = Offset(rect, ox, oy);
+                if (enabled && hovered) {
+                    brush->SetColor(Rgba(text_.r, text_.g, text_.b, 0.08f));
+                    dc_->FillRoundedRectangle(D2D1::RoundedRect(r, std::min(pillRadius, 6.f), std::min(pillRadius, 6.f)),
+                                              brush.Get());
+                }
+                const float cx = (r.left + r.right) * 0.5f;
+                const float cy = (r.top + r.bottom) * 0.5f;
+                const float d = 3.2f;
+                const float stroke = std::max(1.25f, 1.25f / s);
+                brush->SetColor(enabled ? secondary_ : Rgba(secondary_.r, secondary_.g, secondary_.b, 0.28f));
+                if (isPrev) {
+                    dc_->DrawLine(D2D1::Point2F(cx + d * 0.5f, cy - d), D2D1::Point2F(cx - d * 0.5f, cy), brush.Get(), stroke);
+                    dc_->DrawLine(D2D1::Point2F(cx - d * 0.5f, cy), D2D1::Point2F(cx + d * 0.5f, cy + d), brush.Get(), stroke);
+                } else {
+                    dc_->DrawLine(D2D1::Point2F(cx - d * 0.5f, cy - d), D2D1::Point2F(cx + d * 0.5f, cy), brush.Get(), stroke);
+                    dc_->DrawLine(D2D1::Point2F(cx + d * 0.5f, cy), D2D1::Point2F(cx - d * 0.5f, cy + d), brush.Get(), stroke);
+                }
+            };
+            drawChevron(prevRect_, true, state_.pageNo > 0, hover_ == kHitPrev);
+            drawChevron(nextRect_, false, !state_.lastPage, hover_ == kHitNext);
         }
     }
 
@@ -537,31 +788,58 @@ void CandidateWindow::Render() {
     bitmap.Reset();
     surface.Reset();
     if (hr == HRESULT(D2DERR_RECREATE_TARGET)) {
+        const UINT oldW = swapWidth_, oldH = swapHeight_;
         ReleaseDevice();
-        CreateDevice();
+        if (allowRetry && CreateDevice() && oldW && oldH && EnsureSwapChain(oldW, oldH)) Render(false);
         return;
     }
     if (backdrop_) {
-        backdrop_->Update(margin_ * s, margin_ * s, card_.width * s, card_.height * s, radius * s, translucent_);
+        backdrop_->Update(ox * s, oy * s, card_.width * s, card_.height * s, radius * s, translucent_);
     }
     hr = swapChain_->Present(0, 0);
     if (hr == HRESULT(DXGI_ERROR_DEVICE_REMOVED) || hr == HRESULT(DXGI_ERROR_DEVICE_RESET)) {
+        const UINT oldW = swapWidth_, oldH = swapHeight_;
         ReleaseDevice();
-        CreateDevice();
+        if (allowRetry && CreateDevice() && oldW && oldH && EnsureSwapChain(oldW, oldH)) Render(false);
         return;
     }
     if (dcomp_) dcomp_->Commit();
 }
 
+bool CandidateWindow::InCard(POINT client) const {
+    if (modeTip_) return false;
+    const float s = Scale();
+    const float x = client.x / s - margin_, y = client.y / s - margin_;
+    if (x < 0 || y < 0 || x >= card_.width || y >= card_.height) return false;
+    const float r = cardRadius_;
+    if (r <= 0.f) return true;
+    const float dx = x < r ? (r - x) : (x > card_.width - r ? (x - (card_.width - r)) : 0.f);
+    const float dy = y < r ? (r - y) : (y > card_.height - r ? (y - (card_.height - r)) : 0.f);
+    return dx * dx + dy * dy <= r * r;
+}
+
 int CandidateWindow::HitTest(POINT p) const {
-    if (modeTip_) return -1;
+    if (modeTip_) return kHitNone;
     const float s = Scale();
     const float x = p.x / s - margin_, y = p.y / s - margin_;
     for (size_t i = 0; i < items_.size(); ++i) {
-        const auto& r = items_[i].rect;
-        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return int(i);
+        if (Contains(items_[i].rect, x, y)) return int(i);
     }
-    return -1;
+    if (hasPager_) {
+        if (state_.pageNo > 0 && Contains(prevRect_, x, y)) return kHitPrev;
+        if (!state_.lastPage && Contains(nextRect_, x, y)) return kHitNext;
+    }
+    return kHitNone;
+}
+
+void CandidateWindow::RefreshHover() {
+    if (!hwnd_ || !IsWindowVisible(hwnd_)) {
+        hover_ = kHitNone;
+        return;
+    }
+    POINT pt{};
+    if (GetCursorPos(&pt) && ScreenToClient(hwnd_, &pt)) hover_ = HitTest(pt);
+    else hover_ = kHitNone;
 }
 
 LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -576,8 +854,20 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
 LRESULT CandidateWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_NCHITTEST: {
+            if (modeTip_) return HTTRANSPARENT;
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ScreenToClient(hwnd_, &p);
+            return InCard(p) ? HTCLIENT : HTTRANSPARENT;
+        }
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT) {
+                SetCursor(LoadCursorW(nullptr, hover_ != kHitNone ? IDC_HAND : IDC_ARROW));
+                return TRUE;
+            }
+            break;
         case WM_TIMER:
             if (wp == kAnimTimer) {
                 float t = float(GetTickCount64() - animStart_) / float(kAnimMs);
@@ -606,28 +896,63 @@ LRESULT CandidateWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_MOUSELEAVE:
-            if (hover_ != -1) {
-                hover_ = -1;
+            pressed_ = kHitNone;
+            if (hover_ != kHitNone) {
+                hover_ = kHitNone;
                 Render();
             }
             return 0;
-        case WM_LBUTTONUP: {
+        case WM_LBUTTONDOWN: {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            int i = HitTest(p);
-            if (i >= 0 && onSelect) onSelect(i);
+            pressed_ = HitTest(p);
             return 0;
         }
-        case WM_MOUSEWHEEL:
-            if (onPage) onPage(GET_WHEEL_DELTA_WPARAM(wp) > 0);
+        case WM_LBUTTONUP: {
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            const int hit = HitTest(p);
+            const int down = pressed_;
+            pressed_ = kHitNone;
+            if (hit != kHitNone && hit == down) {
+                if (hit >= 0 && onSelect) onSelect(hit);
+                else if (hit == kHitPrev && onPage) onPage(true);
+                else if (hit == kHitNext && onPage) onPage(false);
+            }
             return 0;
+        }
+        case WM_MOUSEWHEEL: {
+            wheelAccum_ += GET_WHEEL_DELTA_WPARAM(wp);
+            while (wheelAccum_ >= WHEEL_DELTA) {
+                wheelAccum_ -= WHEEL_DELTA;
+                if (onPage) onPage(true);
+            }
+            while (wheelAccum_ <= -WHEEL_DELTA) {
+                wheelAccum_ += WHEEL_DELTA;
+                if (onPage) onPage(false);
+            }
+            return 0;
+        }
+        case WM_MOUSEHWHEEL: {
+            hwheelAccum_ += GET_WHEEL_DELTA_WPARAM(wp);
+            while (hwheelAccum_ >= WHEEL_DELTA) {
+                hwheelAccum_ -= WHEEL_DELTA;
+                if (onPage) onPage(false);
+            }
+            while (hwheelAccum_ <= -WHEEL_DELTA) {
+                hwheelAccum_ += WHEEL_DELTA;
+                if (onPage) onPage(true);
+            }
+            return 0;
+        }
         case WM_SETTINGCHANGE:
-            if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
+            if (wp == SPI_SETHIGHCONTRAST ||
+                (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0)) {
                 ReadSystemColors();
                 if (IsWindowVisible(hwnd_)) Render();
             }
             break;
         case WM_DWMCOLORIZATIONCOLORCHANGED:
             ReadSystemColors();
+            if (IsWindowVisible(hwnd_)) Render();
             break;
     }
     return DefWindowProcW(hwnd_, msg, wp, lp);

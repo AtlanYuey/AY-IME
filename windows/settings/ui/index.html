@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self' https://userfonts.ayime.local; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self' https://fonts.ayime.local https://userfonts.ayime.local; connect-src 'self' https://legal.ayime.local; img-src 'self' data:; style-src 'self'; script-src 'self'">
 <title>月影输入法 设置</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<svg width="0" height="0" class="svg-defs" aria-hidden="true">
   <defs>
     <linearGradient id="night" x1="0.1" y1="0" x2="0.4" y2="1">
       <stop offset="0" stop-color="#162440"/><stop offset="1" stop-color="#05070C"/>
@@ -24,6 +24,7 @@
   <symbol id="app-icon" viewBox="0 0 100 100">
     <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#night)"/>
     <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#glow)"/>
+    <rect x="2.75" y="2.75" width="94.5" height="94.5" rx="21.25" fill="none" stroke="#96C0FF" stroke-opacity="0.22" stroke-width="1.5"/>
     <circle cx="50" cy="43" r="23.5" fill="url(#moonlight)" mask="url(#crescent)"/>
     <rect x="33" y="76.5" width="34" height="1.9" rx="0.95" fill="#96C0FF" opacity=".75"/>
     <rect x="39" y="82.3" width="22" height="1.9" rx="0.95" fill="#96C0FF" opacity=".5"/>
@@ -38,25 +39,25 @@
       <div><div class="name">月影输入法</div><div class="sub" id="side-version">AY-IME</div></div>
     </div>
     <button class="nav active" data-page="general">
-      <span class="glyph" style="background:#8E8E93"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></span>通用
+      <span class="glyph glyph-general"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></span>通用
     </button>
     <button class="nav" data-page="appearance">
-      <span class="glyph" style="background:#3A3A3C"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6h1.9A4.9 4.9 0 0 0 21 10.7C21 6.4 17 3 12 3Zm-5.5 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg></span>外观
+      <span class="glyph glyph-appearance"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6h1.9A4.9 4.9 0 0 0 21 10.7C21 6.4 17 3 12 3Zm-5.5 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg></span>外观
     </button>
     <button class="nav" data-page="input">
-      <span class="glyph" style="background:#0A84FF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></span>输入
+      <span class="glyph glyph-input"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></span>输入
     </button>
     <button class="nav" data-page="keys">
-      <span class="glyph" style="background:#FF9500"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6Z"/></svg></span>按键
+      <span class="glyph glyph-keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6Z"/></svg></span>按键
     </button>
     <button class="nav" data-page="dictionary">
-      <span class="glyph" style="background:#34C759"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h6"/></svg></span>词库
+      <span class="glyph glyph-dictionary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h6"/></svg></span>词库
     </button>
     <button class="nav" data-page="sync">
-      <span class="glyph" style="background:#30B0C7"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20.5V16h-4.5"/></svg></span>同步
+      <span class="glyph glyph-sync"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20.5V16h-4.5"/></svg></span>同步
     </button>
     <button class="nav" data-page="about">
-      <span class="glyph" style="background:#8E8E93"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></span>关于
+      <span class="glyph glyph-about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></span>关于
     </button>
     <div class="spacer"></div>
     <div class="foot">修改会自动保存并立即生效</div>
@@ -115,8 +116,8 @@
       <p class="lede">候选窗遵循 Apple 设计风格，所有修改实时预览。</p>
 
       <div class="group">
-        <div class="preview-stage">
-          <div>
+        <div class="preview-stage" id="preview-stage">
+          <div class="preview-inner">
             <div class="preview-doc">今晚的<span class="typed" id="preview-typed">yue ying</span></div>
             <div class="candidates" id="preview">
               <div class="pinyin" id="preview-pinyin">yue ying</div>
@@ -130,7 +131,7 @@
         <div class="header">颜色</div>
         <div class="card">
           <div class="row">
-            <div class="text"><div class="title">外观</div></div>
+            <div class="text"><div class="title">候选窗主题</div><div class="detail">仅影响候选窗配色，设置窗口跟随系统主题。</div></div>
             <div class="segmented" data-bind="appearance.theme">
               <button data-value="system">跟随系统</button><button data-value="light">浅色</button><button data-value="dark">深色</button>
             </div>
@@ -154,7 +155,7 @@
           <div class="row">
             <div class="text"><div class="title">候选数量</div></div>
             <div class="segmented" data-bind="windows.candidateCount" data-type="number">
-              <button data-value="5">5</button><button data-value="6">6</button><button data-value="7">7</button><button data-value="8">8</button><button data-value="9">9</button>
+              <button data-value="3">3</button><button data-value="5">5</button><button data-value="6">6</button><button data-value="7">7</button><button data-value="8">8</button><button data-value="9">9</button>
             </div>
           </div>
           <div class="row">
@@ -177,7 +178,7 @@
           </div>
           <div class="row">
             <div class="text"><div class="title">字号</div></div>
-            <div class="slider"><input type="range" min="12" max="28" step="1" data-bind="windows.fontSize"><span class="value"></span></div>
+            <div class="slider"><input type="range" min="10" max="32" step="1" data-bind="windows.fontSize"><span class="value"></span></div>
           </div>
           <div class="row">
             <div class="text"><div class="title">字重</div></div>
@@ -191,7 +192,7 @@
       <div class="group">
         <div class="header">导入的字体</div>
         <div class="card font-list" id="user-fonts"></div>
-        <div class="footer"><button class="button" id="import-font">导入字体…</button>&nbsp; 支持 .ttf、.otf、.ttc，导入后可在上方选择。</div>
+        <div class="footer"><button class="button" id="import-font">导入字体…</button>&nbsp; 支持 .ttf、.otf、.ttc、.otc，导入后可在上方选择。</div>
       </div>
     </section>
 
@@ -199,6 +200,16 @@
     <section class="page" id="page-input">
       <h1>输入</h1>
       <p class="lede">模糊音让发音相近的拼音互相匹配，例如输入 si 也能打出「是」。</p>
+
+      <div class="group">
+        <div class="header">文字</div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">繁体输出</div><div class="detail">输出繁体中文，也可按 <span class="kbd">Ctrl</span> + <span class="kbd">Shift</span> + <span class="kbd">4</span> 随时切换。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="input.traditional"><span class="track"></span></label>
+          </div>
+        </div>
+      </div>
 
       <div class="group">
         <div class="header">声母</div>
@@ -226,7 +237,7 @@
         <div class="header">选词</div>
         <div class="card">
           <div class="row">
-            <div class="text"><div class="title">空格上屏首选</div><div class="detail">按空格输入第一个候选。</div></div>
+            <div class="text"><div class="title">空格上屏首选</div><div class="detail">开启时按空格输入首选候选，关闭时上屏原始拼音。</div></div>
             <label class="switch"><input type="checkbox" data-bind="input.spaceSelectsFirst"><span class="track"></span></label>
           </div>
         </div>
@@ -236,7 +247,7 @@
     <!-- ============================================================ 按键 -->
     <section class="page" id="page-keys">
       <h1>按键</h1>
-      <p class="lede">翻页与快速选词的快捷键。数字键 1–6 始终可以选择对应候选。</p>
+      <p class="lede">翻页与快速选词的快捷键。数字键 1–9 可直接选择对应候选（7–9 仅在候选数达到对应数量时选词）。</p>
 
       <div class="group">
         <div class="header">翻页</div>
@@ -250,7 +261,7 @@
             <label class="switch"><input type="checkbox" id="page-comma"><span class="track"></span></label>
           </div>
         </div>
-        <div class="footer"><span class="kbd">PgUp</span> <span class="kbd">PgDn</span> 与方向键也可以翻页。</div>
+        <div class="footer"><span class="kbd">PgUp</span> <span class="kbd">PgDn</span>、方向键、滚轮与候选窗翻页箭头均可翻页。</div>
       </div>
 
       <div class="group">
@@ -259,7 +270,7 @@
           <div class="row">
             <div class="text"><div class="title">第二、三候选</div><div class="detail">用分号与引号直接选择第二、第三个候选。</div></div>
             <div class="segmented" data-bind="windows.selectKeys">
-              <button data-value="none">不使用</button><button data-value="semicolon_quote">；与 ＇</button>
+              <button data-value="none">不使用</button><button data-value="semicolon_quote">; 与 '</button>
             </div>
           </div>
         </div>
@@ -349,7 +360,7 @@
       <div class="group sync-only">
         <div class="header">设备</div>
         <div class="card" id="sync-devices">
-          <div class="row link" id="sync-add">
+          <div class="row link" id="sync-add" tabindex="0" role="button">
             <span class="device-glyph add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
             <div class="text"><div class="title accent">添加 iPhone 或 iPad…</div></div>
           </div>
@@ -368,16 +379,16 @@
 
       <div class="group">
         <div class="card">
-          <div class="row link" data-url="https://github.com/AtlanYuey/AY-IME"><div class="text"><div class="title">项目主页</div></div><span class="chevron">›</span></div>
-          <div class="row link" data-url="https://github.com/AtlanYuey/AY-IME/issues"><div class="text"><div class="title">问题反馈</div></div><span class="chevron">›</span></div>
+          <div class="row link" tabindex="0" role="button" data-url="https://github.com/AtlanYuey/AY-IME"><div class="text"><div class="title">项目主页</div></div><span class="chevron">›</span></div>
+          <div class="row link" tabindex="0" role="button" data-url="https://github.com/AtlanYuey/AY-IME/issues"><div class="text"><div class="title">问题反馈</div></div><span class="chevron">›</span></div>
         </div>
       </div>
 
       <div class="group">
         <div class="header">开源许可</div>
         <div class="card">
-          <div class="row link" data-doc="../legal/LICENSE.txt" data-doc-title="月影输入法 · MIT 许可证"><div class="text"><div class="title">月影输入法</div><div class="detail">MIT License</div></div><span class="chevron">›</span></div>
-          <div class="row link" data-doc="../legal/THIRD_PARTY_NOTICES.md" data-doc-title="第三方组件"><div class="text"><div class="title">第三方组件</div><div class="detail">librime、万象拼音、HarmonyOS Sans 等</div></div><span class="chevron">›</span></div>
+          <div class="row link" tabindex="0" role="button" data-doc="https://legal.ayime.local/LICENSE.txt" data-doc-title="月影输入法 · MIT 许可证"><div class="text"><div class="title">月影输入法</div><div class="detail">MIT License</div></div><span class="chevron">›</span></div>
+          <div class="row link" tabindex="0" role="button" data-doc="https://legal.ayime.local/THIRD_PARTY_NOTICES.md" data-doc-title="第三方组件"><div class="text"><div class="title">第三方组件</div><div class="detail">librime、万象拼音、HarmonyOS Sans 等</div></div><span class="chevron">›</span></div>
         </div>
         <div class="footer">HarmonyOS Sans 字体版权归华为终端有限公司所有。</div>
       </div>

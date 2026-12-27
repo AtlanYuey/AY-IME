@@ -24,6 +24,7 @@ public:
     bool Call(proto::Command command, proto::Response& resp, uint32_t arg0 = 0, uint32_t arg1 = 0,
               const RECT* rect = nullptr);
     bool Connected() const { return pipe_ != INVALID_HANDLE_VALUE; }
+    uint64_t Generation() const { return generation_; }
     void Close();
 
 private:
@@ -34,6 +35,7 @@ private:
     HANDLE event_ = nullptr;
     std::wstring name_;
     ULONGLONG lastFailure_ = 0;
+    uint64_t generation_ = 0;
     uint8_t buffer_[proto::kMaxMessage];
 };
 

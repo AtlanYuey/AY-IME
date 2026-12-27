@@ -5,6 +5,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -16,15 +17,65 @@
 namespace ayime {
 namespace fs = std::filesystem;
 
+namespace {
+void StripUtf8Bom(std::string& text) {
+    if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF) {
+        text.erase(0, 3);
+    }
+}
+
+bool ReadFileStrict(const fs::path& p, std::string& out) {
+    out.clear();
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        std::ifstream f(p, std::ios::binary);
+        if (f) {
+            std::stringstream ss;
+            ss << f.rdbuf();
+            out = ss.str();
+            return true;
+        }
+        Sleep(25);
+    }
+    return false;
+}
+
+bool WriteFileAtomic(const fs::path& target, const std::string& data) {
+    fs::path tmp = target;
+    tmp += L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+    {
+        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+        file.write(data.data(), std::streamsize(data.size()));
+        file.flush();
+        if (!file) {
+            std::error_code ec;
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    std::error_code ec;
+    fs::remove(tmp, ec);
+    return false;
+}
+}  // namespace
+
 fs::path Settings::Directory() {
     PWSTR path = nullptr;
     fs::path dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &path))) {
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &path)) && path) {
         dir = fs::path(path) / L"AY-IME";
         CoTaskMemFree(path);
+    } else {
+        wchar_t env[MAX_PATH * 2]{};
+        if (GetEnvironmentVariableW(L"APPDATA", env, DWORD(std::size(env))) > 0) {
+            dir = fs::path(env) / L"AY-IME";
+        } else if (GetEnvironmentVariableW(L"USERPROFILE", env, DWORD(std::size(env))) > 0) {
+            dir = fs::path(env) / L"AppData" / L"Roaming" / L"AY-IME";
+        }
     }
     std::error_code ec;
-    fs::create_directories(dir, ec);
+    if (!dir.empty()) fs::create_directories(dir, ec);
     return dir;
 }
 
@@ -37,12 +88,17 @@ static std::string ReadFile(const fs::path& p) {
     return ss.str();
 }
 
-Settings Settings::Load() {
+std::optional<Settings> Settings::TryLoad() {
     Settings s;
+    const fs::path path = FilePath();
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return s.Sanitized();
+
+    std::string text;
+    if (!ReadFileStrict(path, text)) return std::nullopt;
+    StripUtf8Bom(text);
     json::Value root;
-    std::string text = ReadFile(FilePath());
-    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF) text.erase(0, 3);  // BOM
-    if (text.empty() || !json::Parse(text, root)) return s;
+    if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) return std::nullopt;
 
     if (auto a = root.get("appearance")) {
         if (auto v = a->get("theme")) s.theme = v->asString(s.theme);
@@ -58,6 +114,7 @@ Settings Settings::Load() {
             b("an_ang", s.fuzzy_an_ang); b("en_eng", s.fuzzy_en_eng); b("in_ing", s.fuzzy_in_ing);
         }
         if (auto v = in->get("spaceSelectsFirst")) s.spaceSelectsFirst = v->asBool(s.spaceSelectsFirst);
+        if (auto v = in->get("traditional")) s.traditional = v->asBool(s.traditional);
     }
     if (auto h = root.get("hotwords")) {
         if (auto v = h->get("autoUpdate")) s.hotwordsAutoUpdate = v->asBool(s.hotwordsAutoUpdate);
@@ -89,8 +146,11 @@ Settings Settings::Load() {
     return s.Sanitized();
 }
 
+Settings Settings::Load() { return TryLoad().value_or(Settings().Sanitized()); }
+
 Settings Settings::Sanitized() const {
     Settings s = *this;
+    if (!std::isfinite(s.fontSize)) s.fontSize = 16.0;
     s.fontSize = std::clamp(s.fontSize, 10.0, 32.0);
     s.fontWeight = std::clamp(s.fontWeight / 100 * 100, 100, 900);
     // 9 per page: 万象's 7/8/9 tone keys then select candidates while the menu is open.
@@ -106,7 +166,8 @@ Settings Settings::Sanitized() const {
 void Settings::Save() const {
     // Keep keys we do not know about (e.g. iOS-only ones) by editing the parsed tree.
     json::Value root;
-    std::string text = ReadFile(FilePath());
+    std::string text;
+    if (ReadFileStrict(FilePath(), text)) StripUtf8Bom(text);
     if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) {
         root = json::Value();
         root.type = json::Value::Type::Object;
@@ -136,6 +197,7 @@ void Settings::Save() const {
     boo(f, "n_l", s.fuzzy_n_l); boo(f, "f_h", s.fuzzy_f_h); boo(f, "r_l", s.fuzzy_r_l);
     boo(f, "an_ang", s.fuzzy_an_ang); boo(f, "en_eng", s.fuzzy_en_eng); boo(f, "in_ing", s.fuzzy_in_ing);
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
+    boo(in, "traditional", s.traditional);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");
     boo(y, "enabled", s.syncEnabled); boo(y, "clipboard", s.syncClipboard); boo(y, "dictionary", s.syncDictionary);
@@ -158,9 +220,16 @@ void Settings::Save() const {
             case json::Value::Type::Boolean: out += v.boolean ? "true" : "false"; break;
             case json::Value::Type::Number: {
                 char buf[32];
-                if (v.number == static_cast<double>(static_cast<long long>(v.number))) snprintf(buf, sizeof buf, "%lld", (long long)v.number);
-                else snprintf(buf, sizeof buf, "%.4g", v.number);
-                out += buf;
+                if (!std::isfinite(v.number)) {
+                    out += "0";
+                } else if (std::fabs(v.number) < 9007199254740992.0 &&
+                           v.number == static_cast<double>(static_cast<long long>(v.number))) {
+                    snprintf(buf, sizeof buf, "%lld", static_cast<long long>(v.number));
+                    out += buf;
+                } else {
+                    snprintf(buf, sizeof buf, "%.10g", v.number);
+                    out += buf;
+                }
                 break;
             }
             case json::Value::Type::String: out += json::Quote(v.string); break;
@@ -188,13 +257,7 @@ void Settings::Save() const {
     };
     dump(root, 0);
     out += "\n";
-    fs::path tmp = FilePath();
-    tmp += L".tmp";
-    {
-        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
-        file << out;
-    }
-    MoveFileExW(tmp.c_str(), FilePath().c_str(), MOVEFILE_REPLACE_EXISTING);
+    WriteFileAtomic(FilePath(), out);
 }
 
 // ---------------------------------------------------------------- Rime patches
@@ -279,6 +342,7 @@ static std::string KeyPatch(const Settings& s) {
         "  ascii_composer/switch_key/Control_L: " + ctrl + "\n"
         "  ascii_composer/switch_key/Control_R: " + ctrl + "\n";
     std::vector<std::string> b;
+    b.push_back("{when: composing, accept: KP_Enter, send: Return}");
     if (s.pageCommaPeriod) {
         b.push_back("{when: has_menu, accept: comma, send: Page_Up}");
         b.push_back("{when: has_menu, accept: period, send: Page_Down}");
@@ -340,8 +404,7 @@ std::string WriteRimeConfig(const Settings& s, const fs::path& userDir) {
     for (auto& [name, content] : c.files) {
         fs::path p = userDir / fs::path(std::u8string(name.begin(), name.end()));
         if (ReadFile(p) == content) continue;
-        std::ofstream f(p, std::ios::binary | std::ios::trunc);
-        f << content;
+        WriteFileAtomic(p, content);
     }
     return c.hash;
 }

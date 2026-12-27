@@ -3,6 +3,7 @@
 
 #include <rime_api.h>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -13,6 +14,7 @@
 namespace ayime {
 
 struct Candidate {
+    std::wstring label;
     std::wstring text;
     std::wstring comment;
 };
@@ -54,18 +56,24 @@ public:
     proto::Response ProcessKey(RimeSessionId s, uint32_t keysym, uint32_t mask);
     // Response with pending commit (after a mouse selection) and current preedit.
     proto::Response Snapshot(RimeSessionId s);
+    std::string Input(RimeSessionId s) const;
     bool SelectOnPage(RimeSessionId s, int index);
+    bool DeleteOnPage(RimeSessionId s, int index);
     bool ChangePage(RimeSessionId s, bool backward);
     void Clear(RimeSessionId s);
     void SetAsciiMode(RimeSessionId s, bool ascii);
+    void SetTraditional(RimeSessionId s, bool traditional);
+    bool GetTraditional(RimeSessionId s) const;
     CandidateState State(RimeSessionId s);
 
 private:
+    static void OnNotification(void* context, RimeSessionId session, const char* type, const char* value);
     void FillResponse(RimeSessionId s, proto::Response& r);
 
     RimeApi* api_ = nullptr;
     bool started_ = false;
     bool setupDone_ = false;
+    std::atomic<int> deployOutcome_{0};  // 0 = none, 1 = success, -1 = failure
     Paths paths_;
     std::string shared_, user_, logs_, staging_, prebuilt_;
 };

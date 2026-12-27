@@ -9,10 +9,11 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const DEFAULTS = {
   version: 1,
-  appearance: { theme: "system", fontFamily: "system", fontWeight: 400, candidateCount: 6, showPinyin: true, accent: "system" },
+  appearance: { theme: "system", fontFamily: "system", fontSize: 20, fontWeight: 400, candidateCount: 6, showPinyin: true, accent: "system" },
   input: {
     fuzzy: { zh_z: false, ch_c: false, sh_s: false, n_l: false, f_h: false, r_l: false, an_ang: false, en_eng: false, in_ing: false },
     spaceSelectsFirst: true,
+    traditional: false,
   },
   hotwords: { autoUpdate: true },
   sync: { enabled: false, clipboard: true, dictionary: true },
@@ -22,13 +23,17 @@ const DEFAULTS = {
 const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];
 const ACCENT_NAMES = { system: "跟随 Windows 主题色", "#0A84FF": "蓝色", "#3FA9F5": "天蓝", "#30B0C7": "青色", "#34C759": "绿色", "#FF9500": "橙色", "#FF3B30": "红色", "#8E8E93": "石墨" };
 const SAMPLE = ["月影", "越影", "月", "悦", "越", "约", "乐", "阅", "跃"];
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 let doc = structuredClone(DEFAULTS);
 let systemFonts = [];
 let userFonts = [];
+let loadedFontFaces = [];
 let bundledFont = true;
 let saveTimer = 0;
 let loaded = false;
+let previewSelected = 0;
+let systemAccent = { light: "#0067C0", dark: "#4CC2FF", light1: "#4CC2FF", base: "#0078D4" };
 
 // ---------------------------------------------------------------- model
 
@@ -53,13 +58,40 @@ function set(path, value) {
   let o = doc;
   for (const k of keys.slice(0, -1)) { if (!isObject(o[k])) o[k] = {}; o = o[k]; }
   o[keys.at(-1)] = value;
-  changed();
+  changed(path);
 }
 
-function changed() {
+function flushSave() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  send({ cmd: "save", text: JSON.stringify(doc, null, 2) + "\n" });
+}
+
+function changed(path) {
   render();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => send({ cmd: "save", text: JSON.stringify(doc, null, 2) + "\n" }), 350);
+  saveTimer = setTimeout(() => {
+    saveTimer = 0;
+    send({ cmd: "save", text: JSON.stringify(doc, null, 2) + "\n" });
+  }, 350);
+  if (path === "windows.grammarModel") {
+    setTimeout(() => send({ cmd: "status" }), 1200);
+  }
+}
+
+function cssQuote(name) {
+  return `"${String(name).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n\f]/g, " ")}"`;
+}
+
+function relativeLuminance(hex) {
+  if (!HEX_RE.test(hex)) return 0.2;
+  const n = parseInt(hex.slice(1), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
 }
 
 // ---------------------------------------------------------------- controls
@@ -88,7 +120,7 @@ function renderRange(input) {
   input.value = value;
   const pct = ((value - input.min) / (input.max - input.min)) * 100;
   input.style.setProperty("--fill-pct", `${pct}%`);
-  input.parentElement.querySelector(".value").textContent = input.dataset.bind.endsWith("fontSize") ? `${value}` : `${value}`;
+  input.parentElement.querySelector(".value").textContent = `${value} px`;
 }
 
 function setupControls() {
@@ -111,6 +143,7 @@ function setupControls() {
     const b = document.createElement("button");
     b.className = "swatch" + (value === "system" ? " system" : "");
     b.title = ACCENT_NAMES[value];
+    b.setAttribute("aria-label", ACCENT_NAMES[value]);
     b.dataset.value = value;
     if (value !== "system") { b.style.background = value; b.style.color = value; } else { b.style.color = "var(--secondary)"; }
     b.addEventListener("click", () => set("appearance.accent", value));
@@ -199,10 +232,15 @@ function renderUserFonts() {
 }
 
 function registerUserFonts() {
+  for (const face of loadedFontFaces) {
+    try { document.fonts.delete(face); } catch { /* ignore */ }
+  }
+  loadedFontFaces = [];
   for (const f of userFonts) {
     try {
-      const face = new FontFace(f.family, `url("https://userfonts.ayime.local/${encodeURIComponent(f.file)}")`);
+      const face = new FontFace(cssQuote(f.family), `url("https://userfonts.ayime.local/${encodeURIComponent(f.file)}")`);
       document.fonts.add(face);
+      loadedFontFaces.push(face);
       face.load().catch(() => {});
     } catch { /* unreadable font: ignore */ }
   }
@@ -211,15 +249,18 @@ function registerUserFonts() {
 // ---------------------------------------------------------------- preview
 
 function renderPreview() {
+  const stage = $("#preview-stage");
   const box = $("#preview");
   const theme = get("appearance.theme");
   const dark = theme === "dark" || (theme === "system" && document.documentElement.dataset.dark === "true");
+  stage.classList.toggle("dark-stage", dark);
+  stage.classList.toggle("light-stage", !dark);
   box.classList.toggle("dark", dark);
   box.classList.toggle("vertical", get("windows.candidateLayout") === "vertical");
-  const radius = Number(get("windows.cornerRadius"));
-  box.style.borderRadius = `${radius}px`;
+
   // Same spacing rules as the real window (CandidateWindow::Layout): one inset on every
-  // side and a highlight concentric with the card.
+  // side and a highlight strictly concentric with the card.
+  const radius = Number(get("windows.cornerRadius"));
   const size = Number(get("windows.fontSize"));
   const inset = Math.max(4, Math.round(size * 0.25));
   const padY = Math.round(3 + size * 0.12);
@@ -227,26 +268,38 @@ function renderPreview() {
   const cardRadius = Math.min(radius, itemH / 2 + inset);
   const pill = Math.min(Math.max(cardRadius - inset, 3), itemH / 2);
   const padX = Math.round(Math.max(size * 0.5, pill * 0.6 + 2));
+  box.style.borderRadius = `${cardRadius}px`;
   box.style.padding = `${inset}px`;
   box.style.setProperty("--c-pill", `${pill}px`);
   box.style.setProperty("--c-pad", `${padY}px ${padX}px`);
   box.style.setProperty("--c-pad-x", `${padX}px`);
-  const accent = get("appearance.accent");
-  box.style.setProperty("--c-accent", accent === "system" ? "var(--accent-base)" : accent);
+
+  const rawAccent = String(get("appearance.accent") || "system");
+  const resolvedAccent = HEX_RE.test(rawAccent) ? rawAccent : (dark ? systemAccent.light1 : systemAccent.base);
+  const lightAccent = relativeLuminance(resolvedAccent) > 0.40;
+  box.style.setProperty("--c-accent", resolvedAccent);
+  box.style.setProperty("--c-accent-text", lightAccent ? "#111113" : "#FFFFFF");
+  box.style.setProperty("--c-accent-sub", lightAccent ? "rgba(17, 17, 19, 0.72)" : "rgba(255, 255, 255, 0.80)");
+
   const family = get("appearance.fontFamily");
-  box.style.fontFamily = family === "system" ? '"HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif' : `"${family}", "HarmonyOS Sans SC", sans-serif`;
-  box.style.fontSize = `${get("windows.fontSize")}px`;
+  box.style.fontFamily = family === "system"
+    ? '"HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif'
+    : `${cssQuote(family)}, "HarmonyOS Sans SC", sans-serif`;
+  box.style.fontSize = `${size}px`;
   box.style.fontWeight = String(get("appearance.fontWeight"));
   $("#preview-pinyin").hidden = !get("windows.showPinyin");
 
+  const count = Math.max(3, Math.min(9, Number(get("windows.candidateCount")) || 9));
+  if (previewSelected >= count) previewSelected = 0;
   const list = $("#preview-list");
   list.textContent = "";
-  SAMPLE.slice(0, Number(get("windows.candidateCount"))).forEach((word, i) => {
+  SAMPLE.slice(0, count).forEach((word, i) => {
     const item = document.createElement("div");
-    item.className = "item" + (i === 0 ? " hl" : "");
+    item.className = "item" + (i === previewSelected ? " hl" : "");
     item.innerHTML = '<span class="n"></span><span class="w"></span>';
     item.firstChild.textContent = String(i + 1);
     item.lastChild.textContent = word;
+    item.addEventListener("click", () => { previewSelected = i; renderPreview(); });
     list.append(item);
   });
 }
@@ -294,13 +347,18 @@ function renderStatus(state = {}, running = true) {
   $("#engine-title").textContent = running ? "正在运行" : "引擎未运行";
   $("#engine-detail").textContent = running ? "输入法引擎已在后台就绪。" : "启动后即可在任意程序中输入中文。";
   $("#engine-start").hidden = running;
-  if (running) $("#engine-logs").hidden = true;
+  if (running) {
+    $("#engine-start").textContent = "启动";
+    $("#engine-logs").hidden = true;
+  }
 }
 
 // ---------------------------------------------------------------- sync
 
 let syncStatus = null;      // last answer from the engine (null: engine not reachable)
 let syncPoll = 0;
+let armedRemoveId = "";
+let armedRemoveTimer = 0;
 const pair = { open: false, requested: false, started: false, url: "", deadline: 0, done: false };
 
 const syncCall = (op, extra = {}) => send({ cmd: "sync", op, ...extra });
@@ -309,6 +367,7 @@ const syncPageVisible = () => $("#page-sync").classList.contains("active");
 function scheduleSyncPoll() {
   clearTimeout(syncPoll);
   if (!host || (!pair.open && !syncPageVisible())) return;
+  if (pair.open && pair.done) return;
   syncPoll = setTimeout(() => { syncCall("status"); scheduleSyncPoll(); }, pair.open ? 1000 : 4000);
 }
 
@@ -323,15 +382,20 @@ function deviceRow(d) {
   if (recent) $(".detail", row).innerHTML = `<span class="online"></span>刚刚连接过`;
   else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "尚未连接";
   const button = $("button", row);
-  let armed = 0;
+  if (armedRemoveId === d.id) {
+    button.textContent = "确认移除";
+    button.classList.add("confirm");
+  }
   button.addEventListener("click", () => {
-    if (!armed) {
-      button.textContent = "确认移除";
-      button.classList.add("confirm");
-      armed = setTimeout(() => { armed = 0; button.textContent = "移除"; button.classList.toggle("confirm", false); }, 3000);
+    if (armedRemoveId !== d.id) {
+      armedRemoveId = d.id;
+      clearTimeout(armedRemoveTimer);
+      armedRemoveTimer = setTimeout(() => { armedRemoveId = ""; renderSync(); }, 3500);
+      renderSync();
       return;
     }
-    clearTimeout(armed);
+    clearTimeout(armedRemoveTimer);
+    armedRemoveId = "";
     syncCall("remove", { id: d.id });
     toast(`已移除「${d.name || "iPhone"}」`);
   });
@@ -370,6 +434,7 @@ function renderPair() {
 
   if (pair.started && p && p.paired) {
     pair.done = true;
+    clearTimeout(syncPoll);
     qr.hidden = true;
     done.hidden = false;
     $("#pair-steps").hidden = true;
@@ -386,7 +451,11 @@ function renderPair() {
   if (p && p.active && p.url) {
     if (p.url !== pair.url) {
       pair.url = p.url;
-      qr.innerHTML = QR.svg(QR.encode(p.url));
+      try {
+        qr.innerHTML = QR.svg(QR.encode(p.url));
+      } catch {
+        qr.textContent = "二维码生成失败";
+      }
     }
     qr.classList.toggle("expired", false);
     title.textContent = "用 iPhone 扫描二维码";
@@ -395,8 +464,17 @@ function renderPair() {
   } else {
     qr.classList.toggle("expired", true);
     title.textContent = "二维码已失效";
-    note.innerHTML = `<button class="button primary" id="pair-again">重新生成</button>`;
-    $("#pair-again").addEventListener("click", () => { pair.requested = false; pair.started = false; renderPair(); });
+    // Do not clobber #pair-again on every 1 Hz poll tick while waiting for the user to click it.
+    if (!$("#pair-again", note)) {
+      note.innerHTML = `<button class="button primary" id="pair-again">重新生成</button>`;
+      $("#pair-again", note).addEventListener("click", () => {
+        pair.requested = false;
+        pair.started = false;
+        pair.url = "";
+        note.textContent = "";
+        renderPair();
+      });
+    }
   }
 }
 
@@ -452,7 +530,7 @@ function toast(text) {
   t.textContent = text;
   t.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2000);
 }
 
 function showPage(name) {
@@ -480,9 +558,17 @@ function setupChrome() {
   $$("[data-open]").forEach((b) => b.addEventListener("click", () => send({ cmd: "open", target: b.dataset.open })));
   $$("[data-url]").forEach((r) => r.addEventListener("click", () => send({ cmd: "open", target: "url", url: r.dataset.url })));
   $$("[data-doc]").forEach((r) => r.addEventListener("click", () => openDoc(r.dataset.doc, r.dataset.docTitle)));
+  $$(".row.link").forEach((r) => r.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      r.click();
+    }
+  }));
   $("#sheet-close").addEventListener("click", () => $("#sheet").classList.remove("open"));
   $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("#sheet").classList.remove("open"); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#sheet").classList.remove("open"); });
+  window.addEventListener("pagehide", flushSave);
+  window.addEventListener("beforeunload", flushSave);
 
   $("#hot-check").addEventListener("click", () => {
     send({ cmd: "hotwords" });
@@ -516,26 +602,29 @@ function setupChrome() {
 // ---------------------------------------------------------------- host messages
 
 // The Windows accent palette: a darker shade on light backgrounds, a lighter one
-// on dark backgrounds (as Windows 11 itself does) and the base colour for the
-// highlighted candidate.
+// on dark backgrounds (as Windows 11 itself does) and light1/base for the candidate highlight.
 function applyAccent(accent) {
   if (!accent) return;
   const root = document.documentElement.style;
-  if (accent.light) root.setProperty("--accent-light", accent.light);
-  if (accent.dark) root.setProperty("--accent-dark", accent.dark);
-  if (accent.base) root.setProperty("--accent-base", accent.base);
+  if (HEX_RE.test(accent.light)) { systemAccent.light = accent.light; root.setProperty("--accent-light", accent.light); }
+  if (HEX_RE.test(accent.dark)) { systemAccent.dark = accent.dark; root.setProperty("--accent-dark", accent.dark); }
+  if (HEX_RE.test(accent.light1)) { systemAccent.light1 = accent.light1; root.setProperty("--accent-light1", accent.light1); }
+  if (HEX_RE.test(accent.base)) { systemAccent.base = accent.base; root.setProperty("--accent-base", accent.base); }
+  const isDark = document.documentElement.dataset.dark === "true";
+  const uiAccent = isDark ? systemAccent.dark : systemAccent.light;
+  root.setProperty("--accent-text", relativeLuminance(uiAccent) > 0.40 ? "#0B0C0E" : "#FFFFFF");
 }
 
 function onMessage(msg) {
   switch (msg.type) {
     case "init": {
+      document.documentElement.dataset.mica = String(!!msg.mica);
+      document.documentElement.dataset.dark = String(!!msg.dark);
       applyAccent(msg.accent);
       doc = merge(DEFAULTS, msg.settings);
       systemFonts = msg.fonts || [];
       userFonts = msg.userFonts || [];
       bundledFont = msg.bundledFont !== false;
-      document.documentElement.dataset.mica = String(!!msg.mica);
-      document.documentElement.dataset.dark = String(!!msg.dark);
       $("#side-version").textContent = `版本 ${msg.version}`;
       $("#about-version").textContent = `版本 ${msg.version}`;
       registerUserFonts();
@@ -553,6 +642,7 @@ function onMessage(msg) {
       registerUserFonts();
       renderUserFonts();
       renderFontSelect();
+      if (msg.fontError) toast(msg.fontError);
       break;
     case "saved":
       toast(msg.ok ? "已保存" : "保存失败，请检查磁盘空间");
@@ -574,7 +664,7 @@ function onMessage(msg) {
     case "engineStart": {
       const button = $("#engine-start");
       button.disabled = false;
-      button.textContent = "重试";
+      button.textContent = msg.ok ? "启动" : "重试";
       if (!msg.ok) {
         $("#engine-title").textContent = "引擎启动失败";
         $("#engine-detail").textContent = msg.error || "未知原因。";

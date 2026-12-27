@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 
 #include "CandidateWindow.h"
 #include "Grammar.h"
@@ -38,15 +39,18 @@ public:
         WM_APP_CLIPSET,              // lParam: RemoteClip* to put on the clipboard
         WM_APP_PAIRED,               // lParam: std::string* device name
         WM_APP_GRAMMAR,              // wParam: grammar model downloaded
+        WM_APP_FONTS,                // user Fonts folder changed
     };
 
 private:
     struct Client {
         uint64_t id = 0;
+        DWORD pid = 0;
         RimeSessionId session = 0;
         HWND refresh = nullptr;
         RECT caret{};
         bool lastAscii = false;
+        bool lastTraditional = false;
         bool composing = false;
         bool awaitingCaret = false;  // composition just started; publish once the caret arrives
     };
@@ -90,8 +94,12 @@ private:
     void PageByMouse(bool backward);
     void OpenSettingsApp();
 
+    void BeginWorker();
+    void EndWorker();
+
     HINSTANCE instance_;
     HWND hwnd_ = nullptr;
+    HANDLE shutdownEvent_ = nullptr;
     UINT taskbarCreated_ = 0;
     UINT refreshMessage_ = 0;
     std::filesystem::path installDir_, dataDir_, userDir_;
@@ -104,11 +112,21 @@ private:
     std::map<uint64_t, std::shared_ptr<Client>> clients_;
     uint64_t nextClient_ = 1;
     uint64_t active_ = 0;
-    bool globalAscii_ = false;   // 中/英 is shared by all applications
+    bool globalAscii_ = false;         // 中/英 is shared by all applications
+    bool globalTraditional_ = false;   // 简/繁 is shared by all applications
 
     std::mutex uiMutex_;  // pending state for the UI thread
     CandidateState pendingState_;
     RECT pendingCaret_{};
+
+    std::mutex workerMutex_;
+    std::condition_variable workerCv_;
+    int activeWorkers_ = 0;
+    std::atomic<int> mainClients_{0};
+    std::atomic<int> controlClients_{0};
+    std::thread acceptThread_;
+    std::thread controlThread_;
+    std::thread watchThread_;
 
     std::atomic<bool> deploying_{false};    // maintenance worker running
     std::atomic<bool> deployPending_{false};
@@ -123,7 +141,7 @@ private:
     std::atomic<bool> grammarBusy_{false};
     std::atomic<bool> grammarCancel_{false};   // the user turned the model off
     std::atomic<bool> running_{true};
-    bool notifyHotwords_ = false;
+    std::atomic<bool> notifyHotwords_{false};
     CandidateWindow candidates_;
 
     std::unique_ptr<SyncService> sync_;

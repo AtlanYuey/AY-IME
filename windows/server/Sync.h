@@ -7,11 +7,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -82,7 +83,12 @@ private:
         double time = 0;
         std::string from;
     };
+    struct PeerFailures {
+        int count = 0;
+        std::chrono::steady_clock::time_point window{};
+    };
     struct Session;
+    enum class HandshakeResult { Ok, ClosedEmpty, Failed };
 
     void Load();
     void Save();   // requires mutex_
@@ -93,10 +99,11 @@ private:
     static constexpr Socket kNoSocket = ~Socket(0);
     void AcceptLoop(Socket listener);
     void Serve(Socket s, std::string peer);
-    bool Handshake(Session& session);
+    HandshakeResult Handshake(Session& session);
     std::string HandleRequest(Session& session, const std::string& request);
     std::string HandleDictGet();
     std::string HandleDictPut(Session& session, const std::string& installation, const std::vector<std::pair<std::string, crypto::Bytes>>& files);
+    std::string ActiveServiceName() const;   // requires mutex_
 
     void Register(uint16_t port);
     void Deregister();
@@ -107,6 +114,7 @@ private:
 
     SyncHost& host_;
     mutable std::mutex mutex_;
+    std::condition_variable activeCv_;
     Options options_;
     std::string pcId_;
     std::string pcName_;
@@ -118,10 +126,10 @@ private:
     Socket listener_ = kNoSocket;
     uint16_t port_ = 0;
     std::thread acceptThread_;
-    std::set<Socket> connections_;
+    std::map<Socket, std::string> connections_;  // socket -> authenticated deviceId (empty before auth)
+    std::map<std::string, int> unauthByPeer_;
+    std::map<std::string, PeerFailures> failuresByPeer_;
     std::atomic<int> active_{0};
-    std::atomic<int> failures_{0};
-    std::chrono::steady_clock::time_point failureWindow_{};
     bool winsock_ = false;
 
     std::wstring serviceName_;

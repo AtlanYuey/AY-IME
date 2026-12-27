@@ -29,8 +29,11 @@ constexpr size_t kMaxClips = 20;
 constexpr size_t kMaxClipBytes = 1024 * 1024;
 constexpr size_t kMaxDictFiles = 16;
 constexpr uintmax_t kMaxDictFileBytes = 40u * 1024 * 1024;
+constexpr uintmax_t kMaxDictTotalBytes = 44u * 1024 * 1024;  // keeps base64 JSON strictly < kMaxFrame
 constexpr int kMaxConnections = 8;
+constexpr int kMaxUnauthPerPeer = 4;
 constexpr int kMaxFailuresPerMinute = 20;
+constexpr size_t kMaxTrackedPeers = 256;
 constexpr auto kPairingLifetime = std::chrono::minutes(5);
 constexpr char kPairSalt[] = "AY-IME pair v1";
 constexpr char kSessionInfo[] = "AY-IME session v1";
@@ -48,8 +51,22 @@ std::string Num(double v) {
 
 std::string Error(const char* code) { return std::string("{\"ok\":false,\"error\":\"") + code + "\"}"; }
 
+bool IsWindowsReservedName(const std::string& raw) {
+    std::string stem = raw;
+    const size_t dot = stem.find('.');
+    if (dot != std::string::npos) stem.resize(dot);
+    std::string upper;
+    upper.reserve(stem.size());
+    for (char c : stem) upper += (c >= 'a' && c <= 'z') ? char(c - 'a' + 'A') : c;
+    if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL") return true;
+    if (upper.size() == 4 && (upper.rfind("COM", 0) == 0 || upper.rfind("LPT", 0) == 0) &&
+        upper[3] >= '1' && upper[3] <= '9')
+        return true;
+    return false;
+}
+
 bool ValidId(const std::string& s) {
-    if (s.empty() || s.size() > 64) return false;
+    if (s.empty() || s.size() > 64 || IsWindowsReservedName(s)) return false;
     return std::all_of(s.begin(), s.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
     });
@@ -59,7 +76,7 @@ bool ValidDictFileName(const std::string& s) {
     static const std::string suffix = ".userdb.txt";
     if (s.size() <= suffix.size() || s.size() > 128) return false;
     if (s.compare(s.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
-    if (s[0] == '.') return false;
+    if (s[0] == '.' || s.find("..") != std::string::npos || IsWindowsReservedName(s)) return false;
     return std::all_of(s.begin(), s.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
                c == '.';
@@ -78,6 +95,15 @@ std::string CleanName(const std::string& name) {
     if (!out.empty() && out.back() >= 0xd800 && out.back() < 0xdc00) out.pop_back();
     if (out.empty()) out = L"iPhone";
     return WideToUtf8(out);
+}
+
+std::wstring TruncateUtf8Bytes(const std::wstring& input, size_t maxBytes) {
+    std::string utf8 = WideToUtf8(input);
+    if (utf8.size() <= maxBytes) return input;
+    size_t n = maxBytes;
+    while (n > 0 && (static_cast<unsigned char>(utf8[n]) & 0xC0) == 0x80) --n;
+    utf8.resize(n);
+    return Utf8ToWide(utf8);
 }
 
 std::string PercentEncode(const std::string& s) {
@@ -179,35 +205,65 @@ bool SendAll(SOCKET s, const uint8_t* data, size_t size) {
     return true;
 }
 
-bool RecvAll(SOCKET s, uint8_t* data, size_t size) {
-    while (size) {
-        const int chunk = int(std::min<size_t>(size, 1 << 20));
-        const int n = recv(s, reinterpret_cast<char*>(data), chunk, 0);
-        if (n <= 0) return false;
-        data += n;
-        size -= size_t(n);
+enum class ReadStatus { Ok, ClosedEmpty, Error };
+
+ReadStatus RecvAllDeadline(SOCKET s, uint8_t* data, size_t size, std::chrono::milliseconds budget,
+                           bool allowEmptyEof = false) {
+    const auto deadline = std::chrono::steady_clock::now() + budget;
+    size_t received = 0;
+    while (received < size) {
+        if (std::chrono::steady_clock::now() > deadline) return ReadStatus::Error;
+        const int chunk = int(std::min<size_t>(size - received, 1 << 20));
+        const int n = recv(s, reinterpret_cast<char*>(data + received), chunk, 0);
+        if (n == 0) return (allowEmptyEof && received == 0) ? ReadStatus::ClosedEmpty : ReadStatus::Error;
+        if (n < 0) return ReadStatus::Error;
+        received += size_t(n);
     }
-    return true;
+    return ReadStatus::Ok;
 }
 
 bool WriteFrame(SOCKET s, const uint8_t* data, size_t size) {
+    if (size == 0 || size > kMaxFrame + crypto::kTagSize) return false;
     const uint8_t header[4] = {uint8_t(size >> 24), uint8_t(size >> 16), uint8_t(size >> 8), uint8_t(size)};
+    if (size <= 64 * 1024) {
+        std::vector<uint8_t> combined;
+        combined.reserve(4 + size);
+        combined.insert(combined.end(), header, header + 4);
+        combined.insert(combined.end(), data, data + size);
+        return SendAll(s, combined.data(), combined.size());
+    }
     return SendAll(s, header, 4) && SendAll(s, data, size);
 }
 
-bool ReadFrame(SOCKET s, Bytes& out, size_t max) {
+ReadStatus ReadFrame(SOCKET s, Bytes& out, size_t max, std::chrono::milliseconds budget, bool allowEmptyEof = false) {
     uint8_t header[4];
-    if (!RecvAll(s, header, 4)) return false;
+    const ReadStatus hdr = RecvAllDeadline(s, header, 4, budget, allowEmptyEof);
+    if (hdr != ReadStatus::Ok) return hdr;
     const size_t size = (size_t(header[0]) << 24) | (size_t(header[1]) << 16) | (size_t(header[2]) << 8) | header[3];
-    if (size == 0 || size > max) return false;
+    if (size == 0 || size > max) return ReadStatus::Error;
     out.resize(size);
-    return RecvAll(s, out.data(), size);
+    return RecvAllDeadline(s, out.data(), size, budget, false);
 }
 
 void CounterNonce(uint64_t counter, uint8_t (&nonce)[crypto::kNonceSize]) {
     std::memset(nonce, 0, sizeof nonce);
     for (int i = 0; i < 8; ++i) nonce[4 + i] = uint8_t(counter >> (56 - 8 * i));
 }
+
+struct DeregisterContext {
+    HANDLE event = nullptr;
+    PDNS_SERVICE_INSTANCE instance = nullptr;
+    DNS_SERVICE_REGISTER_REQUEST request{};
+    std::atomic<int> refs{2};
+
+    void Release() {
+        if (refs.fetch_sub(1) == 1) {
+            if (instance) DnsServiceFreeInstance(instance);
+            if (event) CloseHandle(event);
+            delete this;
+        }
+    }
+};
 
 }  // namespace
 
@@ -221,10 +277,18 @@ struct SyncService::Session {
     Bytes pairSecret;
     Bytes c2s, s2c;
     uint64_t recvCounter = 0, sendCounter = 0;
+    bool authFailed = false;
+
+    ~Session() {
+        if (!pairSecret.empty()) SecureZeroMemory(pairSecret.data(), pairSecret.size());
+        if (!c2s.empty()) SecureZeroMemory(c2s.data(), c2s.size());
+        if (!s2c.empty()) SecureZeroMemory(s2c.data(), s2c.size());
+    }
 
     bool Read(std::string& plain) {
         Bytes frame, out;
-        if (!ReadFrame(socket, frame, kMaxFrame + crypto::kTagSize)) return false;
+        if (ReadFrame(socket, frame, kMaxFrame + crypto::kTagSize, std::chrono::seconds(120)) != ReadStatus::Ok)
+            return false;
         uint8_t nonce[crypto::kNonceSize];
         CounterNonce(recvCounter++, nonce);
         if (!crypto::Open(c2s, nonce, frame.data(), frame.size(), out)) {
@@ -243,8 +307,6 @@ struct SyncService::Session {
         if (!crypto::Seal(s2c, nonce, reinterpret_cast<const uint8_t*>(plain.data()), plain.size(), sealed)) return false;
         return WriteFrame(socket, sealed.data(), sealed.size());
     }
-
-    bool authFailed = false;
 };
 
 // ---------------------------------------------------------------- lifetime
@@ -258,11 +320,19 @@ SyncService::~SyncService() { Shutdown(); }
 
 void SyncService::Shutdown() {
     StopListening();
-    for (int i = 0; i < 30 && active_ > 0; ++i) Sleep(100);
-    std::lock_guard lock(mutex_);
-    if (winsock_ && active_ == 0) {
-        WSACleanup();
-        winsock_ = false;
+    {
+        std::unique_lock lock(mutex_);
+        activeCv_.wait_for(lock, std::chrono::seconds(5), [&] { return active_.load() == 0; });
+        if (!pairing_.secret.empty()) SecureZeroMemory(pairing_.secret.data(), pairing_.secret.size());
+        pairing_ = Pairing();
+        for (auto& d : devices_) {
+            if (!d.key.empty()) SecureZeroMemory(d.key.data(), d.key.size());
+        }
+        devices_.clear();
+        if (winsock_ && active_ == 0) {
+            WSACleanup();
+            winsock_ = false;
+        }
     }
 }
 
@@ -278,6 +348,7 @@ void SyncService::Apply(const Options& options) {
         }
         return;
     }
+    if (!pairing_.secret.empty()) SecureZeroMemory(pairing_.secret.data(), pairing_.secret.size());
     pairing_ = Pairing();
     lock.unlock();
     StopListening();
@@ -286,6 +357,10 @@ void SyncService::Apply(const Options& options) {
 SyncService::Options SyncService::Current() const {
     std::lock_guard lock(mutex_);
     return options_;
+}
+
+std::string SyncService::ActiveServiceName() const {
+    return WideToUtf8(registeredName_.empty() ? serviceName_ : registeredName_);
 }
 
 // ---------------------------------------------------------------- storage
@@ -332,13 +407,19 @@ void SyncService::Save() {
     const fs::path dir = Settings::Directory() / L"sync";
     std::error_code ec;
     fs::create_directories(dir, ec);
-    const fs::path tmp = dir / L"devices.json.tmp";
+    const fs::path tmp = dir / (L"devices." + std::to_wstring(GetCurrentThreadId()) + L".json.tmp");
     {
         std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
         file << out;
-        if (!file) return;
+        file.flush();
+        if (!file) {
+            fs::remove(tmp, ec);
+            return;
+        }
     }
-    MoveFileExW(tmp.c_str(), (dir / L"devices.json").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!MoveFileExW(tmp.c_str(), (dir / L"devices.json").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        fs::remove(tmp, ec);
+    }
 }
 
 // ---------------------------------------------------------------- listening
@@ -386,8 +467,8 @@ void SyncService::StopListening() {
         listener = listener_;
         listener_ = kNoSocket;
         thread = std::move(acceptThread_);
-        // Sockets in the set are still open: Serve() removes them before closing.
-        for (SOCKET c : connections_) shutdown(c, SD_BOTH);
+        // Sockets in the map are still open: Serve() removes them before closing.
+        for (const auto& [sock, _] : connections_) shutdown(sock, SD_BOTH);
     }
     Deregister();
     if (listener != kNoSocket) closesocket(listener);
@@ -407,66 +488,101 @@ void SyncService::AcceptLoop(Socket listener) {
             Sleep(100);
             continue;
         }
+        const std::string peer = AddressText(addr);
         if (!IsLanPeer(addr) || active_ >= kMaxConnections) {
             closesocket(s);
             continue;
         }
         {
             std::lock_guard lock(mutex_);
-            if (listener_ != listener) {
+            if (listener_ != listener || unauthByPeer_[peer] >= kMaxUnauthPerPeer) {
                 closesocket(s);
-                return;
+                if (listener_ != listener) return;
+                continue;
             }
-            connections_.insert(s);
+            connections_[s] = {};
+            ++unauthByPeer_[peer];
         }
         ++active_;
-        std::thread([this, s, peer = AddressText(addr)] { Serve(s, peer); }).detach();
+        std::thread([this, s, peer] { Serve(s, peer); }).detach();
     }
 }
 
 void SyncService::Serve(Socket s, std::string peer) {
-    DWORD timeout = 30000, on = 1;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof timeout);
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof timeout);
+    DWORD hsTimeout = 5000, on = 1;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&hsTimeout), sizeof hsTimeout);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&hsTimeout), sizeof hsTimeout);
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
 
     Session session;
     session.socket = s;
-    session.peer = std::move(peer);
-    bool failed = !Handshake(session);
-    if (!failed) {
+    session.peer = peer;
+    const HandshakeResult hs = Handshake(session);
+    bool countedUnauth = true;
+    auto releaseUnauth = [&] {
+        if (!countedUnauth) return;
+        countedUnauth = false;
+        auto it = unauthByPeer_.find(peer);
+        if (it != unauthByPeer_.end()) {
+            if (--it->second <= 0) unauthByPeer_.erase(it);
+        }
+    };
+
+    bool failed = (hs == HandshakeResult::Failed);
+    if (hs == HandshakeResult::Ok) {
+        // Post-handshake: allow up to 120 s so dict.get waiting for SyncUserData does not time out.
+        DWORD ioTimeout = 120000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ioTimeout), sizeof ioTimeout);
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&ioTimeout), sizeof ioTimeout);
+        {
+            std::lock_guard lock(mutex_);
+            releaseUnauth();
+            auto it = connections_.find(s);
+            if (it != connections_.end()) it->second = session.deviceId;
+        }
         std::string request;
         while (session.Read(request)) {
             std::string response = HandleRequest(session, request);
             if (response.empty() || !session.Write(response)) break;
         }
         failed = session.authFailed;
-        SecureZeroMemory(session.c2s.data(), session.c2s.size());
-        SecureZeroMemory(session.s2c.data(), session.s2c.size());
     }
     {
         std::lock_guard lock(mutex_);
+        releaseUnauth();
         if (failed) {
             const auto now = std::chrono::steady_clock::now();
-            if (now - failureWindow_ > std::chrono::minutes(1)) {
-                failureWindow_ = now;
-                failures_ = 0;
+            if (failuresByPeer_.size() >= kMaxTrackedPeers) {
+                for (auto it = failuresByPeer_.begin(); it != failuresByPeer_.end();) {
+                    if (now - it->second.window > std::chrono::minutes(1)) it = failuresByPeer_.erase(it);
+                    else ++it;
+                }
             }
-            ++failures_;
+            if (failuresByPeer_.size() < kMaxTrackedPeers || failuresByPeer_.count(peer)) {
+                auto& entry = failuresByPeer_[peer];
+                if (now - entry.window > std::chrono::minutes(1)) {
+                    entry.window = now;
+                    entry.count = 0;
+                }
+                ++entry.count;
+            }
         }
         connections_.erase(s);
     }
     closesocket(s);
-    --active_;
+    if (active_.fetch_sub(1) == 1) activeCv_.notify_all();
 }
 
 // ---------------------------------------------------------------- protocol
 
-bool SyncService::Handshake(Session& session) {
+SyncService::HandshakeResult SyncService::Handshake(Session& session) {
     Bytes frame;
-    if (!ReadFrame(session.socket, frame, kMaxHandshakeFrame)) return false;
+    const ReadStatus status = ReadFrame(session.socket, frame, kMaxHandshakeFrame, std::chrono::seconds(5), true);
+    if (status == ReadStatus::ClosedEmpty) return HandshakeResult::ClosedEmpty;
+    if (status != ReadStatus::Ok) return HandshakeResult::Failed;
+
     json::Value hello;
-    if (!json::Parse(std::string(frame.begin(), frame.end()), hello)) return false;
+    if (!json::Parse(std::string(frame.begin(), frame.end()), hello)) return HandshakeResult::Failed;
     auto field = [&](const char* k) { return hello.get(k); };
     const std::string op = field("op") ? field("op")->asString("") : "";
     const int version = field("v") ? int(field("v")->asNumber(0)) : 0;
@@ -475,19 +591,20 @@ bool SyncService::Handshake(Session& session) {
     Bytes nonceC;
     if (op != "hello" || version != 1 || !ValidId(id) || !field("nonce") ||
         !crypto::FromBase64(field("nonce")->asString(""), nonceC) || nonceC.size() != 16)
-        return false;
+        return HandshakeResult::Failed;
 
     auto reject = [&](const char* code) {
         const std::string reply = std::string("{\"v\":1,\"error\":\"") + code + "\"}";
         WriteFrame(session.socket, reinterpret_cast<const uint8_t*>(reply.data()), reply.size());
-        return false;
+        return HandshakeResult::Failed;
     };
 
     Bytes deviceKey;
     {
         std::lock_guard lock(mutex_);
-        if (failures_ >= kMaxFailuresPerMinute &&
-            std::chrono::steady_clock::now() - failureWindow_ < std::chrono::minutes(1))
+        auto failIt = failuresByPeer_.find(session.peer);
+        if (failIt != failuresByPeer_.end() && failIt->second.count >= kMaxFailuresPerMinute &&
+            std::chrono::steady_clock::now() - failIt->second.window < std::chrono::minutes(1))
             return reject("busy");
         if (pair) {
             if (pairing_.secret.empty() || std::chrono::steady_clock::now() > pairing_.expires) return reject("no-pairing");
@@ -500,23 +617,26 @@ bool SyncService::Handshake(Session& session) {
             session.deviceName = it->name;
         }
     }
-    if (deviceKey.size() != crypto::kKeySize) return false;
+    if (deviceKey.size() != crypto::kKeySize) return HandshakeResult::Failed;
 
     const Bytes nonceS = crypto::Random(16);
     const std::string reply = "{\"v\":1,\"id\":" + json::Quote(pcId_) + ",\"nonce\":" + json::Quote(crypto::Base64(nonceS)) + "}";
-    if (!WriteFrame(session.socket, reinterpret_cast<const uint8_t*>(reply.data()), reply.size())) return false;
+    if (!WriteFrame(session.socket, reinterpret_cast<const uint8_t*>(reply.data()), reply.size())) {
+        SecureZeroMemory(deviceKey.data(), deviceKey.size());
+        return HandshakeResult::Failed;
+    }
 
     Bytes salt = nonceC;
     salt.insert(salt.end(), nonceS.begin(), nonceS.end());
     Bytes keys = crypto::Hkdf(deviceKey, salt, kSessionInfo, 64);
     SecureZeroMemory(deviceKey.data(), deviceKey.size());
-    if (keys.size() != 64) return false;
+    if (keys.size() != 64) return HandshakeResult::Failed;
     session.c2s.assign(keys.begin(), keys.begin() + 32);
     session.s2c.assign(keys.begin() + 32, keys.end());
     SecureZeroMemory(keys.data(), keys.size());
     session.deviceId = id;
     session.pairing = pair;
-    return true;
+    return HandshakeResult::Ok;
 }
 
 std::string SyncService::HandleRequest(Session& session, const std::string& text) {
@@ -529,6 +649,8 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
         if (op != "pair") return {};
         const std::string name = CleanName(req.get("name") ? req.get("name")->asString("") : "");
         Bytes key;
+        uint16_t port = 0;
+        std::string serviceName;
         {
             std::lock_guard lock(mutex_);
             if (pairing_.secret.empty() || !crypto::Equal(pairing_.secret, session.pairSecret) ||
@@ -539,7 +661,11 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
             pairing_.secret.clear();   // one use only
             pairing_.pairedName = name;
             devices_.erase(std::remove_if(devices_.begin(), devices_.end(),
-                                          [&](const Device& d) { return d.id == session.deviceId; }),
+                                          [&](Device& d) {
+                                              if (d.id != session.deviceId) return false;
+                                              if (!d.key.empty()) SecureZeroMemory(d.key.data(), d.key.size());
+                                              return true;
+                                          }),
                            devices_.end());
             Device d;
             d.id = session.deviceId;
@@ -547,29 +673,42 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
             d.key = std::move(key);
             d.lastSeen = Now();
             devices_.push_back(std::move(d));
+            port = port_;
+            serviceName = ActiveServiceName();
             Save();
         }
-        SecureZeroMemory(session.pairSecret.data(), session.pairSecret.size());
+        if (!session.pairSecret.empty()) {
+            SecureZeroMemory(session.pairSecret.data(), session.pairSecret.size());
+            session.pairSecret.clear();
+        }
         session.pairing = false;
         session.deviceName = name;
         host_.OnPaired(name);
         std::string addresses;
         for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + json::Quote(a);
-        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"addresses\":[" + addresses + "]}";
+        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"port\":" + Num(port) +
+               ",\"serviceName\":" + json::Quote(serviceName) + ",\"addresses\":[" + addresses + "]}";
     }
 
     Options options;
+    uint16_t port = 0;
+    std::string serviceName;
     {
         std::lock_guard lock(mutex_);
+        auto it = std::find_if(devices_.begin(), devices_.end(),
+                               [&](const Device& d) { return d.id == session.deviceId; });
+        if (it == devices_.end()) return {};   // device was revoked while connected
+        it->lastSeen = Now();
         options = options_;
-        for (auto& d : devices_)
-            if (d.id == session.deviceId) d.lastSeen = Now();
+        port = port_;
+        serviceName = ActiveServiceName();
     }
 
     if (op == "ping") {
         std::string addresses;
         for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + json::Quote(a);
-        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"clipboard\":" + (options.clipboard ? "true" : "false") +
+        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"port\":" + Num(port) +
+               ",\"serviceName\":" + json::Quote(serviceName) + ",\"clipboard\":" + (options.clipboard ? "true" : "false") +
                ",\"dictionary\":" + (options.dictionary ? "true" : "false") + ",\"addresses\":[" + addresses + "]}";
     }
 
@@ -606,12 +745,14 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
         std::vector<std::pair<std::string, Bytes>> files;
         auto list = req.get("files");
         if (!list || list->type != json::Value::Type::Array || list->array.size() > kMaxDictFiles) return Error("bad-request");
+        uintmax_t totalBytes = 0;
         for (const auto& f : list->array) {
             const std::string name = f.get("name") ? f.get("name")->asString("") : "";
             Bytes data;
             if (!ValidDictFileName(name) || !f.get("data") || !crypto::FromBase64(f.get("data")->asString(""), data) ||
-                data.size() > kMaxDictFileBytes)
+                data.size() > kMaxDictFileBytes || totalBytes + data.size() > kMaxDictTotalBytes)
                 return Error("bad-request");
+            totalBytes += data.size();
             files.emplace_back(name, std::move(data));
         }
         return HandleDictPut(session, installation, files);
@@ -623,10 +764,20 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
 std::string SyncService::OwnInstallationId() const {
     std::ifstream file(host_.RimeUserDir() / L"installation.yaml");
     std::string line;
+    bool firstLine = true;
     while (std::getline(file, line)) {
-        if (line.rfind("installation_id:", 0) != 0) continue;
-        std::string v = line.substr(16);
-        v.erase(std::remove_if(v.begin(), v.end(), [](char c) { return c == ' ' || c == '"' || c == '\'' || c == '\r'; }),
+        if (firstLine && line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+            static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
+            line.erase(0, 3);
+        }
+        firstLine = false;
+        const size_t start = line.find_first_not_of(" \t");
+        if (start == std::string::npos || line.compare(start, 16, "installation_id:") != 0) continue;
+        std::string v = line.substr(start + 16);
+        const size_t hash = v.find('#');
+        if (hash != std::string::npos) v.resize(hash);
+        v.erase(std::remove_if(v.begin(), v.end(),
+                               [](char c) { return c == ' ' || c == '\t' || c == '"' || c == '\'' || c == '\r'; }),
                 v.end());
         return ValidId(v) ? v : std::string();
     }
@@ -640,15 +791,25 @@ std::string SyncService::HandleDictGet() {
     if (installation.empty()) return Error("engine");
 
     std::string files;
+    size_t count = 0;
+    uintmax_t totalBytes = 0;
     std::error_code ec;
     const fs::path dir = host_.RimeUserDir() / L"sync" / Utf8ToWide(installation);
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (count >= kMaxDictFiles) break;
         const std::string name = WideToUtf8(entry.path().filename().wstring());
-        if (!entry.is_regular_file(ec) || !ValidDictFileName(name) || entry.file_size(ec) > kMaxDictFileBytes) continue;
+        const uintmax_t fsize = entry.file_size(ec);
+        if (ec || !entry.is_regular_file(ec) || !ValidDictFileName(name) || fsize > kMaxDictFileBytes ||
+            totalBytes + fsize > kMaxDictTotalBytes)
+            continue;
         std::ifstream in(entry.path(), std::ios::binary);
+        if (!in) continue;
         std::stringstream ss;
         ss << in.rdbuf();
+        if (in.bad()) continue;
         const std::string data = ss.str();
+        totalBytes += data.size();
+        ++count;
         files += (files.empty() ? "" : ",");
         files += "{\"name\":" + json::Quote(name) + ",\"data\":\"" +
                  crypto::Base64(reinterpret_cast<const uint8_t*>(data.data()), data.size()) + "\"}";
@@ -659,18 +820,32 @@ std::string SyncService::HandleDictGet() {
 std::string SyncService::HandleDictPut(Session& session, const std::string& installation,
                                        const std::vector<std::pair<std::string, Bytes>>& files) {
     if (!ValidId(installation) || installation == OwnInstallationId()) return Error("bad-request");
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& d : devices_) {
+            if (d.id != session.deviceId && !d.installation.empty() && d.installation == installation)
+                return Error("bad-request");
+        }
+    }
     const fs::path dir = host_.RimeUserDir() / L"sync" / Utf8ToWide(installation);
     std::error_code ec;
     fs::create_directories(dir, ec);
     for (const auto& [name, data] : files) {
         const fs::path target = dir / Utf8ToWide(name);
-        const fs::path tmp = dir / Utf8ToWide(name + ".incoming");
+        const fs::path tmp = dir / Utf8ToWide(name + "." + std::to_string(GetCurrentThreadId()) + ".incoming");
         {
             std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
             out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-            if (!out) return Error("io");
+            out.flush();
+            if (!out) {
+                fs::remove(tmp, ec);
+                return Error("io");
+            }
         }
-        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return Error("io");
+        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            fs::remove(tmp, ec);
+            return Error("io");
+        }
     }
     {
         std::lock_guard lock(mutex_);
@@ -724,13 +899,14 @@ std::string SyncService::BeginPairing() {
     {
         std::lock_guard lock(mutex_);
         if (listener_ == kNoSocket) return Error("disabled");
+        if (!pairing_.secret.empty()) SecureZeroMemory(pairing_.secret.data(), pairing_.secret.size());
         pairing_ = Pairing();
         pairing_.secret = crypto::Random(32);
         pairing_.expires = std::chrono::steady_clock::now() + kPairingLifetime;
         std::string addresses;
         for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + a;
         pairing_.url = "ayime://pair?v=1&id=" + pcId_ + "&n=" + PercentEncode(pcName_) +
-                       "&sn=" + PercentEncode(WideToUtf8(registeredName_.empty() ? serviceName_ : registeredName_)) +
+                       "&sn=" + PercentEncode(ActiveServiceName()) +
                        "&a=" + addresses + "&p=" + Num(port_) + "&s=" + crypto::Base64(pairing_.secret, true);
     }
     return StatusJson();
@@ -739,7 +915,7 @@ std::string SyncService::BeginPairing() {
 std::string SyncService::CancelPairing() {
     {
         std::lock_guard lock(mutex_);
-        SecureZeroMemory(pairing_.secret.data(), pairing_.secret.size());
+        if (!pairing_.secret.empty()) SecureZeroMemory(pairing_.secret.data(), pairing_.secret.size());
         pairing_ = Pairing();
     }
     return StatusJson();
@@ -750,9 +926,13 @@ std::string SyncService::RemoveDevice(const std::string& id) {
         std::lock_guard lock(mutex_);
         auto it = std::find_if(devices_.begin(), devices_.end(), [&](const Device& d) { return d.id == id; });
         if (it != devices_.end()) {
-            SecureZeroMemory(it->key.data(), it->key.size());
+            if (!it->key.empty()) SecureZeroMemory(it->key.data(), it->key.size());
             devices_.erase(it);
             Save();
+        }
+        // Immediately terminate any live sockets belonging to the revoked device.
+        for (const auto& [sock, devId] : connections_) {
+            if (devId == id) shutdown(sock, SD_BOTH);
         }
     }
     return StatusJson();
@@ -762,12 +942,13 @@ std::string SyncService::RemoveDevice(const std::string& id) {
 
 void SyncService::Register(uint16_t port) {
     const std::wstring host = Utf8ToWide(pcName_);
+    const std::wstring label = TruncateUtf8Bytes(L"AY-IME " + host, 63);
     {
         std::lock_guard lock(mutex_);
-        serviceName_ = L"AY-IME " + host;
+        serviceName_ = label;
         registeredName_.clear();
     }
-    const std::wstring full = L"AY-IME " + host + L"._ayime._tcp.local";
+    const std::wstring full = label + L"._ayime._tcp.local";
     const std::wstring hostFqdn = host + L".local";
     const std::wstring id = Utf8ToWide(pcId_);
     PCWSTR keys[] = {L"id", L"v"};
@@ -783,6 +964,7 @@ void SyncService::Register(uint16_t port) {
     registerRequest_.pRegisterCompletionCallback = &SyncService::OnRegistered;
     registerRequest_.pQueryContext = this;
     registerRequest_.unicastEnabled = FALSE;
+    registerCancel_ = DNS_SERVICE_CANCEL{};
     const bool pending = DnsServiceRegister(&registerRequest_, &registerCancel_) == DNS_REQUEST_PENDING;
     if (!pending) {
         DnsServiceFreeInstance(instance);
@@ -804,12 +986,11 @@ void WINAPI SyncService::OnRegistered(DWORD status, PVOID context, PDNS_SERVICE_
     }
 }
 
-namespace {
-HANDLE g_deregistered = nullptr;
-}
-
-void WINAPI SyncService::OnDeregistered(DWORD, PVOID, PDNS_SERVICE_INSTANCE) {
-    if (g_deregistered) SetEvent(g_deregistered);
+void WINAPI SyncService::OnDeregistered(DWORD, PVOID context, PDNS_SERVICE_INSTANCE) {
+    auto* ctx = static_cast<DeregisterContext*>(context);
+    if (!ctx) return;
+    if (ctx->event) SetEvent(ctx->event);
+    ctx->Release();
 }
 
 void SyncService::Deregister() {
@@ -827,13 +1008,24 @@ void SyncService::Deregister() {
         DnsServiceFreeInstance(instance);
         return;
     }
-    if (!g_deregistered) g_deregistered = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    registerRequest_.pRegisterCompletionCallback = &SyncService::OnDeregistered;
-    if (DnsServiceDeRegister(&registerRequest_, nullptr) == DNS_REQUEST_PENDING &&
-        WaitForSingleObject(g_deregistered, 2000) == WAIT_OBJECT_0) {
-        DnsServiceFreeInstance(instance);
+    DnsServiceRegisterCancel(&registerCancel_);
+    auto* ctx = new DeregisterContext();
+    ctx->event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    ctx->instance = instance;
+    ctx->request.Version = DNS_QUERY_REQUEST_VERSION1;
+    ctx->request.InterfaceIndex = 0;
+    ctx->request.pServiceInstance = instance;
+    ctx->request.pRegisterCompletionCallback = &SyncService::OnDeregistered;
+    ctx->request.pQueryContext = ctx;
+    ctx->request.unicastEnabled = FALSE;
+    if (DnsServiceDeRegister(&ctx->request, nullptr) == DNS_REQUEST_PENDING) {
+        if (ctx->event) WaitForSingleObject(ctx->event, 2000);
+        ctx->Release();   // callback holds the second ref and frees when done
+    } else {
+        // Callback will not fire; drop both refs immediately.
+        ctx->refs.store(1);
+        ctx->Release();
     }
-    // Otherwise the instance is leaked on purpose: the DNS service may still use it.
 }
 
 }  // namespace ayime

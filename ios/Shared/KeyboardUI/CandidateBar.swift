@@ -1,19 +1,29 @@
 import UIKit
 
 /// Top strip of the keyboard. While typing it shows the pinyin being composed
-/// and a horizontally scrolling candidate row; otherwise a small toolbar.
+/// and a horizontally scrolling candidate row; otherwise a toolbar: the app mark,
+/// round buttons (layout, 繁/简, clipboard overview, text editing) and a button
+/// that hides the keyboard.
 final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    enum ToolbarItem { case toggleLayout, dismiss, clipboard, suggestion }
+    enum ToolbarItem { case toggleLayout, traditional, clipboard, edit, dismiss, suggestion, dismissSuggestion }
 
     var onSelect: ((Int) -> Void)?
     var onExpand: (() -> Void)?
+    var onLoadMore: (() -> Void)?
+    var onDeleteCandidate: ((Int) -> Void)?
     var onToolbar: ((ToolbarItem) -> Void)?
 
     private var style: KeyboardStyle
     private var showPinyin = true
+    var toolbarAlignment: AYSettings.ToolbarAlignment = .center {
+        didSet { if toolbarAlignment != oldValue { setNeedsLayout() } }
+    }
     private(set) var candidates: [RimeCandidateItem] = []
     private var highlighted = 0
     private var composing = false
+    private var lastInput = ""
+    private var hasMoreCandidates = false
+    private var lastCollectionSize = CGSize.zero
 
     private let preeditLabel = UILabel()
     private let flow: UICollectionViewFlowLayout
@@ -21,14 +31,25 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private let expandButton = UIButton(type: .system)
     private let expandSeparator = UIView()
     private let toolbar = UIView()
-    private let layoutButton = UIButton(type: .system)
-    private let dismissButton = UIButton(type: .system)
+    private let logo = MoonMark()
+    private let layoutButton = RoundToolButton()
+    private let traditionalButton = RoundToolButton()
+    private let clipboardButton = RoundToolButton()
+    private let editButton = RoundToolButton()
+    private let dismissButton = RoundToolButton()
     private let messageLabel = UILabel()
-    private let clipboardButton = UIButton(type: .system)
     private let chip = UIButton(type: .system)
-    private var showsClipboard = false
+    private let chipDismiss = UIButton(type: .system)
+    private var hasMessage = false
+    private var hasChip = false
 
-    static let preeditHeight: CGFloat = 16
+    static let preeditHeight: CGFloat = 18
+    static let toolSize: CGFloat = 36
+
+    static func preferredHeight(style: KeyboardStyle, showPinyin: Bool) -> CGFloat {
+        let candidateRow = ceil(style.candidateFont.lineHeight) + 10
+        return max(52, (showPinyin ? preeditHeight : 0) + candidateRow)
+    }
 
     init(style: KeyboardStyle) {
         self.style = style
@@ -36,7 +57,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         layout.scrollDirection = .horizontal
         layout.minimumLineSpacing = 0
         layout.minimumInteritemSpacing = 0
-        layout.sectionInset = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        layout.sectionInset = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 4)
         flow = layout
         collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
@@ -50,6 +71,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         collection.dataSource = self
         collection.delegate = self
         collection.register(CandidateCell.self, forCellWithReuseIdentifier: CandidateCell.reuseID)
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.45
+        collection.addGestureRecognizer(longPress)
         addSubview(collection)
 
         expandButton.setImage(UIImage(systemName: "chevron.down",
@@ -59,22 +83,28 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         addSubview(expandSeparator)
         addSubview(expandButton)
 
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
-        layoutButton.setImage(UIImage(systemName: "square.grid.3x3", withConfiguration: symbolConfig), for: .normal)
-        layoutButton.addTarget(self, action: #selector(layoutTapped), for: .touchUpInside)
+        layoutButton.setSymbol("square.grid.3x3")
         layoutButton.accessibilityLabel = "切换九键或全键盘"
-        dismissButton.setImage(UIImage(systemName: "keyboard.chevron.compact.down", withConfiguration: symbolConfig), for: .normal)
-        dismissButton.addTarget(self, action: #selector(dismissTapped), for: .touchUpInside)
+        layoutButton.addTarget(self, action: #selector(layoutTapped), for: .touchUpInside)
+        traditionalButton.setText("繁")
+        traditionalButton.accessibilityLabel = "繁体输出"
+        traditionalButton.addTarget(self, action: #selector(traditionalTapped), for: .touchUpInside)
+        clipboardButton.setSymbol("list.clipboard")
+        clipboardButton.accessibilityLabel = "剪贴板"
+        clipboardButton.addTarget(self, action: #selector(clipboardTapped), for: .touchUpInside)
+        editButton.setSymbol("character.cursor.ibeam")
+        editButton.accessibilityLabel = "文字编辑"
+        editButton.addTarget(self, action: #selector(editTapped), for: .touchUpInside)
+        dismissButton.setSymbol("chevron.down")
         dismissButton.accessibilityLabel = "收起键盘"
+        dismissButton.addTarget(self, action: #selector(dismissTapped), for: .touchUpInside)
+
         messageLabel.font = .systemFont(ofSize: 13, weight: .regular)
         messageLabel.textAlignment = .center
         messageLabel.numberOfLines = 2
         messageLabel.adjustsFontSizeToFitWidth = true
         messageLabel.minimumScaleFactor = 0.8
-        clipboardButton.setImage(UIImage(systemName: "doc.on.clipboard", withConfiguration: symbolConfig), for: .normal)
-        clipboardButton.addTarget(self, action: #selector(clipboardTapped), for: .touchUpInside)
-        clipboardButton.accessibilityLabel = "电脑剪贴板"
-        clipboardButton.isHidden = true
+        messageLabel.isHidden = true
 
         var chipConfig = UIButton.Configuration.filled()
         chipConfig.cornerStyle = .capsule
@@ -91,11 +121,15 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         chip.addTarget(self, action: #selector(chipTapped), for: .touchUpInside)
         chip.isHidden = true
 
-        toolbar.addSubview(layoutButton)
-        toolbar.addSubview(clipboardButton)
-        toolbar.addSubview(messageLabel)
-        toolbar.addSubview(chip)
-        toolbar.addSubview(dismissButton)
+        chipDismiss.setImage(UIImage(systemName: "xmark.circle.fill",
+                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+        chipDismiss.accessibilityLabel = "忽略粘贴建议"
+        chipDismiss.addTarget(self, action: #selector(chipDismissTapped), for: .touchUpInside)
+        chipDismiss.isHidden = true
+
+        for v in [logo, layoutButton, traditionalButton, clipboardButton, editButton, messageLabel, chip, chipDismiss, dismissButton] as [UIView] {
+            toolbar.addSubview(v)
+        }
         addSubview(toolbar)
 
         applyStyle()
@@ -121,37 +155,47 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     func update(snapshot: RimeSnapshot) {
         let wasComposing = composing
         composing = snapshot.isComposing
+        hasMoreCandidates = snapshot.hasMoreCandidates
         preeditLabel.text = snapshot.preedit
+        let isAppend = snapshot.input == lastInput
+            && !candidates.isEmpty
+            && snapshot.candidates.count > candidates.count
+            && snapshot.candidates.prefix(candidates.count).elementsEqual(candidates)
+        lastInput = snapshot.input
         if snapshot.candidates != candidates || snapshot.highlighted != highlighted {
             let listChanged = snapshot.candidates != candidates
             candidates = snapshot.candidates
             highlighted = snapshot.highlighted
             collection.reloadData()
-            if listChanged { collection.setContentOffset(.zero, animated: false) }
+            if listChanged && !isAppend { collection.setContentOffset(.zero, animated: false) }
         }
         if wasComposing != composing { updateVisibility(animated: true) }
         setNeedsLayout()
     }
 
-    /// `clipboard`: show the computer-clipboard button. `suggestion`: text just copied
-    /// on the computer, offered as a one-tap paste while no message is shown.
-    func setToolbar(t9: Bool, message: String?, clipboard: Bool = false, suggestion: String? = nil) {
-        let name = t9 ? "keyboard" : "square.grid.3x3"
-        layoutButton.setImage(UIImage(systemName: name,
-                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)), for: .normal)
+    /// `message` replaces the round buttons (setup problems); `suggestion` is text just
+    /// copied on the computer, offered as a one-tap paste.
+    func setToolbar(t9: Bool, traditional: Bool, editing: Bool, clipboardOpen: Bool,
+                    message: String?, suggestion: String? = nil) {
+        layoutButton.setSymbol(t9 ? "keyboard" : "square.grid.3x3")
+        layoutButton.accessibilityLabel = t9 ? "切换到全键盘" : "切换到九键"
+        traditionalButton.isOn = traditional
+        traditionalButton.accessibilityValue = traditional ? "开" : "关"
+        editButton.isOn = editing
+        clipboardButton.isOn = clipboardOpen
         messageLabel.text = message
-        showsClipboard = clipboard
-        clipboardButton.isHidden = !clipboard
-        if message == nil, let suggestion, !suggestion.isEmpty {
+        hasMessage = message != nil
+        hasChip = false
+        if message == nil, let suggestion, !suggestion.isEmpty, !editing {
             let flat = suggestion.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
             chip.configuration?.title = String(flat.prefix(40))
             chip.accessibilityLabel = "粘贴电脑上复制的：\(flat.prefix(80))"
-            chip.isHidden = false
-            messageLabel.isHidden = true
-        } else {
-            chip.isHidden = true
-            messageLabel.isHidden = false
+            hasChip = true
         }
+        messageLabel.isHidden = !hasMessage
+        chip.isHidden = !hasChip
+        chipDismiss.isHidden = !hasChip
+        for b in [layoutButton, traditionalButton, clipboardButton, editButton] { b.isHidden = hasMessage || hasChip }
         setNeedsLayout()
     }
 
@@ -160,12 +204,14 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         preeditLabel.textColor = style.secondaryText
         expandButton.tintColor = style.keyText
         expandSeparator.backgroundColor = style.separator
-        layoutButton.tintColor = style.secondaryText
-        dismissButton.tintColor = style.secondaryText
-        clipboardButton.tintColor = style.secondaryText
+        for b in [layoutButton, traditionalButton, clipboardButton, editButton, dismissButton] {
+            b.apply(style: style)
+        }
+        logo.tint = style.isDark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.18, alpha: 1)
         messageLabel.textColor = style.secondaryText
         chip.configuration?.baseBackgroundColor = style.highlightFill
         chip.configuration?.baseForegroundColor = style.keyText
+        chipDismiss.tintColor = style.secondaryText
     }
 
     private func updateVisibility(animated: Bool) {
@@ -189,29 +235,51 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
-        let expandWidth: CGFloat = 44
+        let expandWidth: CGFloat = 46
         let top = (showPinyin && composing) ? Self.preeditHeight : 0
-        preeditLabel.frame = CGRect(x: 10, y: 2, width: b.width - 20, height: Self.preeditHeight - 2)
-        collection.frame = CGRect(x: 0, y: top, width: b.width - expandWidth, height: b.height - top)
-        expandButton.frame = CGRect(x: b.width - expandWidth, y: top, width: expandWidth, height: b.height - top)
+        preeditLabel.frame = CGRect(x: 14, y: 1, width: max(0, b.width - 28), height: Self.preeditHeight - 1)
+        let newCollectionFrame = CGRect(x: 0, y: top, width: max(0, b.width - expandWidth), height: max(0, b.height - top))
+        collection.frame = newCollectionFrame
+        expandButton.frame = CGRect(x: b.width - expandWidth, y: top, width: expandWidth, height: max(0, b.height - top))
         let hair = 1 / max(traitCollection.displayScale, 1)
-        expandSeparator.frame = CGRect(x: b.width - expandWidth, y: top + 9, width: hair, height: max(0, b.height - top - 18))
-        flow.invalidateLayout()
+        expandSeparator.frame = CGRect(x: b.width - expandWidth, y: top + 10, width: hair, height: max(0, b.height - top - 20))
+        if newCollectionFrame.size != lastCollectionSize {
+            lastCollectionSize = newCollectionFrame.size
+            flow.invalidateLayout()
+        }
 
         toolbar.frame = b
-        let side: CGFloat = 48
-        layoutButton.frame = CGRect(x: 4, y: 0, width: side, height: b.height)
-        clipboardButton.frame = CGRect(x: 4 + side, y: 0, width: side, height: b.height)
-        dismissButton.frame = CGRect(x: b.width - side - 4, y: 0, width: side, height: b.height)
-        // Keep the message centred: reserve the same width on both sides.
-        let leftEdge = showsClipboard ? 2 * side + 8 : side + 8
-        let rightEdge = showsClipboard ? b.width - 2 * side - 8 : b.width - side - 8
-        let inset = max(leftEdge, b.width - rightEdge)
-        messageLabel.frame = CGRect(x: inset, y: 0, width: max(0, b.width - 2 * inset), height: b.height)
-        let chipMax = max(0, b.width - 2 * inset)
-        let chipSize = chip.sizeThatFits(CGSize(width: chipMax, height: 34))
-        let chipWidth = min(chipMax, chipSize.width)
-        chip.frame = CGRect(x: (b.width - chipWidth) / 2, y: (b.height - 34) / 2, width: chipWidth, height: 34)
+        let edge: CGFloat = 12
+        logo.frame = CGRect(x: edge, y: (b.height - 26) / 2, width: 26, height: 26)
+        let buttons = [layoutButton, traditionalButton, clipboardButton, editButton]
+        let available = max(0, b.width - edge * 2 - 26 - 14 - 12 - Self.toolSize)
+        let size = min(Self.toolSize, max(28, floor((available - CGFloat(buttons.count - 1) * 4) / CGFloat(buttons.count))))
+        let y = (b.height - Self.toolSize) / 2
+        let btnY = (b.height - size) / 2
+        dismissButton.frame = CGRect(x: b.width - edge - Self.toolSize, y: y, width: Self.toolSize, height: Self.toolSize)
+
+        let start = logo.frame.maxX + 12
+        let end = dismissButton.frame.minX - 10
+        let rawSpacing = (end - start - CGFloat(buttons.count) * size) / CGFloat(max(buttons.count, 1))
+        let spacing = min(12, max(4, rawSpacing))
+        let group = CGFloat(buttons.count) * size + CGFloat(buttons.count - 1) * spacing
+        var x: CGFloat
+        switch toolbarAlignment {
+        case .center: x = (b.width - group) / 2
+        case .trailing: x = end - group
+        }
+        x = max(start, min(x, end - group))
+        for (i, button) in buttons.enumerated() {
+            button.frame = CGRect(x: x + CGFloat(i) * (size + spacing), y: btnY, width: size, height: size)
+        }
+        let middle = CGRect(x: start, y: 0, width: max(0, end - start), height: b.height)
+        messageLabel.frame = middle
+        let dismissW: CGFloat = 28
+        let maxChipW = max(0, middle.width - dismissW - 4)
+        let chipSize = chip.sizeThatFits(CGSize(width: maxChipW, height: 34))
+        let chipWidth = min(maxChipW, chipSize.width)
+        chip.frame = CGRect(x: middle.minX, y: (b.height - 34) / 2, width: chipWidth, height: 34)
+        chipDismiss.frame = CGRect(x: chip.frame.maxX + 2, y: (b.height - dismissW) / 2, width: dismissW, height: dismissW)
     }
 
     // MARK: collection
@@ -228,6 +296,12 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         return cell
     }
 
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if hasMoreCandidates && indexPath.item >= candidates.count - 8 {
+            onLoadMore?()
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let text = candidates[indexPath.item].text as NSString
         let w = ceil(text.size(withAttributes: [.font: style.candidateFont]).width)
@@ -239,27 +313,152 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         onSelect?(candidates[indexPath.item].index)
     }
 
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let p = gesture.location(in: collection)
+        guard let indexPath = collection.indexPathForItem(at: p), indexPath.item < candidates.count else { return }
+        onDeleteCandidate?(candidates[indexPath.item].index)
+    }
+
     @objc private func expandTapped() { onExpand?() }
     @objc private func layoutTapped() { onToolbar?(.toggleLayout) }
+    @objc private func traditionalTapped() { onToolbar?(.traditional) }
     @objc private func dismissTapped() { onToolbar?(.dismiss) }
     @objc private func clipboardTapped() { onToolbar?(.clipboard) }
+    @objc private func editTapped() { onToolbar?(.edit) }
     @objc private func chipTapped() { onToolbar?(.suggestion) }
+    @objc private func chipDismissTapped() { onToolbar?(.dismissSuggestion) }
 }
 
-/// A single candidate: text on a rounded highlight when it is the current one.
+/// A circular toolbar button with an SF Symbol or a single character; filled
+/// with the accent colour while its feature is on.
+final class RoundToolButton: UIControl {
+    private let icon = UIImageView()
+    private let label = UILabel()
+    private var style: KeyboardStyle?
+
+    var isOn = false { didSet { if isOn != oldValue { refresh(animated: true) } } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        icon.contentMode = .center
+        icon.isUserInteractionEnabled = false
+        label.textAlignment = .center
+        label.font = .systemFont(ofSize: 16, weight: .medium)
+        label.isUserInteractionEnabled = false
+        addSubview(icon)
+        addSubview(label)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setSymbol(_ name: String) {
+        icon.image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium))
+        label.text = nil
+    }
+
+    func setText(_ text: String) {
+        label.text = text
+        icon.image = nil
+    }
+
+    func apply(style: KeyboardStyle) {
+        self.style = style
+        refresh(animated: false)
+    }
+
+    private func refresh(animated: Bool) {
+        guard let style else { return }
+        let base = style.isDark ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.07)
+        let pressed = style.isDark ? UIColor(white: 1, alpha: 0.24) : UIColor(white: 0, alpha: 0.15)
+        let fill = isOn ? style.accent : (isHighlighted ? pressed : base)
+        let tint = isOn ? style.accentForeground : style.keyText.withAlphaComponent(0.85)
+        let change = {
+            self.backgroundColor = fill
+            self.icon.tintColor = tint
+            self.label.textColor = tint
+            self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.92, y: 0.92) : .identity
+        }
+        if animated {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                           animations: change)
+        } else {
+            change()
+        }
+    }
+
+    override var isHighlighted: Bool {
+        didSet { if isHighlighted != oldValue { refresh(animated: true) } }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+        icon.frame = bounds
+        label.frame = bounds
+    }
+
+    // A comfortable touch target around the 36 pt circle.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -6, dy: -6).contains(point)
+    }
+}
+
+/// The 月影 mark at the leading edge of the toolbar: a crescent over two ripples.
+final class MoonMark: UIView {
+    var tint: UIColor = .label { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        let s = min(bounds.width, bounds.height)
+        let ox = (bounds.width - s) / 2, oy = (bounds.height - s) / 2
+        let r = s * 0.34
+        let center = CGPoint(x: ox + s * 0.5, y: oy + s * 0.42)
+        let moon = UIBezierPath(arcCenter: center, radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+        let cut = UIBezierPath(arcCenter: CGPoint(x: center.x + r * 0.5, y: center.y - r * 0.36), radius: r * 0.86,
+                               startAngle: 0, endAngle: .pi * 2, clockwise: true)
+        moon.append(cut)
+        moon.usesEvenOddFillRule = true
+        tint.setFill()
+        // Even-odd fill of disc + cut, clipped to the disc, leaves the crescent.
+        let ctx = UIGraphicsGetCurrentContext()
+        ctx?.saveGState()
+        UIBezierPath(arcCenter: center, radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true).addClip()
+        moon.fill()
+        ctx?.restoreGState()
+        let h = s * 0.055
+        for (i, w) in [CGFloat(0.42), 0.24].enumerated() {
+            let y = oy + s * (0.84 + CGFloat(i) * 0.1)
+            tint.withAlphaComponent(i == 0 ? 0.7 : 0.45).setFill()
+            UIBezierPath(roundedRect: CGRect(x: ox + s * (0.5 - w / 2), y: y, width: s * w, height: h),
+                         cornerRadius: h / 2).fill()
+        }
+    }
+}
+
+/// A single candidate. The current one is told apart by colour only, no box.
 final class CandidateCell: UICollectionViewCell {
     static let reuseID = "CandidateCell"
     private let label = UILabel()
-    private let pill = UIView()
     private var style: KeyboardStyle?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        pill.layer.cornerCurve = .continuous
-        pill.layer.cornerRadius = 8
-        contentView.addSubview(pill)
         label.textAlignment = .center
         contentView.addSubview(label)
+        contentView.layer.cornerCurve = .continuous
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -271,9 +470,9 @@ final class CandidateCell: UICollectionViewCell {
         self.style = style
         label.text = text
         label.font = font
-        label.textColor = highlighted ? style.accent : style.keyText
-        pill.backgroundColor = highlighted ? style.highlightFill : .clear
+        label.textColor = highlighted ? style.accentText : style.keyText
         accessibilityLabel = text
+        accessibilityTraits = highlighted ? [.button, .selected] : .button
     }
 
     override var isHighlighted: Bool {
@@ -287,6 +486,5 @@ final class CandidateCell: UICollectionViewCell {
         super.layoutSubviews()
         contentView.layer.cornerRadius = 8
         label.frame = contentView.bounds
-        pill.frame = contentView.bounds.insetBy(dx: 2, dy: 5)
     }
 }

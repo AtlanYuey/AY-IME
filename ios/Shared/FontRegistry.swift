@@ -48,13 +48,24 @@ enum FontRegistry {
 
     /// Copies a font file into the shared container. Returns its family names.
     static func importFont(from source: URL) throws -> [String] {
+        let ext = source.pathExtension.lowercased()
+        guard supportedExtensions.contains(ext) else {
+            throw NSError(domain: "AYIME", code: 1, userInfo: [NSLocalizedDescriptionKey: "不支持这种字体格式"])
+        }
+        if let size = (try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 64 * 1024 * 1024 {
+            throw NSError(domain: "AYIME", code: 2, userInfo: [NSLocalizedDescriptionKey: "字体文件过大（上限 64 MB）"])
+        }
         let families = families(in: source)
         guard !families.isEmpty else {
             throw NSError(domain: "AYIME", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法识别这个字体文件"])
         }
         try FileManager.default.createDirectory(at: AppGroup.fontsDir, withIntermediateDirectories: true)
-        let target = AppGroup.fontsDir.appendingPathComponent(source.lastPathComponent)
+        let safeName = source.lastPathComponent
+        let target = AppGroup.fontsDir.appendingPathComponent(safeName)
         if FileManager.default.fileExists(atPath: target.path) {
+            var error: Unmanaged<CFError>?
+            CTFontManagerUnregisterFontsForURL(target as CFURL, .process, &error)
+            lock.lock(); registered.remove(safeName); lock.unlock()
             try FileManager.default.removeItem(at: target)
         }
         try FileManager.default.copyItem(at: source, to: target)
@@ -82,8 +93,32 @@ enum FontRegistry {
             .traits: [UIFontDescriptor.TraitKey.weight: w.rawValue],
         ])
         let font = UIFont(descriptor: descriptor, size: size)
-        // UIFont silently falls back when the family is missing; detect that.
-        if font.familyName == family { return font }
+        // UIFont silently falls back when the family is missing; verify against exact,
+        // case-insensitive, or localized imported-font family names.
+        if font.familyName.caseInsensitiveCompare(family) == .orderedSame { return font }
+        for candidateFamily in UIFont.familyNames where candidateFamily.caseInsensitiveCompare(family) == .orderedSame {
+            let d = UIFontDescriptor(fontAttributes: [
+                .family: candidateFamily,
+                .traits: [UIFontDescriptor.TraitKey.weight: w.rawValue],
+            ])
+            return UIFont(descriptor: d, size: size)
+        }
+        // Check CoreText descriptors from imported files (handles localized CJK family names).
+        if let files = try? FileManager.default.contentsOfDirectory(at: AppGroup.fontsDir, includingPropertiesForKeys: nil) {
+            for url in files where supportedExtensions.contains(url.pathExtension.lowercased()) {
+                guard let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else { continue }
+                for d in descs {
+                    let fam = CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute) as? String
+                    let disp = CTFontDescriptorCopyAttribute(d, kCTFontDisplayNameAttribute) as? String
+                    if fam?.caseInsensitiveCompare(family) == .orderedSame || disp?.caseInsensitiveCompare(family) == .orderedSame,
+                       let psName = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String,
+                       let resolved = UIFont(name: psName, size: size) {
+                        let weighted = resolved.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: w.rawValue]])
+                        return UIFont(descriptor: weighted, size: size)
+                    }
+                }
+            }
+        }
         return .systemFont(ofSize: size, weight: w)
     }
 }

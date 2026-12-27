@@ -63,7 +63,7 @@ STDMETHODIMP EnumDisplayAttributeInfo::Clone(IEnumTfDisplayAttributeInfo** out) 
 }
 
 STDMETHODIMP EnumDisplayAttributeInfo::Next(ULONG count, ITfDisplayAttributeInfo** info, ULONG* fetched) {
-    if (!info) return E_INVALIDARG;
+    if (!info || (count > 1 && !fetched)) return E_INVALIDARG;
     ULONG n = 0;
     if (count > 0 && index_ == 0) {
         info[0] = new (std::nothrow) DisplayAttributeInfo();

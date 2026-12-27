@@ -2,6 +2,11 @@
 // Left click toggles the mode; right click opens a small menu.
 #pragma once
 
+#include <wrl/client.h>
+
+#include <utility>
+#include <vector>
+
 #include "Globals.h"
 
 namespace ayime::tsf {
@@ -31,15 +36,19 @@ public:
     STDMETHODIMP UnadviseSink(DWORD cookie) override;
 
     void SetAscii(bool ascii);
+    void SetTraditional(bool traditional);
     void Detach() { service_ = nullptr; }
 
 private:
     ~LangBarButton();
+    void NotifySinks(DWORD flags);
     void ShowMenu(POINT pt);
 
     TextService* service_;
-    ITfLangBarItemSink* sink_ = nullptr;
+    std::vector<std::pair<DWORD, Microsoft::WRL::ComPtr<ITfLangBarItemSink>>> sinks_;
+    DWORD nextCookie_ = 1;
     bool ascii_ = false;
+    bool traditional_ = false;
 };
 
 }  // namespace ayime::tsf

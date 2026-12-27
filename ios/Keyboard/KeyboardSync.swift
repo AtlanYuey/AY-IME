@@ -46,6 +46,11 @@ final class KeyboardSync {
         }
     }
 
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
     /// The user acted on (or ignored) the suggestion; do not offer it again.
     func dismissSuggestion() {
         guard suggestion != nil else { return }
@@ -64,8 +69,14 @@ final class KeyboardSync {
 
     /// Sends this device's clipboard to the computer; returns a short status for the user.
     func sendPasteboard() async -> String {
+        if LocalClipboard.isSensitivePasteboard() {
+            return "剪贴板包含受保护内容，已跳过发送"
+        }
         guard UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, !text.isEmpty else {
             return "剪贴板里没有文字"
+        }
+        guard text.utf8.count <= SyncStore.maxClipboardBytes else {
+            return "剪贴板文字过大（超过 1 MB）"
         }
         do {
             try await SyncClient.sendClipboard(text)
@@ -94,6 +105,7 @@ final class KeyboardSync {
         do {
             conn = try await SyncClient.connect()
         } catch {
+            if Task.isCancelled { return }
             if wantsClipboard {
                 panelState = .message(error.localizedDescription)
                 onChange?()
@@ -104,6 +116,9 @@ final class KeyboardSync {
 
         do {
             let info = try await SyncClient.ping(on: conn)
+            if let name = info.name, !name.isEmpty, name != computerName {
+                computerName = name
+            }
             if wantsClipboard {
                 if info.clipboard == false {
                     items = []
@@ -115,10 +130,11 @@ final class KeyboardSync {
                 }
                 onChange?()
             }
-            if wantsDictionary, info.dictionary != false {
+            if wantsDictionary, info.dictionary != false, !Task.isCancelled {
                 await syncDictionary(on: conn)
             }
         } catch {
+            if Task.isCancelled { return }
             if wantsClipboard {
                 panelState = .message(error.localizedDescription)
                 onChange?()
@@ -142,14 +158,26 @@ final class KeyboardSync {
             // 1. The computer merges what we sent last time and exports its own snapshot.
             let response = try await conn.request(SyncRequest(op: "dict.get"), timeout: 100)
             guard let installation = response.installation else { throw SyncError.protocolError }
-            try RimeSyncFiles.store(response.files ?? [], installation: installation)
+            let incoming = response.files ?? []
+            try await Task.detached(priority: .utility) {
+                try RimeSyncFiles.store(incoming, installation: installation)
+            }.value
             // 2. Merge it here; librime also exports our own snapshot.
             guard let merge = mergeDictionary, await merge() else { throw SyncError.server("merge") }
-            // 3. Send ours back.
-            guard let mine = RimeSyncFiles.installationID() else { throw SyncError.server("engine") }
-            let files = RimeSyncFiles.ownSnapshots()
-            if !files.isEmpty {
-                _ = try await conn.request(SyncRequest(op: "dict.put", installation: mine, files: files), timeout: 60)
+            // 3. Send ours back (reconnecting if the idle connection closed during merge).
+            let outgoing: (id: String?, files: [DictFile]) = await Task.detached(priority: .utility) {
+                (RimeSyncFiles.installationID(), RimeSyncFiles.ownSnapshots())
+            }.value
+            guard let mine = outgoing.id else { throw SyncError.server("engine") }
+            if !outgoing.files.isEmpty {
+                let putReq = SyncRequest(op: "dict.put", installation: mine, files: outgoing.files)
+                do {
+                    _ = try await conn.request(putReq, timeout: 60)
+                } catch SyncError.closed {
+                    let fresh = try await SyncClient.connect()
+                    defer { fresh.close() }
+                    _ = try await fresh.request(putReq, timeout: 60)
+                }
             }
             let time = now
             SyncStore.update {
@@ -158,6 +186,7 @@ final class KeyboardSync {
                 $0.dictSyncRequested = false
             }
         } catch {
+            if Task.isCancelled { return }
             let message = error.localizedDescription
             SyncStore.update { $0.lastDictError = message }
         }

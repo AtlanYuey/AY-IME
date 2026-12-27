@@ -14,6 +14,7 @@ struct RimeSnapshot: Equatable, Sendable {
     var input = ""
     var candidates: [RimeCandidateItem] = []
     var highlighted = 0
+    var hasMoreCandidates = false
     var isComposing: Bool { !input.isEmpty }
     var asciiMode = false
 }
@@ -28,6 +29,7 @@ final class RimeEngine: @unchecked Sendable {
 
     private let api: UnsafeMutablePointer<RimeApi>
     private var cStrings: [UnsafeMutablePointer<CChar>] = []
+    private var savedTraits: RimeTraits?
     private(set) var isSetUp = false
     private(set) var isInitialized = false
 
@@ -64,6 +66,7 @@ final class RimeEngine: @unchecked Sendable {
         guard !isSetUp else { return }
         AppGroup.ensureDirectories()
         var traits = makeTraits(appName: appName, logLevel: logLevel)
+        savedTraits = traits
         api.pointee.setup!(&traits)
         isSetUp = true
     }
@@ -71,7 +74,11 @@ final class RimeEngine: @unchecked Sendable {
     /// Loads compiled data without deploying (keyboard).
     func initialize() {
         guard isSetUp, !isInitialized else { return }
-        api.pointee.initialize!(nil)
+        if var traits = savedTraits {
+            api.pointee.initialize!(&traits)
+        } else {
+            api.pointee.initialize!(nil)
+        }
         isInitialized = true
     }
 
@@ -80,8 +87,7 @@ final class RimeEngine: @unchecked Sendable {
     func deploy(fullCheck: Bool) -> Bool {
         guard isSetUp else { return false }
         if !isInitialized {
-            api.pointee.initialize!(nil)
-            isInitialized = true
+            initialize()
         }
         let started = api.pointee.start_maintenance!(fullCheck ? 1 : 0)
         if started != 0 {
@@ -170,8 +176,42 @@ final class RimeEngine: @unchecked Sendable {
         api.pointee.select_candidate!(session, index) != 0
     }
 
-    /// Preedit text and up to `limit` candidates.
-    func snapshot(_ session: RimeSessionId, limit: Int = 120) -> RimeSnapshot {
+    /// Deletes a user-dictionary entry by its global candidate index.
+    @discardableResult
+    func deleteCandidate(_ session: RimeSessionId, index: Int) -> Bool {
+        api.pointee.delete_candidate!(session, index) != 0
+    }
+
+    /// Fetches up to `limit` candidates starting at global `offset`.
+    func candidates(_ session: RimeSessionId, from offset: Int, limit: Int) -> (items: [RimeCandidateItem], hasMore: Bool) {
+        guard offset >= 0, limit > 0 else { return ([], false) }
+        var items: [RimeCandidateItem] = []
+        items.reserveCapacity(limit)
+        var hasMore = false
+        var iterator = RimeCandidateListIterator()
+        let ok: Bool
+        if offset == 0 {
+            ok = api.pointee.candidate_list_begin!(session, &iterator) != 0
+        } else {
+            ok = api.pointee.candidate_list_from_index!(session, &iterator, Int32(offset)) != 0
+        }
+        if ok {
+            while api.pointee.candidate_list_next!(&iterator) != 0 {
+                if items.count >= limit {
+                    hasMore = true
+                    break
+                }
+                let text = iterator.candidate.text.map { String(cString: $0) } ?? ""
+                let comment = iterator.candidate.comment.map { String(cString: $0) } ?? ""
+                items.append(RimeCandidateItem(index: Int(iterator.index), text: text, comment: comment))
+            }
+            api.pointee.candidate_list_end!(&iterator)
+        }
+        return (items, hasMore)
+    }
+
+    /// Preedit text and an initial batch of up to `limit` candidates.
+    func snapshot(_ session: RimeSessionId, limit: Int = 40) -> RimeSnapshot {
         var snap = RimeSnapshot()
         snap.input = input(session)
 
@@ -186,15 +226,9 @@ final class RimeEngine: @unchecked Sendable {
             _ = api.pointee.free_context!(&context)
         }
 
-        var iterator = RimeCandidateListIterator()
-        if api.pointee.candidate_list_begin!(session, &iterator) != 0 {
-            while snap.candidates.count < limit, api.pointee.candidate_list_next!(&iterator) != 0 {
-                let text = iterator.candidate.text.map { String(cString: $0) } ?? ""
-                let comment = iterator.candidate.comment.map { String(cString: $0) } ?? ""
-                snap.candidates.append(RimeCandidateItem(index: Int(iterator.index), text: text, comment: comment))
-            }
-            api.pointee.candidate_list_end!(&iterator)
-        }
+        let batch = candidates(session, from: 0, limit: limit)
+        snap.candidates = batch.items
+        snap.hasMoreCandidates = batch.hasMore
 
         var status = RimeStatus()
         status.data_size = Int32(MemoryLayout<RimeStatus>.size - MemoryLayout<Int32>.size)

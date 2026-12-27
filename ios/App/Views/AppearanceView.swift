@@ -4,9 +4,10 @@ import UniformTypeIdentifiers
 struct AppearanceView: View {
     @Environment(AppModel.self) private var model
 
-    private static let accents: [(String, Color)] = [
-        ("system", .blue), ("#FF2D55", .pink), ("#AF52DE", .purple), ("#FF9500", .orange),
-        ("#34C759", .green), ("#30B0C7", .teal), ("#8E8E93", .gray),
+    private static let accents: [(value: String, name: String, color: Color)] = [
+        ("system", "系统蓝色", .blue), ("#5AC8FA", "天蓝色", .cyan), ("#30B0C7", "青绿色", .teal),
+        ("#34C759", "绿色", .green), ("#FF9500", "橙色", .orange), ("#FF3B30", "红色", .red),
+        ("#8E8E93", "灰色", .gray),
     ]
     private static let weights: [(Int, String)] = [(300, "细"), (400, "常规"), (500, "中等"), (600, "半粗"), (700, "粗")]
 
@@ -31,24 +32,24 @@ struct AppearanceView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("强调色")
                     HStack(spacing: 0) {
-                        ForEach(Self.accents, id: \.0) { value, color in
-                            let selected = model.settings.appearance.accent == value
+                        ForEach(Self.accents, id: \.value) { item in
+                            let selected = model.settings.appearance.accent == item.value
                             Button {
-                                model.settings.appearance.accent = value
+                                model.settings.appearance.accent = item.value
                             } label: {
                                 Circle()
-                                    .fill(color.gradient)
+                                    .fill(item.color.gradient)
                                     .frame(width: 28, height: 28)
                                     .overlay {
                                         Circle().strokeBorder(.background, lineWidth: selected ? 3 : 0)
                                     }
                                     .overlay {
-                                        Circle().strokeBorder(color, lineWidth: selected ? 1.5 : 0).padding(-3)
+                                        Circle().strokeBorder(item.color, lineWidth: selected ? 1.5 : 0).padding(-3)
                                     }
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(value == "system" ? "系统蓝色" : value)
+                            .accessibilityLabel(item.name)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
@@ -76,14 +77,11 @@ struct AppearanceView: View {
                 Picker("粗细", selection: $model.settings.appearance.fontWeight) {
                     ForEach(Self.weights, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                Stepper(value: $model.settings.appearance.candidateCount, in: 3...6) {
-                    LabeledContent("每页候选数", value: "\(model.settings.appearance.candidateCount)")
-                }
                 Toggle("候选栏上方显示拼音", isOn: $model.settings.appearance.showPinyin)
             } header: {
                 Text("候选")
             } footer: {
-                Text("每页候选数用于翻页与数字选词；修改后会自动重新部署。")
+                Text("长按候选栏中的自造词可删除该词条。")
             }
         }
         .navigationTitle("外观与字体")
@@ -96,20 +94,39 @@ struct FontPickerView: View {
     @State private var importing = false
     @State private var errorMessage: String?
 
+    private struct FontEntry: Identifiable {
+        let id: String
+        let family: String
+        let file: FontRegistry.ImportedFont
+        let subtitle: String?
+    }
+
+    private var entries: [FontEntry] {
+        model.importedFonts.flatMap { file in
+            let names = file.families.isEmpty ? [file.fileName] : file.families
+            let showSub = names.count > 1
+            return names.map { fam in
+                FontEntry(id: "\(file.fileName)::\(fam)", family: fam, file: file,
+                          subtitle: showSub ? file.fileName : nil)
+            }
+        }
+    }
+
     var body: some View {
         @Bindable var model = model
         List {
             Section {
-                fontRow(title: "系统字体", family: "system", font: .body)
+                fontRow(title: "系统字体", family: "system", subtitle: nil, font: .body)
             }
 
             Section {
-                ForEach(model.importedFonts) { file in
-                    let family = file.families.first ?? file.fileName
-                    fontRow(title: family, family: family, font: .custom(family, size: 17))
+                ForEach(entries) { entry in
+                    fontRow(title: entry.family, family: entry.family, subtitle: entry.subtitle,
+                            font: .custom(entry.family, size: 17))
                 }
                 .onDelete { offsets in
-                    for i in offsets { model.removeFont(model.importedFonts[i]) }
+                    let filesToDelete = Array(Set(offsets.map { entries[$0].file }))
+                    for file in filesToDelete { model.removeFont(file) }
                 }
                 Button {
                     importing = true
@@ -119,7 +136,7 @@ struct FontPickerView: View {
             } header: {
                 Text("已导入")
             } footer: {
-                Text("支持 TTF、OTF、TTC。导入后键盘候选会使用该字体；左滑可删除。")
+                Text("支持 TTF、OTF、TTC、OTC。导入后键盘候选会使用该字体；左滑可删除。")
             }
         }
         .navigationTitle("字体")
@@ -145,13 +162,16 @@ struct FontPickerView: View {
         }
     }
 
-    private func fontRow(title: String, family: String, font: Font) -> some View {
+    private func fontRow(title: String, family: String, subtitle: String?, font: Font) -> some View {
         Button {
             model.settings.appearance.fontFamily = family
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).foregroundStyle(.primary)
+                    if let subtitle {
+                        Text(subtitle).font(.caption2).foregroundStyle(.tertiary)
+                    }
                     Text("月影输入法 永和九年").font(font).foregroundStyle(.secondary)
                 }
                 Spacer()

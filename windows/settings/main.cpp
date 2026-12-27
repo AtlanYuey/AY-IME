@@ -1,6 +1,6 @@
 // AYIMESettings.exe — the settings window.
 //
-// A native frame (Mica backdrop, rounded corners, dark title bar on Windows 11)
+// A native frame (acrylic backdrop, rounded corners, dark title bar on Windows 11)
 // around a WebView2 page drawn in the iOS / macOS settings style. The page only
 // edits %APPDATA%\AY-IME\settings.json; AYIMEServer watches that file and applies
 // changes immediately. Sync pairing goes through the server's control pipe.
@@ -15,14 +15,18 @@
 #include <WebView2.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "../common/Accent.h"
 #include "../common/Pipe.h"
 #include "../common/Utf.h"
 #include "../server/Json.h"
@@ -36,8 +40,11 @@ namespace {
 constexpr wchar_t kClass[] = L"AYIME.Settings";
 constexpr wchar_t kTitle[] = L"月影输入法 设置";
 constexpr wchar_t kHost[] = L"ayime.local";
+constexpr wchar_t kFontsHost[] = L"fonts.ayime.local";
+constexpr wchar_t kLegalHost[] = L"legal.ayime.local";
 constexpr wchar_t kUserFontsHost[] = L"userfonts.ayime.local";
-constexpr wchar_t kStartUrl[] = L"https://ayime.local/settings/index.html";
+constexpr wchar_t kStartUrl[] = L"https://ayime.local/index.html";
+constexpr wchar_t kRepoPrefix[] = L"https://github.com/AtlanYuey/AY-IME";
 constexpr wchar_t kRuntimeUrl[] = L"https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 constexpr int kWidth = 980, kHeight = 700, kMinWidth = 720, kMinHeight = 520;  // DIPs
 
@@ -89,12 +96,18 @@ std::wstring TakeString(LPWSTR s) {
     return out;
 }
 
+bool IsAllowedExternalUrl(const std::wstring& url) {
+    if (url == kRuntimeUrl) return true;
+    const size_t n = wcslen(kRepoPrefix);
+    return url.rfind(kRepoPrefix, 0) == 0 && (url.size() == n || url[n] == L'/' || url[n] == L'?');
+}
+
 // ---------------------------------------------------------------- files
 
 fs::path KnownFolder(REFKNOWNFOLDERID id) {
     PWSTR path = nullptr;
     fs::path out;
-    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_CREATE, nullptr, &path))) out = path;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_CREATE, nullptr, &path)) && path) out = path;
     CoTaskMemFree(path);
     return out;
 }
@@ -104,7 +117,10 @@ std::string ReadText(const fs::path& p) {
     std::stringstream ss;
     ss << f.rdbuf();
     std::string s = ss.str();
-    if (s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB) s.erase(0, 3);
+    if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF &&
+        static_cast<unsigned char>(s[1]) == 0xBB && static_cast<unsigned char>(s[2]) == 0xBF) {
+        s.erase(0, 3);
+    }
     return s;
 }
 
@@ -112,14 +128,23 @@ bool WriteTextAtomic(const fs::path& p, const std::string& text) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
     fs::path tmp = p;
-    tmp += L".tmp";
+    tmp += L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;
-        f << text;
-        if (!f) return false;
+        f.write(text.data(), std::streamsize(text.size()));
+        f.flush();
+        if (!f) {
+            fs::remove(tmp, ec);
+            return false;
+        }
     }
-    return MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    for (int i = 0; i < 4; ++i) {
+        if (MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        Sleep(25);
+    }
+    fs::remove(tmp, ec);
+    return false;
 }
 
 // Raw JSON text if it parses as an object, otherwise "{}".
@@ -137,6 +162,17 @@ bool SystemIsDark() {
     return value == 0;
 }
 
+std::string AccentJson() {
+    const AccentPalette p = ReadAccentPalette();
+    auto hex = [](uint32_t c) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "\"#%06X\"", unsigned(c & 0xFFFFFF));
+        return std::string(buf);
+    };
+    return "\"accent\":{\"light\":" + hex(p.dark1) + ",\"dark\":" + hex(p.light2) + ",\"light1\":" + hex(p.light1) +
+           ",\"base\":" + hex(p.base) + "}";
+}
+
 // ---------------------------------------------------------------- app
 
 struct App {
@@ -150,31 +186,100 @@ struct App {
     bool dark = false;
 } g;
 
+void UpdateWebViewBackground() {
+    if (!g.controller) return;
+    ComPtr<ICoreWebView2Controller2> controller2;
+    if (SUCCEEDED(g.controller->QueryInterface(IID_ICoreWebView2Controller2,
+                                               reinterpret_cast<void**>(controller2.GetAddressOf())))) {
+        // Transparent over Mica; otherwise match CSS --page (#0F1012 / #F5F5F7).
+        const COREWEBVIEW2_COLOR clear{0, 0, 0, 0};
+        const COREWEBVIEW2_COLOR solid =
+            g.dark ? COREWEBVIEW2_COLOR{255, 15, 16, 18} : COREWEBVIEW2_COLOR{255, 245, 245, 247};
+        controller2->put_DefaultBackgroundColor(g.mica ? clear : solid);
+    }
+}
+
 void ApplyFrame() {
     g.dark = SystemIsDark();
     const BOOL dark = g.dark;
     DwmSetWindowAttribute(g.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
     const int corners = 2;  // DWMWCP_ROUND
     DwmSetWindowAttribute(g.hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
-    const int backdrop = 2;  // DWMSBT_MAINWINDOW (Mica), Windows 11 22H2+
+    // DWMSBT_MAINWINDOW (Mica), Windows 11 22H2+: keeps subtle wallpaper tint without turning
+    // flat opaque gray when unfocused like transient acrylic does.
+    const int backdrop = 2;
     g.mica = SUCCEEDED(DwmSetWindowAttribute(g.hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop)));
     if (g.mica) {
         const MARGINS margins{-1, -1, -1, -1};
         DwmExtendFrameIntoClientArea(g.hwnd, &margins);
     }
+    UpdateWebViewBackground();
 }
 
 void Post(const std::string& json) {
     if (g.webview) g.webview->PostWebMessageAsJson(Utf8ToWide(json).c_str());
 }
 
-void OpenExternal(const std::wstring& target) {
-    ShellExecuteW(g.hwnd, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+void OpenExternal(const std::wstring& target, const wchar_t* verb = L"open") {
+    ShellExecuteW(g.hwnd, verb, target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void RunServer(const wchar_t* args) {
     const fs::path exe = g.installDir / L"AYIMEServer.exe";
     ShellExecuteW(nullptr, L"open", exe.c_str(), args, g.installDir.c_str(), SW_HIDE);
+}
+
+constexpr UINT WM_APP_POST = WM_APP + 1;   // wParam: refreshStatus (0/1), lParam: new std::string (JSON)
+
+std::string LastLogLine(const fs::path& dataDir) {
+    std::ifstream f(dataDir / L"Logs" / L"AYIMEServer.log", std::ios::binary);
+    std::string line, last;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty()) last = line;
+    }
+    // Drop the timestamp and thread id.
+    if (auto p = last.find("] "); p != std::string::npos) last = last.substr(p + 2);
+    return last;
+}
+
+// Starts the engine and reports whether it came up, and why not.
+void StartServerAndReport() {
+    const fs::path exe = g.installDir / L"AYIMEServer.exe";
+    const HWND hwnd = g.hwnd;
+    std::thread([exe, dir = g.installDir, dataDir = g.dataDir, hwnd] {
+        auto report = [hwnd](bool ok, const std::string& error) {
+            auto* msg = new std::string("{\"type\":\"engineStart\",\"ok\":" + std::string(ok ? "true" : "false") +
+                                        ",\"error\":" + json::Quote(error) + "}");
+            if (!PostMessageW(hwnd, WM_APP_POST, 1, reinterpret_cast<LPARAM>(msg))) delete msg;
+        };
+        if (FindWindowW(L"AYIME.Server", nullptr)) return report(true, "");
+        std::error_code ec;
+        if (!fs::exists(exe, ec)) return report(false, "找不到 AYIMEServer.exe，请重新安装月影输入法。");
+        std::wstring cmd = L"\"" + exe.wstring() + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi))
+            return report(false, "无法启动引擎（错误 " + std::to_string(GetLastError()) + "）。");
+        CloseHandle(pi.hThread);
+        bool ok = false;
+        std::string error;
+        for (int i = 0; i < 50; ++i) {
+            if (FindWindowW(L"AYIME.Server", nullptr)) { ok = true; break; }
+            if (WaitForSingleObject(pi.hProcess, 200) == WAIT_OBJECT_0) {
+                DWORD code = 0;
+                GetExitCodeProcess(pi.hProcess, &code);
+                char hex[16];
+                snprintf(hex, sizeof(hex), "0x%08lX", code);
+                error = "引擎启动后立即退出（代码 " + std::string(hex) + "）。";
+                if (const std::string last = LastLogLine(dataDir); !last.empty()) error += "日志：" + last;
+                break;
+            }
+        }
+        if (!ok && error.empty()) error = "引擎没有响应。";
+        CloseHandle(pi.hProcess);
+        report(ok, error);
+    }).detach();
 }
 
 // Font families of a collection, with their Chinese display names where available.
@@ -209,6 +314,21 @@ void CollectFamilies(IDWriteFontCollection* collection, std::map<std::wstring, s
     }
 }
 
+bool IsValidFontFile(const fs::path& filePath) {
+    ComPtr<IDWriteFactory5> dwrite;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                                   reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))))
+        return true;
+    ComPtr<IDWriteFontSetBuilder1> builder;
+    ComPtr<IDWriteFontFile> file;
+    ComPtr<IDWriteFontSet> set;
+    if (FAILED(dwrite->CreateFontSetBuilder(&builder)) ||
+        FAILED(dwrite->CreateFontFileReference(filePath.c_str(), nullptr, &file)) ||
+        FAILED(builder->AddFontFile(file.Get())) || FAILED(builder->CreateFontSet(&set)))
+        return false;
+    return set->GetFontCount() > 0;
+}
+
 std::string FontsJson() {
     ComPtr<IDWriteFactory5> dwrite;
     std::map<std::wstring, std::wstring> system;
@@ -221,10 +341,10 @@ std::string FontsJson() {
         std::error_code ec;
         bool first = true;
         for (const auto& entry : fs::directory_iterator(g.userFontsDir, ec)) {
-            if (!entry.is_regular_file()) continue;
+            if (!entry.is_regular_file(ec)) continue;
             std::wstring ext = entry.path().extension().wstring();
             std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-            if (ext != L".ttf" && ext != L".otf" && ext != L".ttc") continue;
+            if (ext != L".ttf" && ext != L".otf" && ext != L".ttc" && ext != L".otc") continue;
             ComPtr<IDWriteFontSetBuilder1> builder;
             ComPtr<IDWriteFontFile> file;
             ComPtr<IDWriteFontSet> set;
@@ -258,7 +378,9 @@ std::string FontsJson() {
 std::string StatusJson() {
     const std::string state = ObjectOrEmpty(ReadText(g.dataDir / L"state.json"));
     const bool running = FindWindowW(L"AYIME.Server", nullptr) != nullptr;
-    return std::string("\"state\":") + state + ",\"serverRunning\":" + (running ? "true" : "false");
+    const std::string grammar = ObjectOrEmpty(ReadText(g.dataDir / L"grammar.json"));
+    return std::string("\"state\":") + state + ",\"grammar\":" + grammar + ",\"serverRunning\":" +
+           (running ? "true" : "false");
 }
 
 // One request/response on the server's control pipe (only this user can open it).
@@ -282,18 +404,19 @@ std::wstring InstalledVersion() {
 }
 
 void SendInit() {
-    const bool bundled = fs::exists(g.installDir / L"fonts" / L"HarmonyOS_Sans_SC_Regular.ttf");
+    std::error_code ec;
+    const bool bundled = fs::exists(g.installDir / L"fonts" / L"HarmonyOS_Sans_SC_Regular.ttf", ec);
     std::string msg = "{\"type\":\"init\",\"settings\":" + ObjectOrEmpty(ReadText(g.dataDir / L"settings.json")) +
                       "," + FontsJson() + "," + StatusJson() + ",\"version\":" + Q(InstalledVersion()) +
                       ",\"bundledFont\":" + (bundled ? "true" : "false") + ",\"mica\":" + (g.mica ? "true" : "false") +
-                      ",\"dark\":" + (g.dark ? "true" : "false") + "}";
+                      ",\"dark\":" + (g.dark ? "true" : "false") + "," + AccentJson() + "}";
     Post(msg);
 }
 
 void ImportFonts() {
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return;
-    const COMDLG_FILTERSPEC types[] = {{L"字体文件", L"*.ttf;*.otf;*.ttc"}};
+    const COMDLG_FILTERSPEC types[] = {{L"字体文件", L"*.ttf;*.otf;*.ttc;*.otc"}};
     dialog->SetFileTypes(1, types);
     dialog->SetTitle(L"导入字体");
     DWORD options = 0;
@@ -306,22 +429,31 @@ void ImportFonts() {
     items->GetCount(&count);
     std::error_code ec;
     fs::create_directories(g.userFontsDir, ec);
+    int skipped = 0;
     for (DWORD i = 0; i < count; ++i) {
         ComPtr<IShellItem> item;
         PWSTR path = nullptr;
         if (FAILED(items->GetItemAt(i, &item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) continue;
         const fs::path src = TakeString(path);
+        if (!IsValidFontFile(src)) {
+            ++skipped;
+            continue;
+        }
         fs::copy_file(src, g.userFontsDir / src.filename(), fs::copy_options::overwrite_existing, ec);
+        if (ec) ++skipped;
     }
-    Post("{\"type\":\"fonts\"," + FontsJson() + "}");
+    std::string err = skipped ? ",\"fontError\":\"部分文件不是有效字体或无法复制\"" : "";
+    Post("{\"type\":\"fonts\"," + FontsJson() + err + "}");
 }
 
 void RemoveFont(const std::wstring& name) {
     // Only plain file names inside the user font folder.
     if (name.empty() || name.find_first_of(L"\\/:") != std::wstring::npos || name == L"." || name == L"..") return;
     std::error_code ec;
-    fs::remove(g.userFontsDir / name, ec);
-    Post("{\"type\":\"fonts\"," + FontsJson() + "}");
+    const bool removed = fs::remove(g.userFontsDir / name, ec);
+    std::string err;
+    if (!removed && ec) err = ",\"fontError\":\"该字体正被使用，请先切换其他字体后重试\"";
+    Post("{\"type\":\"fonts\"," + FontsJson() + err + "}");
 }
 
 void HandleMessage(const std::wstring& raw) {
@@ -347,26 +479,43 @@ void HandleMessage(const std::wstring& raw) {
     } else if (cmd == "hotwords") {
         RunServer(L"/hotwords");
     } else if (cmd == "startServer") {
-        RunServer(L"");
+        StartServerAndReport();
+    } else if (cmd == "openLogs") {
+        std::error_code ec;
+        const fs::path logs = g.dataDir / L"Logs";
+        fs::create_directories(logs, ec);
+        if (fs::is_directory(logs, ec)) OpenExternal(logs.wstring(), L"explore");
     } else if (cmd == "sync") {
         const std::string op = str("op");
         if (op != "status" && op != "pair" && op != "cancelPair" && op != "remove") return;
         std::string request = "{\"cmd\":" + json::Quote("sync." + op);
         if (op == "remove") request += ",\"id\":" + json::Quote(str("id"));
         request += "}";
-        Post("{\"type\":\"sync\",\"op\":" + json::Quote(op) + ",\"result\":" + Control(request) + "}");
+        const HWND hwnd = g.hwnd;
+        std::thread([hwnd, op, request] {
+            auto* out = new std::string("{\"type\":\"sync\",\"op\":" + json::Quote(op) + ",\"result\":" +
+                                        Control(request) + "}");
+            if (!PostMessageW(hwnd, WM_APP_POST, 0, reinterpret_cast<LPARAM>(out))) delete out;
+        }).detach();
     } else if (cmd == "importFont") {
         ImportFonts();
     } else if (cmd == "removeFont") {
         RemoveFont(Utf8ToWide(str("file")));
     } else if (cmd == "open") {
         const std::string target = str("target");
-        if (target == "userFolder") OpenExternal((g.dataDir / L"Rime").wstring());
-        else if (target == "fontsFolder") OpenExternal(g.userFontsDir.wstring());
-        else if (target == "inputSettings") OpenExternal(L"ms-settings:regionlanguage");
-        else if (target == "url") {
+        std::error_code ec;
+        if (target == "userFolder") {
+            const fs::path dir = g.dataDir / L"Rime";
+            fs::create_directories(dir, ec);
+            if (fs::is_directory(dir, ec)) OpenExternal(dir.wstring(), L"explore");
+        } else if (target == "fontsFolder") {
+            fs::create_directories(g.userFontsDir, ec);
+            if (fs::is_directory(g.userFontsDir, ec)) OpenExternal(g.userFontsDir.wstring(), L"explore");
+        } else if (target == "inputSettings") {
+            OpenExternal(L"ms-settings:regionlanguage");
+        } else if (target == "url") {
             const std::wstring url = Utf8ToWide(str("url"));
-            if (url.rfind(L"https://", 0) == 0) OpenExternal(url);
+            if (IsAllowedExternalUrl(url)) OpenExternal(url);
         }
     }
 }
@@ -384,14 +533,7 @@ HRESULT OnController(HRESULT hr, ICoreWebView2Controller* controller) {
     if (FAILED(hr) || !controller) return hr;
     g.controller = controller;
     g.controller->get_CoreWebView2(&g.webview);
-
-    ComPtr<ICoreWebView2Controller2> controller2;
-    if (SUCCEEDED(controller->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(controller2.GetAddressOf())))) {
-        // Transparent over Mica; otherwise the page paints its own background.
-        const COREWEBVIEW2_COLOR clear{0, 0, 0, 0};
-        const COREWEBVIEW2_COLOR solid = g.dark ? COREWEBVIEW2_COLOR{255, 0, 0, 0} : COREWEBVIEW2_COLOR{255, 242, 242, 247};
-        controller2->put_DefaultBackgroundColor(g.mica ? clear : solid);
-    }
+    UpdateWebViewBackground();
 
     ComPtr<ICoreWebView2Settings> settings;
     if (SUCCEEDED(g.webview->get_Settings(&settings))) {
@@ -399,16 +541,29 @@ HRESULT OnController(HRESULT hr, ICoreWebView2Controller* controller) {
         settings->put_AreDevToolsEnabled(FALSE);
 #endif
         settings->put_AreDefaultContextMenusEnabled(FALSE);
+        settings->put_AreHostObjectsAllowed(FALSE);
+        settings->put_IsBuiltInErrorPageEnabled(FALSE);
         settings->put_IsStatusBarEnabled(FALSE);
         settings->put_IsZoomControlEnabled(FALSE);
         ComPtr<ICoreWebView2Settings3> settings3;
         if (SUCCEEDED(settings->QueryInterface(IID_ICoreWebView2Settings3, reinterpret_cast<void**>(settings3.GetAddressOf()))))
             settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+        ComPtr<ICoreWebView2Settings4> settings4;
+        if (SUCCEEDED(settings->QueryInterface(IID_ICoreWebView2Settings4, reinterpret_cast<void**>(settings4.GetAddressOf())))) {
+            settings4->put_IsGeneralAutofillEnabled(FALSE);
+            settings4->put_IsPasswordAutosaveEnabled(FALSE);
+        }
     }
 
     ComPtr<ICoreWebView2_3> webview3;
     if (SUCCEEDED(g.webview->QueryInterface(IID_ICoreWebView2_3, reinterpret_cast<void**>(webview3.GetAddressOf())))) {
-        webview3->SetVirtualHostNameToFolderMapping(kHost, g.installDir.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
+        // Scope each virtual host to only the subfolder it needs (never expose binaries/data).
+        webview3->SetVirtualHostNameToFolderMapping(kHost, (g.installDir / L"settings").c_str(),
+                                                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
+        webview3->SetVirtualHostNameToFolderMapping(kFontsHost, (g.installDir / L"fonts").c_str(),
+                                                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+        webview3->SetVirtualHostNameToFolderMapping(kLegalHost, (g.installDir / L"legal").c_str(),
+                                                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
         std::error_code ec;
         fs::create_directories(g.userFontsDir, ec);
         webview3->SetVirtualHostNameToFolderMapping(kUserFontsHost, g.userFontsDir.c_str(),
@@ -426,7 +581,7 @@ HRESULT OnController(HRESULT hr, ICoreWebView2Controller* controller) {
             }).Get(),
         &token);
 
-    // Stay on our own page; links open in the default browser.
+    // Stay on our own page; allow-listed links open in the default browser.
     g.webview->add_NavigationStarting(
         Callback<ICoreWebView2NavigationStartingEventHandler>(
             IID_ICoreWebView2NavigationStartingEventHandler,
@@ -436,7 +591,7 @@ HRESULT OnController(HRESULT hr, ICoreWebView2Controller* controller) {
                 const std::wstring url = TakeString(uri);
                 if (url.rfind(L"https://ayime.local/", 0) != 0) {
                     args->put_Cancel(TRUE);
-                    if (url.rfind(L"https://", 0) == 0) OpenExternal(url);
+                    if (IsAllowedExternalUrl(url)) OpenExternal(url);
                 }
                 return S_OK;
             }).Get(),
@@ -448,7 +603,7 @@ HRESULT OnController(HRESULT hr, ICoreWebView2Controller* controller) {
                 LPWSTR uri = nullptr;
                 args->get_Uri(&uri);
                 const std::wstring url = TakeString(uri);
-                if (url.rfind(L"https://", 0) == 0) OpenExternal(url);
+                if (IsAllowedExternalUrl(url)) OpenExternal(url);
                 args->put_Handled(TRUE);
                 return S_OK;
             }).Get(),
@@ -509,7 +664,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_GETMINMAXINFO: {
-            const UINT dpi = GetDpiForWindow(hwnd);
+            UINT dpi = GetDpiForWindow(hwnd);
+            if (!dpi) dpi = 96;
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
             mmi->ptMinTrackSize.x = MulDiv(kMinWidth, int(dpi), 96);
             mmi->ptMinTrackSize.y = MulDiv(kMinHeight, int(dpi), 96);
@@ -518,20 +674,31 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:
             if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
                 ApplyFrame();
-                Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "}");
+                Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "," +
+                     AccentJson() + "}");
             }
+            return 0;
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
+            Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + "," + AccentJson() + "}");
             return 0;
         case WM_ACTIVATE:
             // Refresh status (hot words, engine) whenever the window comes back.
             if (LOWORD(wp) != WA_INACTIVE) Post("{\"type\":\"status\"," + StatusJson() + "}");
             return 0;
+        case WM_APP_POST: {
+            std::unique_ptr<std::string> json(reinterpret_cast<std::string*>(lp));
+            if (json) Post(*json);
+            if (wp) Post("{\"type\":\"status\"," + StatusJson() + "}");
+            return 0;
+        }
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
             // Black is "transparent" where the frame extends into the client area (Mica shows through).
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
-            HBRUSH brush = CreateSolidBrush(g.mica || g.dark ? RGB(0, 0, 0) : RGB(242, 242, 247));
+            const COLORREF bg = g.mica ? RGB(0, 0, 0) : (g.dark ? RGB(15, 16, 18) : RGB(245, 245, 247));
+            HBRUSH brush = CreateSolidBrush(bg);
             FillRect(dc, &ps.rcPaint, brush);
             DeleteObject(brush);
             EndPaint(hwnd, &ps);
@@ -555,6 +722,9 @@ fs::path ModuleDir(HINSTANCE instance) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    SetDllDirectoryW(L"");
+
     // One settings window at a time.
     HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\AYIME.Settings");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -562,15 +732,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
             SetForegroundWindow(existing);
         }
+        if (single) CloseHandle(single);
         return 0;
     }
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
+        if (single) CloseHandle(single);
+        return 1;
+    }
 
     g.instance = instance;
     g.installDir = ModuleDir(instance);
-    if (!fs::exists(g.installDir / L"settings" / L"index.html") && fs::exists(g.installDir.parent_path() / L"settings"))
+    std::error_code ec;
+    if (!fs::exists(g.installDir / L"settings" / L"index.html", ec) &&
+        fs::exists(g.installDir.parent_path() / L"settings", ec))
         g.installDir = g.installDir.parent_path();
     g.dataDir = KnownFolder(FOLDERID_RoamingAppData) / L"AY-IME";
     g.userFontsDir = g.dataDir / L"Fonts";
@@ -582,11 +758,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.lpszClassName = kClass;
     wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_AYIME));
     wc.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_AYIME), IMAGE_ICON,
-                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     RegisterClassExW(&wc);
 
     // Centre on the monitor under the cursor, sized for its DPI.
-    POINT cursor;
+    POINT cursor{};
     GetCursorPos(&cursor);
     HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{sizeof(mi)};
@@ -596,16 +772,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (HMODULE shcore = LoadLibraryW(L"shcore.dll")) {
         if (auto fn = reinterpret_cast<GetDpiForMonitorFn>(reinterpret_cast<void*>(GetProcAddress(shcore, "GetDpiForMonitor"))))
             fn(monitor, 0, &dpiX, &dpiY);
+        FreeLibrary(shcore);
     }
     const RECT work = mi.rcWork;
     const int w = std::min<int>(MulDiv(kWidth, int(dpiX), 96), work.right - work.left);
-    const int h = std::min<int>(MulDiv(kHeight, int(dpiX), 96), work.bottom - work.top);
+    const int h = std::min<int>(MulDiv(kHeight, int(dpiY), 96), work.bottom - work.top);
     const int x = work.left + (work.right - work.left - w) / 2;
     const int y = work.top + (work.bottom - work.top - h) / 2;
 
     HWND hwnd = CreateWindowExW(0, kClass, kTitle, WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr,
                                 nullptr, instance, nullptr);
-    if (!hwnd) return 1;
+    if (!hwnd) {
+        CoUninitialize();
+        if (single) CloseHandle(single);
+        return 1;
+    }
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
 

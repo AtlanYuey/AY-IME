@@ -64,12 +64,12 @@ final class KeyView: UIView {
     }
 
     private func pressedColor() -> UIColor {
-        if model.role == .returnKey && model.accented { return style.functionKey }
+        if model.role == .returnKey && model.accented && model.enabled { return style.accentPressed }
         return usesLetterColor ? style.functionKey : style.letterKey
     }
 
     private func textColor() -> UIColor {
-        if model.role == .returnKey && model.accented && model.enabled { return .white }
+        if model.role == .returnKey && model.accented && model.enabled { return style.accentForeground }
         if model.role == .returnKey && !model.enabled { return style.secondaryText }
         return style.keyText
     }
@@ -106,26 +106,33 @@ final class KeyView: UIView {
 
         switch model.role {
         case .character:
-            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : 23, weight: .regular)
+            let hinted = model.alternate != nil && !model.subtitle.isEmpty
+            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : (hinted ? 21 : 23), weight: .medium)
             titleLabel.text = model.title
-            if model.alternate != nil {
-                subtitleLabel.font = .systemFont(ofSize: 10, weight: .regular)
+            if hinted {
+                subtitleLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
                 subtitleLabel.text = model.subtitle
             }
+        case .t9 where model.subtitle.isEmpty:
+            // Number keypad: one large digit or symbol.
+            titleLabel.font = .systemFont(ofSize: 25, weight: .regular)
+            titleLabel.text = model.title
         case .t9:
-            titleLabel.font = .systemFont(ofSize: model.title.count > 2 ? 17 : 18, weight: .medium)
+            titleLabel.font = .systemFont(ofSize: model.title.count > 2 ? 16.5 : 18, weight: .medium)
             titleLabel.text = model.title
             subtitleLabel.font = .systemFont(ofSize: 10, weight: .regular)
             subtitleLabel.text = model.subtitle
         case .language:
-            let s = NSMutableAttributedString(string: model.title, attributes: [
-                .font: UIFont.systemFont(ofSize: 17, weight: .medium), .foregroundColor: text,
-            ])
-            s.append(NSAttributedString(string: "/" + model.subtitle, attributes: [
-                .font: UIFont.systemFont(ofSize: 12, weight: .regular), .foregroundColor: style.secondaryText,
-            ]))
-            titleLabel.attributedText = s
-        case .function, .space, .returnKey:
+            // 中 up-left, 英 down-right: the current language is the big one.
+            titleLabel.font = .systemFont(ofSize: 17, weight: .medium)
+            titleLabel.text = model.title
+            subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
+            subtitleLabel.text = model.subtitle
+        case .space:
+            titleLabel.font = .systemFont(ofSize: 15, weight: .regular)
+            titleLabel.textColor = style.spaceText
+            titleLabel.text = model.title
+        case .function, .returnKey:
             titleLabel.font = .systemFont(ofSize: 16, weight: .regular)
             titleLabel.text = model.title
         }
@@ -143,22 +150,45 @@ final class KeyView: UIView {
         }
     }
 
+    private static let bottomLeftCJKPunctuation: Set<String> = ["，", "。", "、"]
+
     override func layoutSubviews() {
         super.layoutSubviews()
         cap.frame = bounds
         cap.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: style.keyCornerRadius).cgPath
         let b = cap.bounds
+        let compact = b.height < 42
         imageView.frame = b
         switch model.role {
+        case .t9 where model.subtitle.isEmpty:
+            titleLabel.frame = b.insetBy(dx: 4, dy: 0).offsetBy(dx: 0, dy: -1)
         case .t9:
-            subtitleLabel.frame = CGRect(x: 0, y: b.height * 0.16, width: b.width, height: 12)
-            titleLabel.frame = CGRect(x: 4, y: b.height * 0.16 + 10, width: b.width - 8, height: b.height * 0.6)
+            let subH: CGFloat = compact ? 10 : 12
+            let subY = max(2, b.height * (compact ? 0.08 : 0.14))
+            subtitleLabel.font = .systemFont(ofSize: compact ? 9 : 10, weight: .regular)
+            subtitleLabel.frame = CGRect(x: 0, y: subY, width: b.width, height: subH)
+            let titleY = subtitleLabel.frame.maxY - (compact ? 1 : 0)
+            titleLabel.frame = CGRect(x: 4, y: titleY, width: b.width - 8, height: max(14, b.height - titleY - 2))
+        case .character where model.alternate != nil && !model.subtitle.isEmpty && model.title.count == 1:
+            // Hint centred above the letter, proportionally scaled for compact / landscape heights.
+            let subH: CGFloat = compact ? 10 : 12
+            let subY: CGFloat = compact ? 1.5 : 3
+            subtitleLabel.font = .systemFont(ofSize: compact ? 9.5 : 10.5, weight: .regular)
+            subtitleLabel.frame = CGRect(x: 2, y: subY, width: b.width - 4, height: subH)
+            let titleY = max(subY + subH - 1, b.height * (compact ? 0.27 : 0.25))
+            let opticalDX: CGFloat = Self.bottomLeftCJKPunctuation.contains(model.title) ? 2.5 : 0
+            titleLabel.frame = CGRect(x: 2 + opticalDX, y: titleY, width: b.width - 4, height: max(14, b.height - titleY - 1))
         case .character where model.alternate != nil:
             subtitleLabel.frame = CGRect(x: b.width - 14, y: 3, width: 12, height: 12)
             titleLabel.frame = b.insetBy(dx: 2, dy: 0)
         case .character:
             // Letters sit slightly above centre, like the system keyboard.
-            titleLabel.frame = b.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: -1)
+            let opticalDX: CGFloat = Self.bottomLeftCJKPunctuation.contains(model.title) ? 2.5 : 0
+            titleLabel.frame = b.insetBy(dx: 2, dy: 0).offsetBy(dx: opticalDX, dy: -1)
+        case .language:
+            let spread: CGFloat = compact ? 13 : 16
+            titleLabel.frame = CGRect(x: b.midX - spread, y: b.midY - spread, width: 20, height: 20)
+            subtitleLabel.frame = CGRect(x: b.midX - 1, y: b.midY + (compact ? 0 : 1), width: 18, height: 15)
         default:
             titleLabel.frame = b.insetBy(dx: 4, dy: 0)
         }
@@ -175,7 +205,7 @@ final class KeyCalloutView: UIView {
         isUserInteractionEnabled = false
         layer.addSublayer(shape)
         shape.shadowOffset = CGSize(width: 0, height: 1)
-        shape.shadowRadius = 2
+        shape.shadowRadius = 2.5
         shape.shadowOpacity = 0.25
         shape.shadowColor = UIColor.black.cgColor
         label.textAlignment = .center
@@ -232,6 +262,9 @@ final class KeyCalloutView: UIView {
         shape.path = p.cgPath
         shape.shadowPath = p.cgPath
         shape.fillColor = style.popupFill.cgColor
+        shape.strokeColor = (style.isDark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.12)).cgColor
+        shape.lineWidth = 1 / max(traitCollection.displayScale, 1)
+        shape.shadowOpacity = style.isDark ? 0.42 : 0.22
         CATransaction.commit()
 
         label.text = text

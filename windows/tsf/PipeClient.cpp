@@ -1,5 +1,7 @@
 #include "PipeClient.h"
 
+#include <atomic>
+
 #include "../common/Pipe.h"
 #include "Globals.h"
 
@@ -8,7 +10,7 @@ namespace {
 constexpr DWORD kCallTimeoutMs = 400;
 constexpr ULONGLONG kRetryAfterMs = 1000;   // don't hammer a missing server on every key
 constexpr ULONGLONG kLaunchEveryMs = 10000;
-ULONGLONG g_lastLaunch = 0;
+std::atomic<ULONGLONG> g_lastLaunch{0};
 
 bool TokenFlag(TOKEN_INFORMATION_CLASS cls) {
     HANDLE token = nullptr;
@@ -56,8 +58,9 @@ void PipeClient::Close() {
 
 void PipeClient::LaunchServer() {
     const ULONGLONG now = GetTickCount64();
-    if (g_lastLaunch && now - g_lastLaunch < kLaunchEveryMs) return;
-    g_lastLaunch = now;
+    ULONGLONG prev = g_lastLaunch.load();
+    if (prev && now - prev < kLaunchEveryMs) return;
+    if (!g_lastLaunch.compare_exchange_strong(prev, now)) return;
     if (!MayLaunchServer()) return;
 
     const std::wstring dir = InstallDirectory();
@@ -69,9 +72,11 @@ void PipeClient::LaunchServer() {
     // Break away from the application's job so closing the app doesn't kill the server.
     BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                              CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS, nullptr, dir.c_str(), &si, &pi);
-    if (!ok)
+    if (!ok) {
+        cmd = L"\"" + exe + L"\"";
         ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr,
                             dir.c_str(), &si, &pi);
+    }
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -84,8 +89,12 @@ bool PipeClient::Connect() {
     if (lastFailure_ && now - lastFailure_ < kRetryAfterMs) return false;
     if (name_.empty()) name_ = PipeName();
 
+    // Request individual client rights without FILE_CREATE_PIPE_INSTANCE so AppContainer / LPAC
+    // clients connect cleanly under the server's least-privilege pipe DACL.
+    constexpr DWORD kAccess =
+        FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
     for (int attempt = 0; attempt < 2; ++attempt) {
-        pipe_ = CreateFileW(name_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+        pipe_ = CreateFileW(name_.c_str(), kAccess, 0, nullptr, OPEN_EXISTING,
                             FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
         if (pipe_ != INVALID_HANDLE_VALUE) break;
         const DWORD err = GetLastError();
@@ -99,10 +108,20 @@ bool PipeClient::Connect() {
         return false;
     }
     DWORD mode = PIPE_READMODE_MESSAGE;
-    SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr);
+    if (!SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr)) {
+        Close();
+        lastFailure_ = now;
+        return false;
+    }
     event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!event_) {
+        Close();
+        lastFailure_ = now;
+        return false;
+    }
     lastFailure_ = 0;
-    return event_ != nullptr;
+    ++generation_;
+    return true;
 }
 
 bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t arg0, uint32_t arg1, const RECT* rect) {
@@ -135,7 +154,13 @@ bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t ar
             }
             ok = GetOverlappedResult(pipe_, &ov, &read, FALSE);
         }
-        if (ok && proto::Decode(buffer_, read, resp)) return true;
+        if (ok) {
+            if (proto::Decode(buffer_, read, resp)) return true;
+            // Malformed payload is not a transport disconnect: don't replay the keystroke.
+            Close();
+            resp = proto::Response();
+            return false;
+        }
         Close();   // broken pipe (server restarted): reconnect once
     }
     resp = proto::Response();

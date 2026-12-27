@@ -2,13 +2,14 @@
 
 #include <olectl.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "TextService.h"
 
 namespace ayime::tsf {
 namespace {
-enum MenuId : UINT { kMenuToggle = 1, kMenuSettings, kMenuDeploy };
+enum MenuId : UINT { kMenuToggle = 1, kMenuTraditional, kMenuSettings, kMenuDeploy };
 
 bool TaskbarIsLight() {
     DWORD value = 0, size = sizeof(value);
@@ -18,9 +19,9 @@ bool TaskbarIsLight() {
     return value != 0;
 }
 
-// Draws 中 / 英 as an anti-aliased glyph in the taskbar's text colour.
-HICON MakeModeIcon(bool ascii) {
-    const int size = GetSystemMetrics(SM_CXSMICON);
+// Draws 中 / 繁 / 英 as an anti-aliased glyph in the taskbar's text colour.
+HICON MakeModeIcon(bool ascii, bool traditional) {
+    const int size = std::max(16, GetSystemMetrics(SM_CXSMICON));
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
     bmi.bmiHeader.biWidth = size;
@@ -30,12 +31,12 @@ HICON MakeModeIcon(bool ascii) {
     bmi.bmiHeader.biCompression = BI_RGB;
 
     HDC screen = GetDC(nullptr);
-    HDC dc = CreateCompatibleDC(screen);
+    HDC dc = screen ? CreateCompatibleDC(screen) : nullptr;
     void* bits = nullptr;
-    HBITMAP color = CreateDIBSection(screen, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    ReleaseDC(nullptr, screen);
-    if (!color || !bits) {
-        DeleteDC(dc);
+    HBITMAP color = screen ? CreateDIBSection(screen, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (screen) ReleaseDC(nullptr, screen);
+    if (!dc || !color || !bits) {
+        if (dc) DeleteDC(dc);
         if (color) DeleteObject(color);
         return nullptr;
     }
@@ -46,14 +47,15 @@ HICON MakeModeIcon(bool ascii) {
     HFONT font = CreateFontW(-MulDiv(size, 15, 16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH,
                              L"Microsoft YaHei UI");
-    HGDIOBJ oldFont = SelectObject(dc, font);
+    HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     RECT rc{0, 0, size, size};
-    DrawTextW(dc, ascii ? L"英" : L"中", 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    const wchar_t* glyph = ascii ? L"英" : (traditional ? L"繁" : L"中");
+    DrawTextW(dc, glyph, 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     GdiFlush();
-    SelectObject(dc, oldFont);
-    DeleteObject(font);
+    if (oldFont) SelectObject(dc, oldFont);
+    if (font) DeleteObject(font);
 
     const bool light = TaskbarIsLight();
     const BYTE fg = light ? 0x1C : 0xFF;
@@ -68,14 +70,17 @@ HICON MakeModeIcon(bool ascii) {
     SelectObject(dc, oldBitmap);
     DeleteDC(dc);
 
-    HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
+    // 1bpp AND mask must be zeroed (0 = use 32-bit alpha channel, never uninitialized heap).
+    const size_t maskStride = size_t((size + 15) / 16) * 2;
+    std::vector<BYTE> maskBits(maskStride * size_t(size), 0);
+    HBITMAP mask = CreateBitmap(size, size, 1, 1, maskBits.data());
     ICONINFO ii{};
     ii.fIcon = TRUE;
     ii.hbmColor = color;
     ii.hbmMask = mask;
-    HICON icon = CreateIconIndirect(&ii);
+    HICON icon = mask ? CreateIconIndirect(&ii) : nullptr;
     DeleteObject(color);
-    DeleteObject(mask);
+    if (mask) DeleteObject(mask);
     return icon;
 }
 }  // namespace
@@ -83,7 +88,7 @@ HICON MakeModeIcon(bool ascii) {
 LangBarButton::LangBarButton(TextService* service) : service_(service) { DllAddRef(); }
 
 LangBarButton::~LangBarButton() {
-    if (sink_) sink_->Release();
+    sinks_.clear();
     DllRelease();
 }
 
@@ -122,7 +127,9 @@ STDMETHODIMP LangBarButton::Show(BOOL) { return E_NOTIMPL; }
 
 STDMETHODIMP LangBarButton::GetTooltipString(BSTR* tip) {
     if (!tip) return E_INVALIDARG;
-    *tip = SysAllocString(ascii_ ? L"英文模式（按 Shift 切换）" : L"中文模式（按 Shift 切换）");
+    const wchar_t* text = ascii_ ? L"英文模式（左键切换，右键菜单）"
+                                 : (traditional_ ? L"中文繁体模式（左键切换，右键菜单）" : L"中文模式（左键切换，右键菜单）");
+    *tip = SysAllocString(text);
     return *tip ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -137,6 +144,7 @@ STDMETHODIMP LangBarButton::InitMenu(ITfMenu* menu) {
     if (!menu) return E_INVALIDARG;
     const wchar_t* toggle = ascii_ ? L"切换到中文" : L"切换到英文";
     menu->AddMenuItem(kMenuToggle, 0, nullptr, nullptr, toggle, ULONG(wcslen(toggle)), nullptr);
+    menu->AddMenuItem(kMenuTraditional, traditional_ ? TF_LBMENUF_CHECKED : 0, nullptr, nullptr, L"繁体输出", 4, nullptr);
     menu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
     menu->AddMenuItem(kMenuSettings, 0, nullptr, nullptr, L"设置…", 3, nullptr);
     menu->AddMenuItem(kMenuDeploy, 0, nullptr, nullptr, L"重新部署", 4, nullptr);
@@ -147,6 +155,7 @@ STDMETHODIMP LangBarButton::OnMenuSelect(UINT id) {
     if (!service_) return S_OK;
     switch (id) {
         case kMenuToggle: service_->ToggleAsciiMode(); break;
+        case kMenuTraditional: service_->ToggleTraditional(); break;
         case kMenuSettings: service_->OpenSettings(); break;
         case kMenuDeploy: service_->Redeploy(); break;
     }
@@ -155,44 +164,58 @@ STDMETHODIMP LangBarButton::OnMenuSelect(UINT id) {
 
 STDMETHODIMP LangBarButton::GetIcon(HICON* icon) {
     if (!icon) return E_INVALIDARG;
-    *icon = MakeModeIcon(ascii_);   // the caller destroys it
+    *icon = MakeModeIcon(ascii_, traditional_);   // the caller destroys it
     return *icon ? S_OK : E_FAIL;
 }
 
 STDMETHODIMP LangBarButton::GetText(BSTR* text) {
     if (!text) return E_INVALIDARG;
-    *text = SysAllocString(ascii_ ? L"英" : L"中");
+    *text = SysAllocString(ascii_ ? L"英" : (traditional_ ? L"繁" : L"中"));
     return *text ? S_OK : E_OUTOFMEMORY;
 }
 
 STDMETHODIMP LangBarButton::AdviseSink(REFIID riid, IUnknown* sink, DWORD* cookie) {
     if (!sink || !cookie) return E_INVALIDARG;
     if (riid != __uuidof(ITfLangBarItemSink)) return CONNECT_E_CANNOTCONNECT;
-    if (sink_) return CONNECT_E_ADVISELIMIT;
-    if (FAILED(sink->QueryInterface(__uuidof(ITfLangBarItemSink), reinterpret_cast<void**>(&sink_)))) {
-        sink_ = nullptr;
-        return E_NOINTERFACE;
-    }
-    *cookie = 1;
+    Microsoft::WRL::ComPtr<ITfLangBarItemSink> typed;
+    if (FAILED(sink->QueryInterface(IID_PPV_ARGS(&typed))) || !typed) return E_NOINTERFACE;
+    const DWORD c = nextCookie_++;
+    sinks_.emplace_back(c, std::move(typed));
+    *cookie = c;
     return S_OK;
 }
 
 STDMETHODIMP LangBarButton::UnadviseSink(DWORD cookie) {
-    if (cookie != 1 || !sink_) return CONNECT_E_NOCONNECTION;
-    sink_->Release();
-    sink_ = nullptr;
+    auto it = std::find_if(sinks_.begin(), sinks_.end(), [&](const auto& p) { return p.first == cookie; });
+    if (it == sinks_.end()) return CONNECT_E_NOCONNECTION;
+    sinks_.erase(it);
     return S_OK;
+}
+
+void LangBarButton::NotifySinks(DWORD flags) {
+    // Copy so a sink callback can safely unadvise during notification.
+    auto copy = sinks_;
+    for (auto& [_, sink] : copy) {
+        if (sink) sink->OnUpdate(flags);
+    }
 }
 
 void LangBarButton::SetAscii(bool ascii) {
     if (ascii == ascii_) return;
     ascii_ = ascii;
-    if (sink_) sink_->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+    NotifySinks(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+}
+
+void LangBarButton::SetTraditional(bool traditional) {
+    if (traditional == traditional_) return;
+    traditional_ = traditional;
+    NotifySinks(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
 }
 
 void LangBarButton::ShowMenu(POINT pt) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kMenuToggle, ascii_ ? L"切换到中文" : L"切换到英文");
+    AppendMenuW(menu, MF_STRING | (traditional_ ? MF_CHECKED : 0), kMenuTraditional, L"繁体输出");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
     AppendMenuW(menu, MF_STRING, kMenuDeploy, L"重新部署");
@@ -203,6 +226,7 @@ void LangBarButton::ShowMenu(POINT pt) {
         SetForegroundWindow(owner);
         const UINT id = UINT(TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
                                               pt.x, pt.y, owner, nullptr));
+        PostMessageW(owner, WM_NULL, 0, 0);
         DestroyWindow(owner);
         if (id) OnMenuSelect(id);
     }

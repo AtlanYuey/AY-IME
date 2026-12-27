@@ -16,8 +16,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "fontFamily": "system",     // "system"：iOS 系统字体 / Windows 鸿蒙黑体；或导入字体的家族名
     "fontSize": 20,             // iOS：14…30（pt）。Windows 用 windows.fontSize
     "fontWeight": 400,          // 100…900，按 100 取整
-    "candidateCount": 6,        // 3…6（万象用 7890 输入声调，所以最多 6 个数字选词）
-    "showPinyin": true,         // 候选上方显示正在输入的拼音
+    "candidateCount": 6,        // 3…9（保留兼容字段；iOS 为连续滚动候选栏，Windows 使用 windows.candidateCount）
+    "showPinyin": true,         // iOS：候选上方显示正在输入的拼音。Windows 用 windows.showPinyin
     "accent": "system"          // system 或 #RRGGBB
   },
   "input": {
@@ -27,14 +27,16 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
       "an_ang": false, "en_eng": false, "in_ing": false
     },
     "defaultLayout": "qwerty",  // iOS：qwerty（26 键）| t9（九键）
-    "spaceSelectsFirst": true
+    "spaceSelectsFirst": true,
+    "traditional": false        // 繁体输出（iOS 与 Windows 通用）
   },
   "keyboard": {                 // 仅 iOS
     "heightScale": 1.0,         // 0.85…1.25
     "haptics": true,
     "hapticStrength": "light",  // light | medium | rigid
     "sound": true,
-    "keyPopup": true
+    "keyPopup": true,
+    "toolbarAlignment": "center" // center | trailing：工具栏圆形按钮居中或靠右
   },
   "hotwords": {
     "autoUpdate": true
@@ -47,10 +49,13 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   "windows": {                  // 仅 Windows
     "candidateLayout": "horizontal", // horizontal | vertical
     "fontSize": 16,             // 10…32，候选字号（100% 缩放下的像素）
-    "cornerRadius": 10,         // 0…16
+    "cornerRadius": 14,         // 0…24
     "toggleKey": "shift",       // shift | ctrl | none：中英切换
     "pageKeys": ["minus_equal", "comma_period"], // 翻页键
-    "selectKeys": "none"        // 二三候选：semicolon_quote（; '）或 none
+    "selectKeys": "none",       // 二三候选：semicolon_quote（; '）或 none
+    "grammarModel": true,       // 后台下载万象语法模型（约 390 MB），关闭后删除
+    "candidateCount": 9,        // 3…9，每页候选数。选 7 个以上时，候选窗打开期间 7/8/9 用来选词（不再是万象的声调键）
+    "showPinyin": false         // 候选窗内显示拼音；默认只在输入位置显示，候选窗只放候选词
   }
 }
 ```

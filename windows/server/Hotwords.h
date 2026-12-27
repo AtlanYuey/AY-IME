@@ -26,5 +26,6 @@ HotwordResult UpdateHotwords(const std::filesystem::path& userDir, const std::st
                              std::string& message);
 
 std::string ReadTextFile(const std::filesystem::path& p);
+int CompareVersions(const std::string& a, const std::string& b);
 
 }  // namespace ayime

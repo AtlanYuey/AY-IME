@@ -5,6 +5,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -16,15 +17,65 @@
 namespace ayime {
 namespace fs = std::filesystem;
 
+namespace {
+void StripUtf8Bom(std::string& text) {
+    if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF) {
+        text.erase(0, 3);
+    }
+}
+
+bool ReadFileStrict(const fs::path& p, std::string& out) {
+    out.clear();
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        std::ifstream f(p, std::ios::binary);
+        if (f) {
+            std::stringstream ss;
+            ss << f.rdbuf();
+            out = ss.str();
+            return true;
+        }
+        Sleep(25);
+    }
+    return false;
+}
+
+bool WriteFileAtomic(const fs::path& target, const std::string& data) {
+    fs::path tmp = target;
+    tmp += L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+    {
+        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+        file.write(data.data(), std::streamsize(data.size()));
+        file.flush();
+        if (!file) {
+            std::error_code ec;
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    std::error_code ec;
+    fs::remove(tmp, ec);
+    return false;
+}
+}  // namespace
+
 fs::path Settings::Directory() {
     PWSTR path = nullptr;
     fs::path dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &path))) {
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &path)) && path) {
         dir = fs::path(path) / L"AY-IME";
         CoTaskMemFree(path);
+    } else {
+        wchar_t env[MAX_PATH * 2]{};
+        if (GetEnvironmentVariableW(L"APPDATA", env, DWORD(std::size(env))) > 0) {
+            dir = fs::path(env) / L"AY-IME";
+        } else if (GetEnvironmentVariableW(L"USERPROFILE", env, DWORD(std::size(env))) > 0) {
+            dir = fs::path(env) / L"AppData" / L"Roaming" / L"AY-IME";
+        }
     }
     std::error_code ec;
-    fs::create_directories(dir, ec);
+    if (!dir.empty()) fs::create_directories(dir, ec);
     return dir;
 }
 
@@ -37,19 +88,22 @@ static std::string ReadFile(const fs::path& p) {
     return ss.str();
 }
 
-Settings Settings::Load() {
+std::optional<Settings> Settings::TryLoad() {
     Settings s;
+    const fs::path path = FilePath();
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return s.Sanitized();
+
+    std::string text;
+    if (!ReadFileStrict(path, text)) return std::nullopt;
+    StripUtf8Bom(text);
     json::Value root;
-    std::string text = ReadFile(FilePath());
-    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF) text.erase(0, 3);  // BOM
-    if (text.empty() || !json::Parse(text, root)) return s;
+    if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) return std::nullopt;
 
     if (auto a = root.get("appearance")) {
         if (auto v = a->get("theme")) s.theme = v->asString(s.theme);
         if (auto v = a->get("fontFamily")) s.fontFamily = v->asString(s.fontFamily);
         if (auto v = a->get("fontWeight")) s.fontWeight = int(v->asNumber(s.fontWeight));
-        if (auto v = a->get("candidateCount")) s.candidateCount = int(v->asNumber(s.candidateCount));
-        if (auto v = a->get("showPinyin")) s.showPinyin = v->asBool(s.showPinyin);
         if (auto v = a->get("accent")) s.accent = v->asString(s.accent);
     }
     if (auto in = root.get("input")) {
@@ -60,6 +114,7 @@ Settings Settings::Load() {
             b("an_ang", s.fuzzy_an_ang); b("en_eng", s.fuzzy_en_eng); b("in_ing", s.fuzzy_in_ing);
         }
         if (auto v = in->get("spaceSelectsFirst")) s.spaceSelectsFirst = v->asBool(s.spaceSelectsFirst);
+        if (auto v = in->get("traditional")) s.traditional = v->asBool(s.traditional);
     }
     if (auto h = root.get("hotwords")) {
         if (auto v = h->get("autoUpdate")) s.hotwordsAutoUpdate = v->asBool(s.hotwordsAutoUpdate);
@@ -82,16 +137,25 @@ Settings Settings::Load() {
             }
         }
         if (auto v = w->get("selectKeys")) s.selectKeys = v->asString(s.selectKeys);
+        if (auto v = w->get("grammarModel")) s.grammarModel = v->asBool(s.grammarModel);
+        // appearance.candidateCount / showPinyin are the iOS values; Windows has its own,
+        // since the candidate window numbers 1–9 like the system IME and keeps pinyin inline.
+        if (auto v = w->get("candidateCount")) s.candidateCount = int(v->asNumber(s.candidateCount));
+        if (auto v = w->get("showPinyin")) s.showPinyin = v->asBool(s.showPinyin);
     }
     return s.Sanitized();
 }
 
+Settings Settings::Load() { return TryLoad().value_or(Settings().Sanitized()); }
+
 Settings Settings::Sanitized() const {
     Settings s = *this;
+    if (!std::isfinite(s.fontSize)) s.fontSize = 16.0;
     s.fontSize = std::clamp(s.fontSize, 10.0, 32.0);
     s.fontWeight = std::clamp(s.fontWeight / 100 * 100, 100, 900);
-    s.candidateCount = std::clamp(s.candidateCount, 3, 6);
-    s.cornerRadius = std::clamp(s.cornerRadius, 0, 16);
+    // 9 per page: 万象's 7/8/9 tone keys then select candidates while the menu is open.
+    s.candidateCount = std::clamp(s.candidateCount, 3, 9);
+    s.cornerRadius = std::clamp(s.cornerRadius, 0, 24);
     if (s.theme != "light" && s.theme != "dark") s.theme = "system";
     if (s.candidateLayout != "vertical") s.candidateLayout = "horizontal";
     if (s.toggleKey != "ctrl" && s.toggleKey != "none") s.toggleKey = "shift";
@@ -102,7 +166,8 @@ Settings Settings::Sanitized() const {
 void Settings::Save() const {
     // Keep keys we do not know about (e.g. iOS-only ones) by editing the parsed tree.
     json::Value root;
-    std::string text = ReadFile(FilePath());
+    std::string text;
+    if (ReadFileStrict(FilePath(), text)) StripUtf8Bom(text);
     if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) {
         root = json::Value();
         root.type = json::Value::Type::Object;
@@ -125,14 +190,14 @@ void Settings::Save() const {
     { json::Value x; x.type = json::Value::Type::Number; x.number = 1; root.object["version"] = x; }
     auto& a = obj(root, "appearance");
     str(a, "theme", s.theme); str(a, "fontFamily", s.fontFamily);
-    num(a, "fontWeight", s.fontWeight); num(a, "candidateCount", s.candidateCount);
-    boo(a, "showPinyin", s.showPinyin); str(a, "accent", s.accent);
+    num(a, "fontWeight", s.fontWeight); str(a, "accent", s.accent);
     auto& in = obj(root, "input");
     auto& f = obj(in, "fuzzy");
     boo(f, "zh_z", s.fuzzy_zh_z); boo(f, "ch_c", s.fuzzy_ch_c); boo(f, "sh_s", s.fuzzy_sh_s);
     boo(f, "n_l", s.fuzzy_n_l); boo(f, "f_h", s.fuzzy_f_h); boo(f, "r_l", s.fuzzy_r_l);
     boo(f, "an_ang", s.fuzzy_an_ang); boo(f, "en_eng", s.fuzzy_en_eng); boo(f, "in_ing", s.fuzzy_in_ing);
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
+    boo(in, "traditional", s.traditional);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");
     boo(y, "enabled", s.syncEnabled); boo(y, "clipboard", s.syncClipboard); boo(y, "dictionary", s.syncDictionary);
@@ -140,6 +205,8 @@ void Settings::Save() const {
     str(w, "candidateLayout", s.candidateLayout); num(w, "fontSize", s.fontSize);
     num(w, "cornerRadius", s.cornerRadius);
     str(w, "toggleKey", s.toggleKey); str(w, "selectKeys", s.selectKeys);
+    boo(w, "grammarModel", s.grammarModel);
+    num(w, "candidateCount", s.candidateCount); boo(w, "showPinyin", s.showPinyin);
     json::Value pages; pages.type = json::Value::Type::Array;
     if (s.pageMinusEqual) { json::Value x; x.type = json::Value::Type::String; x.string = "minus_equal"; pages.array.push_back(x); }
     if (s.pageCommaPeriod) { json::Value x; x.type = json::Value::Type::String; x.string = "comma_period"; pages.array.push_back(x); }
@@ -153,9 +220,16 @@ void Settings::Save() const {
             case json::Value::Type::Boolean: out += v.boolean ? "true" : "false"; break;
             case json::Value::Type::Number: {
                 char buf[32];
-                if (v.number == static_cast<double>(static_cast<long long>(v.number))) snprintf(buf, sizeof buf, "%lld", (long long)v.number);
-                else snprintf(buf, sizeof buf, "%.4g", v.number);
-                out += buf;
+                if (!std::isfinite(v.number)) {
+                    out += "0";
+                } else if (std::fabs(v.number) < 9007199254740992.0 &&
+                           v.number == static_cast<double>(static_cast<long long>(v.number))) {
+                    snprintf(buf, sizeof buf, "%lld", static_cast<long long>(v.number));
+                    out += buf;
+                } else {
+                    snprintf(buf, sizeof buf, "%.10g", v.number);
+                    out += buf;
+                }
                 break;
             }
             case json::Value::Type::String: out += json::Quote(v.string); break;
@@ -183,26 +257,25 @@ void Settings::Save() const {
     };
     dump(root, 0);
     out += "\n";
-    fs::path tmp = FilePath();
-    tmp += L".tmp";
-    {
-        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
-        file << out;
-    }
-    MoveFileExW(tmp.c_str(), FilePath().c_str(), MOVEFILE_REPLACE_EXISTING);
+    WriteFileAtomic(FilePath(), out);
 }
 
 // ---------------------------------------------------------------- Rime patches
 
 static const char* kHeader = "# \xE7\x94\xB1 AY-IME \xE6\xA0\xB9\xE6\x8D\xAE\xE8\xAE\xBE\xE7\xBD\xAE\xE8\x87\xAA\xE5\x8A\xA8\xE7\x94\x9F\xE6\x88\x90\xEF\xBC\x8C\xE6\x89\x8B\xE5\x8A\xA8\xE4\xBF\xAE\xE6\x94\xB9\xE4\xBC\x9A\xE8\xA2\xAB\xE8\xA6\x86\xE7\x9B\x96\xE3\x80\x82\n";
 
+// librime builds the dictionaries of a schema's own translator and of the schemas
+// it depends on, never those of extra translators; ay_hotwords.schema.yaml exists
+// only so the hot-word table and prism get compiled.
 static std::string HotwordPatch(const char* prism) {
     return std::string(
+        "  schema/dependencies/+:\n"
+        "    - ") + prism + "\n"
         "  engine/translators/+:\n"
         "    - script_translator@ay_hotwords\n"
         "  ay_hotwords:\n"
         "    dictionary: ay_hotwords\n"
-        "    prism: ") + prism + "\n"
+        "    prism: " + prism + "\n"
         "    enable_user_dict: false\n"
         "    enable_sentence: false\n"
         "    enable_completion: false\n"
@@ -212,7 +285,33 @@ static std::string HotwordPatch(const char* prism) {
         "\n";
 }
 
-static std::string FuzzyPatch(const Settings& s) {
+static std::vector<std::string> FuzzyRules(const Settings& s);
+
+// The schema that compiles the hot words for full pinyin. Its dictionary codes
+// are toneless ("guo tai ban"), so only the ü/u spellings and fuzzy rules apply.
+static std::string HotwordSchema(const Settings& s) {
+    std::string out = std::string(kHeader) +
+        "schema:\n"
+        "  schema_id: ay_hotwords\n"
+        "  name: AY \xE7\x83\xAD\xE8\xAF\x8D\n"   // AY 热词
+        "  version: \"1\"\n"
+        "engine:\n"
+        "  translators:\n"
+        "    - script_translator\n"
+        "translator:\n"
+        "  dictionary: ay_hotwords\n"
+        "  prism: ay_hotwords\n"
+        "speller:\n"
+        "  alphabet: zyxwvutsrqponmlkjihgfedcba\n"
+        "  delimiter: \" '\"\n"
+        "  algebra:\n"
+        "    - derive/^([nl])ve$/$1ue/\n"
+        "    - derive/^([jqxy])u$/$1v/\n";
+    for (auto& rule : FuzzyRules(s)) out += "    - " + rule + "\n";
+    return out;
+}
+
+static std::vector<std::string> FuzzyRules(const Settings& s) {
     std::vector<std::string> r;
     if (s.fuzzy_zh_z) { r.push_back("derive/^zh/z/"); r.push_back("derive/^z([^h])/zh$1/"); }
     if (s.fuzzy_ch_c) { r.push_back("derive/^ch/c/"); r.push_back("derive/^c([^h])/ch$1/"); }
@@ -223,6 +322,11 @@ static std::string FuzzyPatch(const Settings& s) {
     if (s.fuzzy_an_ang) { r.push_back("derive/ang(\\d?)$/an$1/"); r.push_back("derive/an(\\d?)$/ang$1/"); }
     if (s.fuzzy_en_eng) { r.push_back("derive/eng(\\d?)$/en$1/"); r.push_back("derive/en(\\d?)$/eng$1/"); }
     if (s.fuzzy_in_ing) { r.push_back("derive/ing(\\d?)$/in$1/"); r.push_back("derive/in(\\d?)$/ing$1/"); }
+    return r;
+}
+
+static std::string FuzzyPatch(const Settings& s) {
+    const std::vector<std::string> r = FuzzyRules(s);
     if (r.empty()) return "";
     std::string out = "  speller/algebra/+:\n";
     for (auto& x : r) out += "    - " + x + "\n";
@@ -238,6 +342,7 @@ static std::string KeyPatch(const Settings& s) {
         "  ascii_composer/switch_key/Control_L: " + ctrl + "\n"
         "  ascii_composer/switch_key/Control_R: " + ctrl + "\n";
     std::vector<std::string> b;
+    b.push_back("{when: composing, accept: KP_Enter, send: Return}");
     if (s.pageCommaPeriod) {
         b.push_back("{when: has_menu, accept: comma, send: Page_Up}");
         b.push_back("{when: has_menu, accept: period, send: Page_Down}");
@@ -280,8 +385,12 @@ RimeConfig RenderRimeConfig(const Settings& in) {
         "    - schema: wanxiang\n"
         "  menu/page_size: " + std::to_string(s.candidateCount) + "\n"
         "\n";
+    // 万象 stops a held Backspace once the input is empty and then eats every Backspace until
+    // it sees the key released, so committed text could not be deleted. Delete like every
+    // other IME instead. Same in ios/Shared/RimeConfigWriter.swift.
     c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + HotwordPatch("ay_hotwords") +
-                                      FuzzyPatch(s) + KeyPatch(s);
+                                      "  super_processor/enable_backspace_limit: false\n" + FuzzyPatch(s) + KeyPatch(s);
+    c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;
     for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";
     c.hash = Sha256Hex(joined);
@@ -295,8 +404,7 @@ std::string WriteRimeConfig(const Settings& s, const fs::path& userDir) {
     for (auto& [name, content] : c.files) {
         fs::path p = userDir / fs::path(std::u8string(name.begin(), name.end()));
         if (ReadFile(p) == content) continue;
-        std::ofstream f(p, std::ios::binary | std::ios::trunc);
-        f << content;
+        WriteFileAtomic(p, content);
     }
     return c.hash;
 }

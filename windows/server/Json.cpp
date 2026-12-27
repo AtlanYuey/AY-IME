@@ -1,7 +1,9 @@
 #include "Json.h"
 
+#include <charconv>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 
 namespace ayime::json {
 namespace {
@@ -20,6 +22,7 @@ struct Parser {
         return true;
     }
     static void utf8(std::string& out, unsigned cp) {
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
         if (cp < 0x80) out += char(cp);
         else if (cp < 0x800) { out += char(0xC0 | (cp >> 6)); out += char(0x80 | (cp & 0x3F)); }
         else if (cp < 0x10000) {
@@ -35,9 +38,9 @@ struct Parser {
         for (int k = 0; k < 4; ++k) {
             char c = s[i++];
             v <<= 4;
-            if (c >= '0' && c <= '9') v |= c - '0';
-            else if (c >= 'a' && c <= 'f') v |= c - 'a' + 10;
-            else if (c >= 'A' && c <= 'F') v |= c - 'A' + 10;
+            if (c >= '0' && c <= '9') v |= unsigned(c - '0');
+            else if (c >= 'a' && c <= 'f') v |= unsigned(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') v |= unsigned(c - 'A' + 10);
             else return false;
         }
         return true;
@@ -46,9 +49,10 @@ struct Parser {
         if (s[i] != '"') return false;
         ++i;
         while (i < s.size()) {
-            char c = s[i++];
-            if (c == '"') return true;
-            if (c != '\\') { out += c; continue; }
+            unsigned char uc = static_cast<unsigned char>(s[i++]);
+            if (uc == '"') return true;
+            if (uc < 0x20) return false;  // RFC 8259 forbids unescaped control characters
+            if (uc != '\\') { out += char(uc); continue; }
             if (i >= s.size()) return false;
             char e = s[i++];
             switch (e) {
@@ -61,13 +65,27 @@ struct Parser {
                 case 'r': out += '\r'; break;
                 case 't': out += '\t'; break;
                 case 'u': {
-                    unsigned cp;
+                    unsigned cp = 0;
                     if (!hex4(cp)) return false;
-                    if (cp >= 0xD800 && cp < 0xDC00 && s.compare(i, 2, "\\u") == 0) {
-                        i += 2;
-                        unsigned lo;
-                        if (!hex4(lo)) return false;
-                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    if (cp >= 0xD800 && cp <= 0xDBFF) {
+                        if (i + 6 <= s.size() && s[i] == '\\' && s[i + 1] == 'u') {
+                            const size_t saved = i;
+                            i += 2;
+                            unsigned lo = 0;
+                            if (!hex4(lo)) return false;
+                            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                            } else {
+                                // Lone high surrogate followed by a non-low escape: replace with U+FFFD
+                                // and leave the second escape to be parsed normally.
+                                i = saved;
+                                cp = 0xFFFD;
+                            }
+                        } else {
+                            cp = 0xFFFD;
+                        }
+                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                        cp = 0xFFFD;
                     }
                     utf8(out, cp);
                     break;
@@ -76,6 +94,34 @@ struct Parser {
             }
         }
         return false;
+    }
+    bool number(double& out) {
+        const size_t start = i;
+        if (i < s.size() && s[i] == '-') ++i;
+        if (i >= s.size()) return false;
+        if (s[i] == '0') {
+            ++i;
+        } else if (s[i] >= '1' && s[i] <= '9') {
+            while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+        } else {
+            return false;
+        }
+        if (i < s.size() && s[i] == '.') {
+            ++i;
+            if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+            while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+        }
+        if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+            ++i;
+            if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+            if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+            while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+        }
+        double d = 0;
+        auto [ptr, ec] = std::from_chars(s.data() + start, s.data() + i, d);
+        if (ec != std::errc() || ptr != s.data() + i || !std::isfinite(d)) return false;
+        out = d;
+        return true;
     }
     bool value(Value& v, int depth) {
         if (depth > 32) return false;
@@ -122,11 +168,8 @@ struct Parser {
         if (lit("true")) { v.type = Value::Type::Boolean; v.boolean = true; return true; }
         if (lit("false")) { v.type = Value::Type::Boolean; v.boolean = false; return true; }
         if (lit("null")) { v.type = Value::Type::Null; return true; }
-        const char* start = s.c_str() + i;
-        char* end = nullptr;
-        double d = std::strtod(start, &end);
-        if (end == start) return false;
-        i += size_t(end - start);
+        double d = 0;
+        if (!number(d)) return false;
         v.type = Value::Type::Number;
         v.number = d;
         return true;
@@ -147,21 +190,61 @@ bool Parse(const std::string& text, Value& out) {
 
 std::string Quote(const std::string& s) {
     std::string out = "\"";
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char buf[8];
-                    snprintf(buf, sizeof buf, "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out += char(c);
-                }
+    out.reserve(s.size() + 8);
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            ++i;
+            switch (c) {
+                case '"': out += "\\\""; break;
+                case '\\': out += "\\\\"; break;
+                case '\b': out += "\\b"; break;
+                case '\f': out += "\\f"; break;
+                case '\n': out += "\\n"; break;
+                case '\r': out += "\\r"; break;
+                case '\t': out += "\\t"; break;
+                default:
+                    if (c < 0x20) {
+                        char buf[8];
+                        snprintf(buf, sizeof buf, "\\u%04x", c);
+                        out += buf;
+                    } else {
+                        out += char(c);
+                    }
+            }
+            continue;
+        }
+        // Validate UTF-8 sequences so malformed bytes never poison strict parsers (e.g. iOS JSONDecoder).
+        size_t len = 0;
+        uint32_t cp = 0;
+        if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+            const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+            if ((c1 & 0xC0) == 0x80) {
+                cp = ((c & 0x1Fu) << 6) | (c1 & 0x3Fu);
+                if (cp >= 0x80) len = 2;
+            }
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+            const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+            const unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+            if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80) {
+                cp = ((c & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu);
+                if (cp >= 0x800 && (cp < 0xD800 || cp > 0xDFFF)) len = 3;
+            }
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+            const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+            const unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+            const unsigned char c3 = static_cast<unsigned char>(s[i + 3]);
+            if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80) {
+                cp = ((c & 0x07u) << 18) | ((c1 & 0x3Fu) << 12) | ((c2 & 0x3Fu) << 6) | (c3 & 0x3Fu);
+                if (cp >= 0x10000 && cp <= 0x10FFFF) len = 4;
+            }
+        }
+        if (len > 0) {
+            out.append(s, i, len);
+            i += len;
+        } else {
+            out += "\xEF\xBF\xBD";  // U+FFFD replacement character
+            ++i;
         }
     }
     return out + "\"";

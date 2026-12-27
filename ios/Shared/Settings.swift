@@ -25,6 +25,16 @@ struct AYSettings: Codable, Equatable, Sendable {
         var fuzzy = Fuzzy()
         var defaultLayout: Layout = .qwerty
         var spaceSelectsFirst = true
+        var traditional = false            // 繁体输出 (toolbar 繁 button)
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            fuzzy = (try? c.decode(Fuzzy.self, forKey: .fuzzy)) ?? Fuzzy()
+            defaultLayout = (try? c.decode(Layout.self, forKey: .defaultLayout)) ?? .qwerty
+            spaceSelectsFirst = (try? c.decode(Bool.self, forKey: .spaceSelectsFirst)) ?? true
+            traditional = (try? c.decode(Bool.self, forKey: .traditional)) ?? false
+        }
     }
 
     struct Fuzzy: Codable, Equatable, Sendable {
@@ -47,6 +57,20 @@ struct AYSettings: Codable, Equatable, Sendable {
         var hapticStrength: HapticStrength = .light
         var sound = true
         var keyPopup = true
+        /// Where the round toolbar buttons sit between the mark and the hide button.
+        var toolbarAlignment: ToolbarAlignment = .center
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Keyboard()
+            heightScale = (try? c.decode(Double.self, forKey: .heightScale)) ?? d.heightScale
+            haptics = (try? c.decode(Bool.self, forKey: .haptics)) ?? d.haptics
+            hapticStrength = (try? c.decode(HapticStrength.self, forKey: .hapticStrength)) ?? d.hapticStrength
+            sound = (try? c.decode(Bool.self, forKey: .sound)) ?? d.sound
+            keyPopup = (try? c.decode(Bool.self, forKey: .keyPopup)) ?? d.keyPopup
+            toolbarAlignment = (try? c.decode(ToolbarAlignment.self, forKey: .toolbarAlignment)) ?? d.toolbarAlignment
+        }
     }
 
     struct Hotwords: Codable, Equatable, Sendable {
@@ -63,6 +87,7 @@ struct AYSettings: Codable, Equatable, Sendable {
     enum Theme: String, Codable, CaseIterable, Sendable { case system, light, dark }
     enum Layout: String, Codable, CaseIterable, Sendable { case qwerty, t9 }
     enum HapticStrength: String, Codable, CaseIterable, Sendable { case light, medium, rigid }
+    enum ToolbarAlignment: String, Codable, CaseIterable, Sendable { case center, trailing }
 
     // Tolerate missing keys so older files keep working after updates.
     init() {}
@@ -86,7 +111,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(sanitized()) {
-            try? data.write(to: AppGroup.settingsURL, options: .atomic)
+            try? data.write(to: AppGroup.settingsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             CrossProcessNotification.settingsChanged.post()
         }
     }
@@ -95,8 +120,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var s = self
         s.appearance.fontSize = min(max(s.appearance.fontSize, 14), 30)
         s.appearance.fontWeight = min(max(s.appearance.fontWeight / 100 * 100, 100), 900)
-        // 万象 reserves the digits 7–0 for tones, so at most 6 numbered candidates.
-        s.appearance.candidateCount = min(max(s.appearance.candidateCount, 3), 6)
+        s.appearance.candidateCount = min(max(s.appearance.candidateCount, 3), 9)
         s.keyboard.heightScale = min(max(s.keyboard.heightScale, 0.85), 1.25)
         return s
     }

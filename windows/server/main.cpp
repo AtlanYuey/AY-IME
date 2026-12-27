@@ -7,9 +7,13 @@
 #include <string>
 
 #include "../common/Protocol.h"
+#include "Log.h"
 #include "Server.h"
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    SetDllDirectoryW(L"");
+
     const std::wstring args = cmdLine ? cmdLine : L"";
     auto has = [&](const wchar_t* flag) { return args.find(flag) != std::wstring::npos; };
     // Commands for a running instance (installer, settings app). Menu ids match Server.cpp.
@@ -21,7 +25,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
                 GetWindowThreadProcessId(running, &pid);
                 PostMessageW(running, WM_CLOSE, 0, 0);
                 if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
-                    WaitForSingleObject(p, 5000);
+                    WaitForSingleObject(p, 15000);
                     CloseHandle(p);
                 }
             }
@@ -37,7 +41,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    ayime::log::Init();
+    ayime::log::Write(L"start: " + args);
     int code = ayime::Server(instance).Run();
+    ayime::log::Write("exit: " + std::to_string(code));
     CoUninitialize();
     return code;
 }

@@ -43,6 +43,12 @@ final class KeyFeedback {
         }
     }
 
+    func selectionPulse() {
+        guard haptics else { return }
+        generator?.impactOccurred(intensity: 0.75)
+        generator?.prepare()
+    }
+
     private func soundID(for model: KeyModel) -> SystemSoundID {
         switch model.action {
         case .backspace: return 1155

@@ -100,6 +100,8 @@ struct SyncResponse: Decodable, Sendable {
     var error: String?
     var name: String?
     var addresses: [String]?
+    var port: UInt16?
+    var serviceName: String?
     var clipboard: Bool?
     var dictionary: Bool?
     var seq: Double?
@@ -149,15 +151,34 @@ struct PairingLink: Equatable, Sendable {
         computerID = id
         let rawName = (q["n"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         name = rawName.isEmpty ? "电脑" : String(rawName.prefix(40))
-        serviceName = String((q["sn"] ?? "").prefix(63))
+        serviceName = Self.truncateUTF8(q["sn"] ?? "", maxBytes: 63)
         addresses = (q["a"] ?? "").split(separator: ",").map(String.init).filter(Self.isIPv4).prefix(4).map { $0 }
         self.port = port
         self.secret = secret
     }
 
-    private static func isIPv4(_ s: String) -> Bool {
+    static func isIPv4(_ s: String) -> Bool {
         let parts = s.split(separator: ".", omittingEmptySubsequences: false)
-        return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { part in
+            guard !part.isEmpty, part.count <= 3,
+                  part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  !(part.count > 1 && part.first == "0") else { return false }
+            return UInt8(part) != nil
+        }
+    }
+
+    static func truncateUTF8(_ s: String, maxBytes: Int) -> String {
+        guard s.utf8.count > maxBytes else { return s }
+        var out = ""
+        var bytes = 0
+        for ch in s {
+            let n = ch.utf8.count
+            if bytes + n > maxBytes { break }
+            out.append(ch)
+            bytes += n
+        }
+        return out
     }
 }
 
@@ -186,6 +207,8 @@ struct SyncState: Codable, Equatable, Sendable {
 }
 
 enum SyncStore {
+    static let maxClipboardBytes = 1024 * 1024
+
     // The app and the keyboard are separate processes; every write replaces the
     // file atomically and is preceded by a fresh read.
     static var url: URL { AppGroup.root.appendingPathComponent("sync.json") }
@@ -243,73 +266,105 @@ enum SyncStore {
     }
 }
 
-/// Device keys live in the keychain, shared with the keyboard through the App Group.
+/// Device keys live in the keychain, shared with the keyboard through the shared
+/// keychain access group (or the App Group access group).
 enum SyncKeychain {
     private static let service = "com.atlanyuey.ayime.sync"
 
-    private static func base(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: account,
-         kSecAttrAccessGroup as String: AppGroup.identifier,
-         kSecUseDataProtectionKeychain as String: true]
+    private static func base(_ account: String, accessGroup: String?) -> [String: Any] {
+        var q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecUseDataProtectionKeychain as String: true,
+        ]
+        if let accessGroup { q[kSecAttrAccessGroup as String] = accessGroup }
+        return q
     }
 
     static func save(_ key: Data, account: String) -> Bool {
         delete(account: account)
-        var query = base(account)
-        query[kSecValueData as String] = key
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        // Default group first (uses the first entry of keychain-access-groups, shared
+        // by both the app and the keyboard); fall back to the App Group ID if needed.
+        for group in [nil, AppGroup.identifier] as [String?] {
+            var query = base(account, accessGroup: group)
+            query[kSecValueData as String] = key
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            if SecItemAdd(query as CFDictionary, nil) == errSecSuccess { return true }
+        }
+        return false
     }
 
     static func load(account: String) -> Data? {
-        var query = base(account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        for group in [nil, AppGroup.identifier] as [String?] {
+            var query = base(account, accessGroup: group)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data {
+                return data
+            }
+        }
+        return nil
     }
 
     static func delete(account: String) {
-        SecItemDelete(base(account) as CFDictionary)
+        for group in [nil, AppGroup.identifier] as [String?] {
+            SecItemDelete(base(account, accessGroup: group) as CFDictionary)
+        }
     }
 }
 
 /// Rime's own sync folders (librime `sync_user_data`).
 enum RimeSyncFiles {
+    static let maxSnapshotCount = 64
+    static let maxSnapshotTotalBytes = 44 * 1024 * 1024
+
     static var syncDir: URL { AppGroup.rimeUserDir.appendingPathComponent("sync", isDirectory: true) }
 
     /// `installation_id` from installation.yaml, written by librime on deployment.
     static func installationID() -> String? {
         let url = AppGroup.rimeUserDir.appendingPathComponent("installation.yaml")
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        for line in text.split(whereSeparator: \.isNewline) where line.hasPrefix("installation_id:") {
-            let value = line.dropFirst("installation_id:".count)
-                .trimmingCharacters(in: CharacterSet(charactersIn: " \"'\t"))
+        guard var text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("installation_id:") else { continue }
+            var value = String(trimmed.dropFirst("installation_id:".count))
+            if let comment = value.firstIndex(of: "#") { value = String(value[..<comment]) }
+            value = value.trimmingCharacters(in: CharacterSet(charactersIn: " \"'\t"))
             return SyncStore.isValidID(value) ? value : nil
         }
         return nil
     }
 
-    /// Our own exported snapshots.
+    /// Our own exported snapshots (bounded so the JSON frame never exceeds the 64 MB wire limit).
     static func ownSnapshots() -> [DictFile] {
         guard let id = installationID() else { return [] }
         let dir = syncDir.appendingPathComponent(id, isDirectory: true)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        return names.filter(DictFile.isValidName).compactMap { name in
-            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
-            return DictFile(name: name, data: data)
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
+        var out: [DictFile] = []
+        var total = 0
+        for name in names where DictFile.isValidName(name) {
+            guard out.count < maxSnapshotCount else { break }
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { continue }
+            guard total + data.count <= maxSnapshotTotalBytes else { break }
+            total += data.count
+            out.append(DictFile(name: name, data: data))
         }
+        return out
     }
 
     /// Stores the computer's snapshots where librime merges them from.
     static func store(_ files: [DictFile], installation: String) throws {
         guard SyncStore.isValidID(installation), installation != installationID() else { throw SyncError.protocolError }
+        guard files.count <= maxSnapshotCount else { throw SyncError.protocolError }
         let dir = syncDir.appendingPathComponent(installation, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var total = 0
         for file in files where DictFile.isValidName(file.name) {
+            total += file.data.count
+            guard total <= maxSnapshotTotalBytes else { throw SyncError.protocolError }
             try file.data.write(to: dir.appendingPathComponent(file.name), options: .atomic)
         }
     }

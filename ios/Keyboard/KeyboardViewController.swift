@@ -14,19 +14,29 @@ final class KeyboardViewController: UIInputViewController {
     private var heightConstraint: NSLayoutConstraint?
 
     private var chinese = true
+    private var preferredChinese = true
+    private var lastKeyboardType: UIKeyboardType?
+    private var lastSecure = false
     private var page: KeyboardPage = .letters
+    private var symbolsReturn: KeyboardPage = .numbers
     private var shift: ShiftState = .off
     private var shiftIsAuto = false
     private var lastShiftTap: CFTimeInterval = 0
     private var lastSpaceTap: CFTimeInterval = 0
+    private var lastSelfEditTime: CFTimeInterval = 0
     private var layoutKind: AYSettings.Layout = .qwerty
     private var snapshot = RimeSnapshot()
     private var sideItems: [String] = []
     private var pendingKeys: [Int32] = []
     private var reloadWhenIdle = false
     private var hasAccess = false
+    /// Text removed by the last swipe-up on delete, for swipe-down to restore.
+    private var clearedText = ""
+    /// Characters deleted by the delete key since it was pressed (part of a later clear).
+    private var deletedThisPress = ""
 
-    private var isT9: Bool { layoutKind == .t9 && chinese && page == .letters }
+    private var isSecureField: Bool { textDocumentProxy.isSecureTextEntry == true }
+    private var isT9: Bool { layoutKind == .t9 && chinese && !isSecureField && page == .letters }
     private var schemaID: String { layoutKind == .t9 ? "wanxiang_t9" : "wanxiang" }
     private var isComposing: Bool { snapshot.isComposing }
 
@@ -46,6 +56,7 @@ final class KeyboardViewController: UIInputViewController {
             FontRegistry.registerAll()
         }
         layoutKind = settings.input.defaultLayout
+        engine.setTraditional(settings.input.traditional)
 
         let root = KeyboardRootView(style: makeStyle(), layout: KeyboardLayouts.make(layoutContext()))
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -68,9 +79,12 @@ final class KeyboardViewController: UIInputViewController {
         }
 
         DarwinNotificationBridge.observe(.settingsChanged)
+        DarwinNotificationBridge.observe(.willDeploy)
         DarwinNotificationBridge.observe(.deployed)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange),
                                                name: CrossProcessNotification.settingsChanged.name, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(dataWillDeploy),
+                                               name: CrossProcessNotification.willDeploy.name, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dataDidDeploy),
                                                name: CrossProcessNotification.deployed.name, object: nil)
 
@@ -82,12 +96,20 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        hasAccess = hasFullAccess && AppGroup.isAccessible
+        if hasAccess {
+            settings = AYSettings.load()
+            FontRegistry.registerAll()
+            if engine.traditional != settings.input.traditional {
+                engine.setTraditional(settings.input.traditional)
+            }
+            UserDefaults(suiteName: AppGroup.identifier)?.set(Date().timeIntervalSince1970, forKey: AppGroup.keyboardSeenKey)
+        }
+        feedback.configure(settings.keyboard, fullAccess: hasFullAccess)
+        applyFieldTraits(force: true)
         updateHeight()
         updateAutoShift()
         refreshLayout()
-        if hasAccess {
-            UserDefaults(suiteName: AppGroup.identifier)?.set(Date().timeIntervalSince1970, forKey: AppGroup.keyboardSeenKey)
-        }
         if engine.isStale { engine.reload(hasAccess: hasAccess) }
         else { engine.start(schema: schemaID, hasAccess: hasAccess) }
         sync.keyboardAppeared(settings: settings, hasAccess: hasAccess)
@@ -95,13 +117,27 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        root?.keys.cancelAllTouches()
+        sync.cancel()
+        pendingKeys.removeAll()
         if isComposing {
             engine.clear()
             refreshSnapshot()
         }
         root?.setExpanded(false, animated: false)
         root?.setClipboardOpen(false, animated: false)
+        root?.setEditing(false, animated: false)
         sync.dismissSuggestion()
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        clearedText = ""
+        deletedThisPress = ""
+        if !isComposing, snapshot.candidates.count > 40 {
+            snapshot = RimeSnapshot()
+            root?.update(snapshot: snapshot)
+        }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -111,6 +147,11 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        if isComposing, CACurrentMediaTime() - lastSelfEditTime > 0.25 {
+            engine.clear()
+            refreshSnapshot()
+        }
+        applyFieldTraits(force: false)
         updateAutoShift()
         refreshLayout()
     }
@@ -120,8 +161,26 @@ final class KeyboardViewController: UIInputViewController {
     private func wire(_ root: KeyboardRootView) {
         root.keys.onAction = { [weak self] action in self?.handle(action) }
         root.keys.onKeyDown = { [weak self] model in self?.feedback.keyDown(model) }
+        root.keys.onPress = { [weak self] model in
+            if model.action == .backspace { self?.deletedThisPress = "" }
+        }
+        root.keys.onCursorModeChange = { [weak self] active in
+            if active { self?.feedback.selectionPulse() }
+        }
         root.keys.onCursorMove = { [weak self] offset in
-            self?.textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+            self?.moveCursorHorizontal(steps: offset)
+        }
+        root.keys.onCursorMoveVertical = { [weak self] offset in
+            guard let self, !self.isComposing else { return }
+            for _ in 0..<abs(offset) {
+                self.moveVertically(up: offset < 0)
+            }
+        }
+        root.keys.onShiftChordEnd = { [weak self] in
+            guard let self, self.shift == .on else { return }
+            self.shift = .off
+            self.shiftIsAuto = false
+            self.refreshLayout()
         }
         root.keys.onGlobe = { [weak self] view, event in
             guard let self, let event else { return }
@@ -129,20 +188,48 @@ final class KeyboardViewController: UIInputViewController {
         }
         root.keys.onSideListSelect = { [weak self] index in self?.sideListSelected(index) }
         root.bar.onSelect = { [weak self] index in self?.selectCandidate(index) }
+        root.bar.onLoadMore = { [weak self] in self?.loadMoreCandidates() }
+        root.bar.onDeleteCandidate = { [weak self] index in self?.deleteCandidate(index) }
         root.bar.onToolbar = { [weak self] item in
             guard let self else { return }
+            self.feedback.keyDown(KeyModel(action: .none))
             switch item {
             case .toggleLayout: self.toggleLayout()
+            case .traditional: self.toggleTraditional()
             case .dismiss: self.dismissKeyboard()
-            case .clipboard: self.openClipboard()
+            case .clipboard: self.toggleClipboard()
+            case .edit: self.toggleEditing()
             case .suggestion: self.pasteSuggestion()
+            case .dismissSuggestion: self.sync.dismissSuggestion()
             }
+        }
+        root.edit.onFeedback = { [weak self] in self?.feedback.keyDown(KeyModel(action: .none)) }
+        root.edit.onCommand = { [weak self] command in self?.edit(command) }
+        root.clipboard.onRemoveLocal = { item in LocalClipboard.remove(item) }
+        root.clipboard.onCaptureLocal = { [weak self] in
+            guard let self, self.hasAccess else { return }
+            if LocalClipboard.isSensitivePasteboard() {
+                self.root?.clipboard.flash("剪贴板包含受保护内容，已跳过")
+                return
+            }
+            let captured = LocalClipboard.capture()
+            self.reloadClipboardPanel()
+            self.root?.clipboard.flash(captured ? "已读取当前剪贴板" : "剪贴板里没有新的文字")
+        }
+        root.clipboard.onClearLocal = { [weak self] in
+            LocalClipboard.clear()
+            self?.reloadClipboardPanel()
         }
         root.clipboard.onPick = { [weak self] text in
             guard let self else { return }
             self.insert(text)
             self.root?.setClipboardOpen(false, animated: true)
             self.updateAutoShift()
+            self.refreshLayout()
+        }
+        root.clipboard.onClose = { [weak self] in
+            self?.root?.setClipboardOpen(false, animated: true)
+            self?.refreshLayout()
         }
         root.clipboard.onSend = { [weak self] in
             guard let self else { return }
@@ -152,8 +239,49 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         root.panel.onSelect = { [weak self] index in self?.selectCandidate(index) }
+        root.panel.onLoadMore = { [weak self] in self?.loadMoreCandidates() }
+        root.panel.onDeleteCandidate = { [weak self] index in self?.deleteCandidate(index) }
         root.panel.onBackspace = { [weak self] in self?.handle(.backspace) }
         root.panel.onReinput = { [weak self] in self?.handle(.reinput) }
+    }
+
+    // MARK: field traits
+
+    private func applyFieldTraits(force: Bool) {
+        let secure = isSecureField
+        let kbType = textDocumentProxy.keyboardType ?? .default
+        guard force || secure != lastSecure || kbType != lastKeyboardType else { return }
+        lastSecure = secure
+        lastKeyboardType = kbType
+
+        if secure {
+            pendingKeys.removeAll()
+            if isComposing {
+                engine.clear()
+                refreshSnapshot()
+            }
+            chinese = false
+            page = .letters
+            shift = .off
+            shiftIsAuto = false
+            return
+        }
+
+        switch kbType {
+        case .numberPad, .decimalPad, .phonePad, .asciiCapableNumberPad:
+            chinese = false
+            page = .numbers
+            shift = .off
+            shiftIsAuto = false
+        case .emailAddress, .URL, .asciiCapable, .webSearch:
+            chinese = false
+            page = .letters
+            shift = .off
+            shiftIsAuto = false
+        default:
+            chinese = preferredChinese
+            page = .letters
+        }
     }
 
     // MARK: appearance
@@ -165,18 +293,26 @@ final class KeyboardViewController: UIInputViewController {
 
     private func layoutContext() -> LayoutContext {
         var c = LayoutContext()
-        c.chinese = chinese
+        c.chinese = chinese && !isSecureField
         c.page = page
+        c.symbolsReturn = symbolsReturn
         c.shift = shift
         c.t9 = layoutKind == .t9
         c.needsGlobe = needsInputModeSwitchKey
-        if chinese && isComposing {
+        c.keyboardType = textDocumentProxy.keyboardType ?? .default
+        if c.chinese && isComposing {
             c.returnTitle = "确认"
             c.returnAccented = false
+            c.returnEnabled = true
         } else {
-            let r = ReturnKeyTitle.title(for: textDocumentProxy.returnKeyType ?? .default, chinese: chinese)
+            let r = ReturnKeyTitle.title(for: textDocumentProxy.returnKeyType ?? .default, chinese: c.chinese)
             c.returnTitle = r.title
             c.returnAccented = r.accented
+            if textDocumentProxy.enablesReturnKeyAutomatically == true {
+                c.returnEnabled = textDocumentProxy.hasText
+            } else {
+                c.returnEnabled = true
+            }
         }
         return c
     }
@@ -186,20 +322,28 @@ final class KeyboardViewController: UIInputViewController {
         root.update(style: makeStyle(), layout: KeyboardLayouts.make(layoutContext()),
                     showPinyin: settings.appearance.showPinyin)
         root.keys.calloutsEnabled = settings.keyboard.keyPopup
-        root.keys.cursorDragEnabled = !isComposing
-        root.bar.setToolbar(t9: layoutKind == .t9, message: bannerMessage(),
-                            clipboard: sync.isPaired && settings.sync.clipboard,
-                            suggestion: sync.suggestion?.text)
+        root.keys.cursorDragEnabled = true
+        root.bar.toolbarAlignment = settings.keyboard.toolbarAlignment
+        root.bar.setToolbar(t9: layoutKind == .t9, traditional: settings.input.traditional,
+                            editing: root.isEditing, clipboardOpen: root.isClipboardOpen,
+                            message: bannerMessage(), suggestion: sync.suggestion?.text)
         refreshSideList()
     }
 
     private func refreshSideList() {
-        guard let root, isT9 else { return }
-        sideItems = isComposing ? T9Pinyin.choices(forInput: snapshot.input) : T9Pinyin.idlePunctuation
+        guard let root else { return }
+        if page == .numbers {
+            sideItems = KeyboardLayouts.numberSymbols(chinese: chinese && !isSecureField)
+        } else if isT9 {
+            sideItems = isComposing ? T9Pinyin.choices(forInput: snapshot.input) : T9Pinyin.idlePunctuation
+        } else {
+            return
+        }
         root.keys.sideList.setItems(sideItems)
     }
 
     private func bannerMessage() -> String? {
+        if isSecureField { return nil }
         if !hasFullAccess { return "开启「完全访问」后可使用中文输入" }
         if engine.isSyncing { return nil }
         switch engine.status {
@@ -214,7 +358,9 @@ final class KeyboardViewController: UIInputViewController {
     private func updateHeight() {
         guard let root else { return }
         let landscape = traitCollection.verticalSizeClass == .compact
-        let h = root.preferredHeight(isLandscape: landscape)
+            || (UIDevice.current.userInterfaceIdiom == .pad && view.bounds.width > view.bounds.height && view.bounds.width > 0)
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let h = root.preferredHeight(isLandscape: landscape, isPad: isPad)
         if let c = heightConstraint {
             c.constant = h
         } else {
@@ -232,7 +378,18 @@ final class KeyboardViewController: UIInputViewController {
         settings = AYSettings.load()
         FontRegistry.registerAll()
         feedback.configure(settings.keyboard, fullAccess: hasFullAccess)
+        if engine.traditional != settings.input.traditional { engine.setTraditional(settings.input.traditional) }
         refreshLayout()
+        updateHeight()
+    }
+
+    @objc private func dataWillDeploy() {
+        pendingKeys.removeAll()
+        if isComposing {
+            engine.clear()
+            refreshSnapshot()
+        }
+        engine.suspendForDeploy()
     }
 
     @objc private func dataDidDeploy() {
@@ -257,12 +414,185 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private func openClipboard() {
+    private func toggleClipboard() {
         guard let root else { return }
+        if root.isClipboardOpen {
+            root.setClipboardOpen(false, animated: true)
+            refreshLayout()
+            return
+        }
         sync.dismissSuggestion()
-        root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
+        if isComposing { commitHighlighted() }
+        if hasAccess { LocalClipboard.capture() }
+        reloadClipboardPanel()
         root.setClipboardOpen(true, animated: true)
-        sync.reloadClipboard()
+        if sync.isPaired && settings.sync.clipboard { sync.reloadClipboard() }
+        refreshLayout()
+    }
+
+    private func reloadClipboardPanel() {
+        guard let root else { return }
+        root.clipboard.update(local: hasAccess ? LocalClipboard.load() : [], fullAccess: hasAccess)
+        root.clipboard.setComputer(available: sync.isPaired && settings.sync.clipboard)
+        root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
+    }
+
+    // MARK: 繁简
+
+    private func toggleTraditional() {
+        settings.input.traditional.toggle()
+        engine.setTraditional(settings.input.traditional)
+        if hasAccess { settings.save() }
+        refreshSnapshot()
+        refreshLayout()
+    }
+
+    // MARK: editing panel
+
+    private func toggleEditing() {
+        guard let root else { return }
+        if isComposing { commitHighlighted() }
+        root.setEditing(!root.isEditing, animated: true)
+        refreshLayout()
+    }
+
+    private func adjustCursor(utf16Offset: Int) {
+        guard utf16Offset != 0 else { return }
+        lastSelfEditTime = CACurrentMediaTime()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: utf16Offset)
+    }
+
+    /// Moves cursor horizontally by `steps` grapheme clusters (or moves preedit caret while composing).
+    private func moveCursorHorizontal(steps: Int) {
+        guard steps != 0 else { return }
+        if isComposing {
+            let code = steps < 0 ? RimeKey.left : RimeKey.right
+            for _ in 0..<abs(steps) { sendToRime(code) }
+            return
+        }
+        let proxy = textDocumentProxy
+        if steps < 0 {
+            let before = proxy.documentContextBeforeInput ?? ""
+            guard !before.isEmpty else { return }
+            let chars = Array(before)
+            let take = min(abs(steps), chars.count)
+            let utf16 = chars.suffix(take).reduce(0) { $0 + $1.utf16.count }
+            adjustCursor(utf16Offset: -utf16)
+        } else {
+            let after = proxy.documentContextAfterInput ?? ""
+            guard !after.isEmpty else { return }
+            let chars = Array(after)
+            let take = min(steps, chars.count)
+            let utf16 = chars.prefix(take).reduce(0) { $0 + $1.utf16.count }
+            adjustCursor(utf16Offset: utf16)
+        }
+    }
+
+    private func edit(_ command: EditPanel.Command) {
+        let proxy = textDocumentProxy
+        switch command {
+        case .left: moveCursorHorizontal(steps: -1)
+        case .right: moveCursorHorizontal(steps: 1)
+        case .up: moveVertically(up: true)
+        case .down: moveVertically(up: false)
+        case .lineStart:
+            let before = proxy.documentContextBeforeInput ?? ""
+            let slice: Substring
+            if let nl = before.lastIndex(of: "\n") {
+                slice = before[before.index(after: nl)...]
+            } else {
+                slice = before[...]
+            }
+            adjustCursor(utf16Offset: -slice.utf16.count)
+        case .lineEnd:
+            let after = proxy.documentContextAfterInput ?? ""
+            let slice: Substring
+            if let nl = after.firstIndex(of: "\n") {
+                slice = after[..<nl]
+            } else {
+                slice = after[...]
+            }
+            adjustCursor(utf16Offset: slice.utf16.count)
+        case .documentStart:
+            var prev = ""
+            for _ in 0..<100 {
+                guard let before = proxy.documentContextBeforeInput, !before.isEmpty, before != prev else { break }
+                prev = before
+                adjustCursor(utf16Offset: -before.utf16.count)
+            }
+        case .documentEnd:
+            var prev = ""
+            for _ in 0..<100 {
+                guard let after = proxy.documentContextAfterInput, !after.isEmpty, after != prev else { break }
+                prev = after
+                adjustCursor(utf16Offset: after.utf16.count)
+            }
+        case .copy, .cut:
+            guard let text = proxy.selectedText, !text.isEmpty else {
+                toast("先在文本中选中文字")
+                return
+            }
+            guard hasFullAccess else { toast("需要开启「完全访问」"); return }
+            UIPasteboard.general.string = text
+            if hasAccess && !isSecureField {
+                LocalClipboard.add(text)
+                LocalClipboard.capture()
+            }
+            if command == .cut {
+                lastSelfEditTime = CACurrentMediaTime()
+                proxy.deleteBackward()
+            }
+            toast(command == .cut ? "已剪切" : "已复制")
+        case .paste:
+            guard hasFullAccess else { toast("需要开启「完全访问」"); return }
+            guard let text = UIPasteboard.general.string, !text.isEmpty else { toast("剪贴板是空的"); return }
+            insert(text)
+        case .delete:
+            lastSelfEditTime = CACurrentMediaTime()
+            proxy.deleteBackward()
+        case .newline:
+            insert("\n")
+        case .close:
+            root?.setEditing(false, animated: true)
+            refreshLayout()
+        }
+        updateAutoShift()
+    }
+
+    /// Moves to the same column on the previous or next line using UTF-16 offsets.
+    private func moveVertically(up: Bool) {
+        let proxy = textDocumentProxy
+        let before = Array(proxy.documentContextBeforeInput ?? "")
+        let lineStart = (before.lastIndex(of: "\n").map { $0 + 1 }) ?? 0
+        let column = before.count - lineStart
+        if up {
+            guard lineStart > 0 else {
+                let utf16 = before.reduce(0) { $0 + $1.utf16.count }
+                adjustCursor(utf16Offset: -utf16)
+                return
+            }
+            let previousEnd = lineStart - 1                       // the newline ending the previous line
+            let previousStart = (before[..<previousEnd].lastIndex(of: "\n").map { $0 + 1 }) ?? 0
+            let target = previousStart + min(column, previousEnd - previousStart)
+            let utf16 = before[target...].reduce(0) { $0 + $1.utf16.count }
+            adjustCursor(utf16Offset: -utf16)
+        } else {
+            let after = Array(proxy.documentContextAfterInput ?? "")
+            guard let newline = after.firstIndex(of: "\n") else {
+                let utf16 = after.reduce(0) { $0 + $1.utf16.count }
+                adjustCursor(utf16Offset: utf16)
+                return
+            }
+            let nextStart = newline + 1
+            let nextEnd = after[nextStart...].firstIndex(of: "\n") ?? after.count
+            let target = nextStart + min(column, nextEnd - nextStart)
+            let utf16 = after[..<target].reduce(0) { $0 + $1.utf16.count }
+            adjustCursor(utf16Offset: utf16)
+        }
+    }
+
+    private func toast(_ text: String) {
+        root?.showToast(text)
     }
 
     private func pasteSuggestion() {
@@ -290,15 +620,29 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handle(_ action: KeyAction) {
         if sync.suggestion != nil { sync.dismissSuggestion() }
+        if action != .space { lastSpaceTap = 0 }
         switch action {
         case .character(let s): typeCharacter(s)
         case .t9Digit(let d):
             if let ch = d.first, let code = RimeKey.code(for: ch) { sendToRime(code) }
         case .t9Separator:
             if isComposing { sendToRime(0x27) }
+            else { insert("，") }
         case .backspace:
-            if isComposing { sendToRime(RimeKey.backSpace) } else { textDocumentProxy.deleteBackward() }
+            if !pendingKeys.isEmpty && !engine.isReady {
+                pendingKeys.removeLast()
+            } else if isComposing {
+                sendToRime(RimeKey.backSpace)
+            } else {
+                if let last = textDocumentProxy.documentContextBeforeInput?.last {
+                    deletedThisPress = String(last) + deletedThisPress
+                }
+                lastSelfEditTime = CACurrentMediaTime()
+                textDocumentProxy.deleteBackward()
+            }
             updateAutoShift()
+        case .clearAll: clearAll()
+        case .restoreDeleted: restoreDeleted()
         case .space: typeSpace()
         case .returnKey: typeReturn()
         case .shift: tapShift()
@@ -306,18 +650,59 @@ final class KeyboardViewController: UIInputViewController {
         case .toggleLanguage: toggleLanguage()
         case .nextKeyboard: advanceToNextInputMode()
         case .reinput:
+            pendingKeys.removeAll()
             if isComposing { engine.clear(); refreshSnapshot() }
         case .none: break
         }
     }
 
+    /// Swipe up on delete: the composition, or everything before the cursor.
+    private func clearAll() {
+        defer { deletedThisPress = "" }
+        pendingKeys.removeAll()
+        if isComposing {
+            engine.clear()
+            refreshSnapshot()
+            return
+        }
+        var removed = ""
+        var prevBefore = ""
+        // The proxy only exposes part of the document at a time; stop if the host does not advance.
+        for _ in 0..<200 {
+            guard let before = textDocumentProxy.documentContextBeforeInput, !before.isEmpty, before != prevBefore else { break }
+            prevBefore = before
+            lastSelfEditTime = CACurrentMediaTime()
+            for _ in before { textDocumentProxy.deleteBackward() }
+            removed = before + removed
+        }
+        removed += deletedThisPress
+        if !removed.isEmpty { clearedText = removed }
+        updateAutoShift()
+    }
+
+    /// Swipe down on delete: put back what the last clear or held delete removed.
+    private func restoreDeleted() {
+        if isComposing {
+            deletedThisPress = ""
+            return
+        }
+        let toRestore = clearedText.isEmpty ? deletedThisPress : (clearedText + deletedThisPress)
+        deletedThisPress = ""
+        guard !toRestore.isEmpty else { return }
+        insert(toRestore)
+        clearedText = ""
+        updateAutoShift()
+    }
+
     private func insert(_ text: String) {
         guard !text.isEmpty else { return }
+        lastSelfEditTime = CACurrentMediaTime()
         textDocumentProxy.insertText(text)
     }
 
     private func typeCharacter(_ s: String) {
-        if chinese, page == .letters, s.count == 1, let ch = s.first, ch.isASCII, ch.isLetter {
+        let useChinese = chinese && !isSecureField
+        if useChinese, page == .letters, s.count == 1, let ch = s.first, ch.isASCII, ch.isLetter {
             if shift != .off && !isComposing {
                 insert(s.uppercased())
                 consumeShift()
@@ -331,18 +716,19 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        if chinese && isComposing { commitHighlighted() }
+        if useChinese && isComposing { commitHighlighted() }
         var text = s
-        if !chinese, page == .letters, shift != .off { text = s.uppercased() }
+        if !useChinese, page == .letters, shift != .off { text = s.uppercased() }
         insert(text)
         consumeShift()
         updateAutoShift()
     }
 
     private func typeSpace() {
-        if chinese && isComposing {
+        let useChinese = chinese && !isSecureField
+        if useChinese && isComposing {
             if settings.input.spaceSelectsFirst {
-                sendToRime(RimeKey.space)
+                sendToRime(RimeKey.space, fallbackInsert: false)
             } else {
                 let raw = snapshot.input
                 engine.clear()
@@ -353,8 +739,9 @@ final class KeyboardViewController: UIInputViewController {
         }
         let now = CACurrentMediaTime()
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        if !chinese, now - lastSpaceTap < 0.4, before.hasSuffix(" "),
+        if !useChinese, !isSecureField, now - lastSpaceTap < 0.4, before.hasSuffix(" "),
            let prev = before.dropLast().last, prev.isLetter || prev.isNumber {
+            lastSelfEditTime = CACurrentMediaTime()
             textDocumentProxy.deleteBackward()
             insert(". ")
             lastSpaceTap = 0
@@ -362,7 +749,7 @@ final class KeyboardViewController: UIInputViewController {
             insert(" ")
             lastSpaceTap = now
         }
-        if page != .letters, !chinese {
+        if page == .symbols, !useChinese {
             page = .letters
             refreshLayout()
         }
@@ -372,7 +759,7 @@ final class KeyboardViewController: UIInputViewController {
     private func typeReturn() {
         if isComposing {
             if isT9 {
-                sendToRime(RimeKey.returnKey)
+                commitHighlighted()
             } else {
                 let raw = snapshot.input
                 engine.clear()
@@ -390,7 +777,7 @@ final class KeyboardViewController: UIInputViewController {
         switch shift {
         case .locked: shift = .off
         case .on: shift = (now - lastShiftTap < 0.35 && !shiftIsAuto) ? .locked : .off
-        case .off: shift = .on
+        case .off: shift = (now - lastShiftTap < 0.35) ? .locked : .on
         }
         shiftIsAuto = false
         lastShiftTap = now
@@ -405,7 +792,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func updateAutoShift() {
-        guard !chinese, page == .letters, shift != .locked else { return }
+        guard !isSecureField, !chinese, page == .letters, shift != .locked else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         var want = false
         switch textDocumentProxy.autocapitalizationType ?? .sentences {
@@ -436,12 +823,18 @@ final class KeyboardViewController: UIInputViewController {
 
     private func switchPage(_ p: KeyboardPage) {
         if p != .letters && chinese && isComposing { commitHighlighted() }
+        if p == .symbols && page != .symbols { symbolsReturn = page }
         page = p
         if p == .letters { updateAutoShift() }
         refreshLayout()
     }
 
     private func toggleLanguage() {
+        guard !isSecureField else {
+            toast("密码框仅支持英文输入")
+            return
+        }
+        pendingKeys.removeAll()
         if isComposing {
             if isT9 {
                 commitHighlighted()
@@ -453,6 +846,7 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         chinese.toggle()
+        preferredChinese = chinese
         page = .letters
         shift = .off
         shiftIsAuto = false
@@ -461,6 +855,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func toggleLayout() {
+        pendingKeys.removeAll()
         if isComposing {
             engine.clear()
             refreshSnapshot()
@@ -476,17 +871,19 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: Rime
 
-    private func sendToRime(_ code: Int32, mask: Int32 = 0) {
+    private func sendToRime(_ code: Int32, mask: Int32 = 0, fallbackInsert: Bool = true) {
         guard engine.isReady else {
             if engine.status == .loading { pendingKeys.append(code) }
             return
         }
         let handled = engine.process(code, mask: mask)
         if let commit = engine.takeCommit() { insert(commit) }
-        if !handled {
+        if !handled && fallbackInsert {
             switch code {
             case RimeKey.returnKey: insert("\n")
-            case RimeKey.backSpace: textDocumentProxy.deleteBackward()
+            case RimeKey.backSpace:
+                lastSelfEditTime = CACurrentMediaTime()
+                textDocumentProxy.deleteBackward()
             case 0x20..<0x7f:
                 if let scalar = Unicode.Scalar(UInt32(code)) { insert(String(Character(scalar))) }
             default: break
@@ -495,10 +892,24 @@ final class KeyboardViewController: UIInputViewController {
         refreshSnapshot()
     }
 
+    /// Commits multi-segment compositions cleanly by selecting the highlighted candidate
+    /// until Rime finishes composing, falling back to raw input if no candidate exists.
     private func commitHighlighted() {
-        guard isComposing, let first = snapshot.candidates.first(where: { $0.index == snapshot.highlighted })
-                ?? snapshot.candidates.first else { return }
-        selectCandidate(first.index)
+        var safety = 0
+        while isComposing && safety < 16 {
+            safety += 1
+            guard let target = snapshot.candidates.first(where: { $0.index == snapshot.highlighted })
+                    ?? snapshot.candidates.first else {
+                let raw = snapshot.input
+                engine.clear()
+                insert(raw)
+                refreshSnapshot()
+                return
+            }
+            let beforeInput = snapshot.input
+            selectCandidate(target.index)
+            if isComposing && snapshot.input == beforeInput { break }
+        }
     }
 
     private func selectCandidate(_ index: Int) {
@@ -507,10 +918,33 @@ final class KeyboardViewController: UIInputViewController {
         refreshSnapshot()
     }
 
+    private func deleteCandidate(_ index: Int) {
+        guard engine.isReady else { return }
+        if engine.deleteCandidate(index) {
+            feedback.selectionPulse()
+            refreshSnapshot()
+            toast("已删除自造词")
+        } else {
+            toast("系统词条无法删除")
+        }
+    }
+
+    private func loadMoreCandidates() {
+        guard isComposing, snapshot.hasMoreCandidates, engine.isReady else { return }
+        let batch = engine.loadMoreCandidates(from: snapshot.candidates.count, limit: 60)
+        guard !batch.items.isEmpty else {
+            snapshot.hasMoreCandidates = false
+            return
+        }
+        snapshot.candidates.append(contentsOf: batch.items)
+        snapshot.hasMoreCandidates = batch.hasMore
+        root?.update(snapshot: snapshot)
+    }
+
     private func sideListSelected(_ index: Int) {
         guard index < sideItems.count else { return }
         let item = sideItems[index]
-        if isComposing {
+        if isComposing, page == .letters {
             if let input = T9Pinyin.apply(item, to: snapshot.input) {
                 engine.setInput(input)
                 refreshSnapshot()

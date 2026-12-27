@@ -7,20 +7,27 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     var onCollapse: (() -> Void)?
     var onBackspace: (() -> Void)?
     var onReinput: (() -> Void)?
+    var onLoadMore: (() -> Void)?
+    var onDeleteCandidate: ((Int) -> Void)?
 
     private var style: KeyboardStyle
     private var candidates: [RimeCandidateItem] = []
     private var highlighted = 0
+    private var lastInput = ""
+    private var hasMoreCandidates = false
+    private var lastCollectionSize = CGSize.zero
+    private let backdrop = UIVisualEffectView(effect: nil)
     private let header = UIView()
     private let preeditLabel = UILabel()
-    private let collapseButton = UIButton(type: .system)
+    private let collapseButton = RoundToolButton()
+    private let headerLine = UIView()
     private let flow: LeftAlignedFlowLayout
     private let collection: UICollectionView
     private let sideColumn = UIStackView()
     private let backspaceButton = UIButton(type: .system)
     private let reinputButton = UIButton(type: .system)
 
-    var headerHeight: CGFloat = 50 { didSet { setNeedsLayout() } }
+    var headerHeight: CGFloat = 52 { didSet { setNeedsLayout() } }
     private let sideWidth: CGFloat = 58
     private let rowHeight: CGFloat = 50
 
@@ -35,11 +42,11 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
 
         preeditLabel.lineBreakMode = .byTruncatingHead
         header.addSubview(preeditLabel)
-        collapseButton.setImage(UIImage(systemName: "chevron.up",
-                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+        collapseButton.setSymbol("chevron.up")
         collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
         collapseButton.accessibilityLabel = "收起候选"
         header.addSubview(collapseButton)
+        header.addSubview(headerLine)
         addSubview(header)
 
         collection.backgroundColor = .clear
@@ -47,6 +54,9 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
         collection.delegate = self
         collection.alwaysBounceVertical = true
         collection.register(PanelCell.self, forCellWithReuseIdentifier: PanelCell.reuseID)
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.45
+        collection.addGestureRecognizer(longPress)
         addSubview(collection)
 
         let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
@@ -79,20 +89,29 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
 
     func update(snapshot: RimeSnapshot) {
         preeditLabel.text = snapshot.preedit
+        hasMoreCandidates = snapshot.hasMoreCandidates
+        let isAppend = snapshot.input == lastInput
+            && !candidates.isEmpty
+            && snapshot.candidates.count > candidates.count
+            && snapshot.candidates.prefix(candidates.count).elementsEqual(candidates)
+        lastInput = snapshot.input
         if snapshot.candidates != candidates || snapshot.highlighted != highlighted {
             let changed = snapshot.candidates != candidates
             candidates = snapshot.candidates
             highlighted = snapshot.highlighted
             collection.reloadData()
-            if changed { collection.setContentOffset(.zero, animated: false) }
+            if changed && !isAppend { collection.setContentOffset(.zero, animated: false) }
         }
     }
 
     private func applyStyle() {
-        backgroundColor = style.panelBackground
+        // Frosted: the keys and the app behind show through, softly.
+        backdrop.effect = UIBlurEffect(style: style.isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+        backgroundColor = style.panelBackground.withAlphaComponent(0.55)
         preeditLabel.font = style.preeditFont
         preeditLabel.textColor = style.secondaryText
-        collapseButton.tintColor = style.keyText
+        collapseButton.apply(style: style)
+        headerLine.backgroundColor = style.separator
         for b in [backspaceButton, reinputButton] {
             b.backgroundColor = style.functionKey
             b.tintColor = style.keyText
@@ -104,13 +123,22 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
+        if backdrop.superview == nil { insertSubview(backdrop, at: 0) }
+        backdrop.frame = b
         header.frame = CGRect(x: 0, y: 0, width: b.width, height: headerHeight)
-        preeditLabel.frame = CGRect(x: 10, y: 0, width: b.width - 64, height: headerHeight)
-        collapseButton.frame = CGRect(x: b.width - 44, y: 0, width: 44, height: headerHeight)
-        collection.frame = CGRect(x: 0, y: headerHeight, width: b.width - sideWidth, height: b.height - headerHeight)
+        let size = CandidateBar.toolSize
+        collapseButton.frame = CGRect(x: b.width - 12 - size, y: (headerHeight - size) / 2, width: size, height: size)
+        preeditLabel.frame = CGRect(x: 14, y: 0, width: max(0, collapseButton.frame.minX - 24), height: headerHeight)
+        let hair = 1 / max(traitCollection.displayScale, 1)
+        headerLine.frame = CGRect(x: 0, y: headerHeight - hair, width: b.width, height: hair)
+        let newCollectionFrame = CGRect(x: 0, y: headerHeight, width: max(0, b.width - sideWidth), height: max(0, b.height - headerHeight))
+        collection.frame = newCollectionFrame
         sideColumn.frame = CGRect(x: b.width - sideWidth + 6, y: headerHeight + 6,
-                                  width: sideWidth - 12, height: min(2 * 48 + 8, b.height - headerHeight - 12))
-        flow.invalidateLayout()
+                                  width: sideWidth - 12, height: max(0, min(2 * 48 + 8, b.height - headerHeight - 12)))
+        if newCollectionFrame.size != lastCollectionSize {
+            lastCollectionSize = newCollectionFrame.size
+            flow.invalidateLayout()
+        }
     }
 
     private var unit: CGFloat { max(1, collection.bounds.width / 4) }
@@ -128,6 +156,12 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
         return cell
     }
 
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if hasMoreCandidates && indexPath.item >= candidates.count - 12 {
+            onLoadMore?()
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let text = candidates[indexPath.item].text as NSString
         let w = ceil(text.size(withAttributes: [.font: style.candidateFont]).width) + 24
@@ -138,6 +172,13 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < candidates.count else { return }
         onSelect?(candidates[indexPath.item].index)
+    }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let p = gesture.location(in: collection)
+        guard let indexPath = collection.indexPathForItem(at: p), indexPath.item < candidates.count else { return }
+        onDeleteCandidate?(candidates[indexPath.item].index)
     }
 
     @objc private func collapseTapped() { onCollapse?() }
@@ -171,7 +212,7 @@ final class PanelCell: UICollectionViewCell {
         self.style = style
         label.text = text
         label.font = style.candidateFont
-        label.textColor = highlighted ? style.accent : style.keyText
+        label.textColor = highlighted ? style.accentText : style.keyText
         right.backgroundColor = style.separator
         bottom.backgroundColor = style.separator
         accessibilityLabel = text

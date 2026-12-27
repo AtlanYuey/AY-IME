@@ -1,4 +1,4 @@
-﻿; 月影输入法 (AY-IME) for Windows — Inno Setup 6 script.
+; 月影输入法 (AY-IME) for Windows — Inno Setup 6 script.
 ;
 ; Build: ISCC /DAppVersion=0.1.0 /DStage=<path to staged files> AYIME.iss
 ; The stage folder is produced by .github/workflows/windows.yml.
@@ -54,10 +54,10 @@ VersionInfoDescription={#AppName} 安装程序
 Name: "zh"; MessagesFile: "ChineseSimplified.isl"
 
 [Files]
-Source: "{#Stage}\AYIMEServer.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\*.dll"; Excludes: "AYIME.*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\AYIMEServer.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#Stage}\*.dll"; Excludes: "AYIME.*.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "{#Stage}\ayime.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\AYIMESettings.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#Stage}\AYIMESettings.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist restartreplace uninsrestartdelete
 Source: "{#Stage}\settings\*"; DestDir: "{app}\settings"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#Stage}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
@@ -65,9 +65,9 @@ Source: "{#Stage}\legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion
 
 ; Text service. x86 everywhere (32-bit apps); x64, or on Windows on ARM one ARM64X DLL
 ; that both native ARM64 apps and emulated x64 apps load.
-Source: "{#Stage}\AYIME.x86.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 32bit noregerror restartreplace uninsrestartdelete
-Source: "{#Stage}\AYIME.x64.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit noregerror restartreplace uninsrestartdelete; Check: IsX64Machine
-Source: "{#Stage}\AYIME.arm64x.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit noregerror restartreplace uninsrestartdelete; Check: IsArm64Machine
+Source: "{#Stage}\AYIME.x86.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 32bit restartreplace uninsrestartdelete
+Source: "{#Stage}\AYIME.x64.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit restartreplace uninsrestartdelete; Check: IsX64Machine
+Source: "{#Stage}\AYIME.arm64x.dll"; DestDir: "{#TsfDir}"; Flags: ignoreversion regserver 64bit restartreplace uninsrestartdelete; Check: IsArm64Machine
 
 [Registry]
 Root: HKLM; Subkey: "Software\AY-IME"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekey
@@ -79,15 +79,16 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Name: "{autoprograms}\月影输入法 设置"; Filename: "{app}\AYIMESettings.exe"; IconFilename: "{app}\ayime.ico"; Check: HasSettingsApp
 
 [Run]
-; LAN sync (off until the user turns it on): allowed on private networks, blocked on public ones.
+; LAN sync (off until the user turns it on): allowed on private/domain networks, blocked on public ones.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AY-IME LAN sync"""; Flags: runhidden; StatusMsg: "正在设置局域网同步…"
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=allow program=""{app}\AYIMEServer.exe"" protocol=TCP profile=private enable=yes"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=allow program=""{app}\AYIMEServer.exe"" protocol=TCP profile=private,domain enable=yes"; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AY-IME LAN sync"" dir=in action=block program=""{app}\AYIMEServer.exe"" protocol=TCP profile=public enable=yes"; Flags: runhidden
 Filename: "{app}\AYIMEServer.exe"; Flags: nowait runasoriginaluser; StatusMsg: "正在启动月影输入法…"
 Filename: "{app}\AYIMESettings.exe"; Description: "打开月影输入法设置"; Flags: nowait postinstall runasoriginaluser skipifsilent skipifdoesntexist
 Filename: "ms-settings:regionlanguage"; Description: "打开「语言和区域」以添加输入法"; Flags: shellexec nowait postinstall runasoriginaluser skipifsilent unchecked
 
 [UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM AYIMESettings.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopSettings"
 Filename: "{app}\AYIMEServer.exe"; Parameters: "/quit"; Flags: runhidden waituntilterminated; RunOnceId: "StopServer"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AY-IME LAN sync"""; Flags: runhidden; RunOnceId: "FirewallRule"
 
@@ -118,6 +119,7 @@ var
   Code: Integer;
   Exe: String;
 begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM AYIMESettings.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exe := ExpandConstant('{app}\AYIMEServer.exe');
   if FileExists(Exe) then
     Exec(Exe, '/quit', '', SW_HIDE, ewWaitUntilTerminated, Code);

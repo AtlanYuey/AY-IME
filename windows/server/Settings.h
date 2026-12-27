@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 
 namespace ayime {
@@ -14,14 +15,15 @@ struct Settings {
     std::string fontFamily = "system";   // system = HarmonyOS Sans
     double fontSize = 16;                // windows.fontSize: candidate size in DIPs (px at 100%)
     int fontWeight = 400;
-    int candidateCount = 6;
-    bool showPinyin = true;
+    int candidateCount = 9;              // windows.candidateCount: page size, 3…9
+    bool showPinyin = false;             // windows.showPinyin: pinyin row inside the candidate window
     std::string accent = "system";
     // input
     bool fuzzy_zh_z = false, fuzzy_ch_c = false, fuzzy_sh_s = false;
     bool fuzzy_n_l = false, fuzzy_f_h = false, fuzzy_r_l = false;
     bool fuzzy_an_ang = false, fuzzy_en_eng = false, fuzzy_in_ing = false;
     bool spaceSelectsFirst = true;
+    bool traditional = false;
     // hot words
     bool hotwordsAutoUpdate = true;
     // LAN sync (docs/SYNC.md)
@@ -30,14 +32,16 @@ struct Settings {
     bool syncDictionary = true;
     // windows
     std::string candidateLayout = "horizontal";  // horizontal | vertical
-    int cornerRadius = 10;
+    int cornerRadius = 14;
     std::string toggleKey = "shift";             // shift | ctrl | none
     bool pageMinusEqual = true;
     bool pageCommaPeriod = true;
     std::string selectKeys = "none";             // none | semicolon_quote
+    bool grammarModel = true;                    // download the 万象 grammar model (~390 MB)
 
     static std::filesystem::path Directory();     // %APPDATA%\AY-IME
     static std::filesystem::path FilePath();
+    static std::optional<Settings> TryLoad();
     static Settings Load();
     void Save() const;
     Settings Sanitized() const;

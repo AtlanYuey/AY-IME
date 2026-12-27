@@ -33,6 +33,7 @@ enum class Command : uint32_t {
     SetAsciiMode,       // arg0 = 0 / 1
     OpenSettings,       // asks the server to open the settings app (works from sandboxed apps)
     Deploy,             // redeploy (language-bar menu)
+    ToggleTraditional,  // toggles simplified / traditional output
 };
 
 #pragma pack(push, 4)
@@ -50,6 +51,7 @@ enum ResponseFlags : uint32_t {
     kComposing = 1u << 1,   // a composition is in progress
     kAsciiMode = 1u << 2,   // English mode
     kHasCommit = 1u << 3,
+    kTraditional = 1u << 4, // Traditional Chinese output
     kError = 1u << 31,
 };
 
@@ -70,34 +72,52 @@ struct Response {
     std::wstring commit;
     std::wstring preedit;
 
-    bool eaten() const { return flags & kEaten; }
-    bool composing() const { return flags & kComposing; }
-    bool asciiMode() const { return flags & kAsciiMode; }
+    bool eaten() const { return (flags & kEaten) != 0; }
+    bool composing() const { return (flags & kComposing) != 0; }
+    bool asciiMode() const { return (flags & kAsciiMode) != 0; }
+    bool traditional() const { return (flags & kTraditional) != 0; }
 };
 
+inline size_t SafeTruncateUtf16(const std::wstring& s, size_t maxUnits) {
+    if (s.size() <= maxUnits) return s.size();
+    size_t len = maxUnits;
+    if (len > 0 && s[len - 1] >= 0xD800 && s[len - 1] <= 0xDBFF) --len;
+    return len;
+}
+
 inline std::vector<uint8_t> Encode(const Response& r) {
+    constexpr size_t kMaxChars = (kMaxMessage - sizeof(ResponseHeader)) / sizeof(wchar_t);
+    const size_t commitLen = SafeTruncateUtf16(r.commit, kMaxChars);
+    const size_t preeditLen = SafeTruncateUtf16(r.preedit, kMaxChars - commitLen);
+
     ResponseHeader h;
-    h.flags = r.flags | (r.commit.empty() ? 0u : kHasCommit);
+    h.flags = r.flags | (commitLen == 0 ? 0u : kHasCommit);
     h.session = r.session;
-    h.caret = r.caret;
-    h.commitLength = static_cast<uint32_t>(r.commit.size());
-    h.preeditLength = static_cast<uint32_t>(r.preedit.size());
-    const size_t total = sizeof(h) + (r.commit.size() + r.preedit.size()) * sizeof(wchar_t);
+    h.caret = r.caret <= preeditLen ? r.caret : static_cast<uint32_t>(preeditLen);
+    h.commitLength = static_cast<uint32_t>(commitLen);
+    h.preeditLength = static_cast<uint32_t>(preeditLen);
+    const size_t total = sizeof(h) + (commitLen + preeditLen) * sizeof(wchar_t);
     h.size = static_cast<uint32_t>(total);
     std::vector<uint8_t> out(total);
     std::memcpy(out.data(), &h, sizeof(h));
-    std::memcpy(out.data() + sizeof(h), r.commit.data(), r.commit.size() * sizeof(wchar_t));
-    std::memcpy(out.data() + sizeof(h) + r.commit.size() * sizeof(wchar_t), r.preedit.data(),
-                r.preedit.size() * sizeof(wchar_t));
+    if (commitLen) std::memcpy(out.data() + sizeof(h), r.commit.data(), commitLen * sizeof(wchar_t));
+    if (preeditLen) {
+        std::memcpy(out.data() + sizeof(h) + commitLen * sizeof(wchar_t), r.preedit.data(),
+                    preeditLen * sizeof(wchar_t));
+    }
     return out;
 }
 
 inline bool Decode(const uint8_t* data, size_t size, Response& r) {
-    if (size < sizeof(ResponseHeader)) return false;
+    if (!data || size < sizeof(ResponseHeader) || size > kMaxMessage) return false;
     ResponseHeader h;
     std::memcpy(&h, data, sizeof(h));
-    const size_t needed = sizeof(h) + (size_t(h.commitLength) + h.preeditLength) * sizeof(wchar_t);
-    if (h.size != size || needed != size) return false;
+    if (h.size != size) return false;
+    const uint64_t totalChars = uint64_t(h.commitLength) + uint64_t(h.preeditLength);
+    const uint64_t maxChars = (size - sizeof(h)) / sizeof(wchar_t);
+    if (totalChars > maxChars) return false;
+    if (sizeof(h) + totalChars * sizeof(wchar_t) != size) return false;
+    if (h.caret > h.preeditLength) return false;
     r.flags = h.flags;
     r.session = h.session;
     r.caret = h.caret;
@@ -119,7 +139,7 @@ constexpr uint32_t Caps_Lock = 0xffe5, Alt_L = 0xffe9, Alt_R = 0xffea;
 constexpr uint32_t Space = 0x20;
 
 constexpr uint32_t ShiftMask = 1u << 0, LockMask = 1u << 1, ControlMask = 1u << 2;
-constexpr uint32_t AltMask = 1u << 3, ReleaseMask = 1u << 30;
+constexpr uint32_t AltMask = 1u << 3, SuperMask = 1u << 26, ReleaseMask = 1u << 30;
 }  // namespace key
 
 }  // namespace ayime::proto

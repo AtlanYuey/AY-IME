@@ -49,7 +49,7 @@ public:
     STDMETHODIMP OnTestKeyUp(ITfContext* ctx, WPARAM wp, LPARAM lp, BOOL* eaten) override;
     STDMETHODIMP OnKeyUp(ITfContext* ctx, WPARAM wp, LPARAM lp, BOOL* eaten) override;
     STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override {
-        *eaten = FALSE;
+        if (eaten) *eaten = FALSE;
         return S_OK;
     }
 
@@ -68,6 +68,7 @@ public:
 
     // Language bar
     void ToggleAsciiMode();
+    void ToggleTraditional();
     void OpenSettings();
     void Redeploy();
 
@@ -86,8 +87,7 @@ private:
         bool ok = false;     // the server answered
         bool up = false;
         WPARAM vk = 0;
-        LPARAM lp = 0;
-        LONG time = 0;       // GetMessageTime(): tells two presses of the same key apart
+        ULONGLONG at = 0;    // GetTickCount64() when the key was first seen
         bool eaten = false;
         proto::Response response;
     };
@@ -103,6 +103,7 @@ private:
     void FocusIn();
     void FocusOut();
     void SetAscii(bool ascii);
+    void SetTraditional(bool traditional);
 
     void CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstring& text);
     void ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstring& preedit, uint32_t caret);
@@ -126,6 +127,7 @@ private:
     DWORD openCloseCookie_ = TF_INVALID_COOKIE;
     DWORD conversionCookie_ = TF_INVALID_COOKIE;
     bool keySinkAdvised_ = false;
+    bool secureMode_ = false;
 
     ComPtr<ITfComposition> composition_;
     ComPtr<ITfContext> compositionContext_;
@@ -138,9 +140,13 @@ private:
     UINT refreshMessage_ = 0;
 
     PipeClient pipe_;
+    uint64_t focusedGeneration_ = 0;
+    bool focused_ = false;
     PendingKey pending_;
+    bool modTapDirty_ = false;   // a non-modifier or second modifier was pressed during Shift/Ctrl hold
     bool composing_ = false;
     bool ascii_ = false;
+    bool traditional_ = false;
     bool updatingConversion_ = false;   // ignore our own compartment writes
 };
 

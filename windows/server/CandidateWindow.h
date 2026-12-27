@@ -14,9 +14,11 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "Backdrop.h"
 #include "RimeHost.h"
 #include "Settings.h"
 
@@ -31,6 +33,7 @@ public:
                 const std::filesystem::path& userFontsDir);
     void Destroy();
     void ApplySettings(const Settings& settings);
+    void ReloadFonts();
     // Shows `state` near `caret` (screen pixels); hides when there is nothing to show.
     void Update(const CandidateState& state, const RECT& caret);
     // Briefly shows "中" / "英" near the caret after switching modes.
@@ -47,6 +50,10 @@ private:
         D2D1_POINT_2F labelAt{}, textAt{}, commentAt{};
     };
 
+    static constexpr int kHitNone = -1;
+    static constexpr int kHitPrev = -2;
+    static constexpr int kHitNext = -3;
+
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
 
@@ -56,9 +63,11 @@ private:
     void LoadFonts();
     void ReadSystemColors();
     void Layout();
-    void Render();
+    void Render(bool allowRetry = true);
     void Place(const RECT& caret);
     int HitTest(POINT client) const;
+    bool InCard(POINT client) const;
+    void RefreshHover();
     float Scale() const { return dpi_ / 96.0f; }
     ComPtr<IDWriteTextFormat> MakeFormat(float size, int weight);
 
@@ -77,6 +86,7 @@ private:
     ComPtr<IDCompositionTarget> target_;
     ComPtr<IDCompositionVisual> visual_;
     ComPtr<IDWriteFactory5> dwrite_;
+    std::unique_ptr<Backdrop> backdrop_;   // frosted glass (Windows 11); null: plain DirectComposition
     ComPtr<IDWriteFontCollection1> fonts_;
     UINT swapWidth_ = 0, swapHeight_ = 0;
 
@@ -91,12 +101,26 @@ private:
     std::vector<Item> items_;
     ComPtr<IDWriteTextLayout> preedit_;
     D2D1_POINT_2F preeditAt_{};
+    float preeditDividerY_ = -1.f;
+    size_t preeditDisplayCaret_ = 0;
+    bool hasPager_ = false;
+    D2D1_RECT_F prevRect_{}, nextRect_{};
+    float pagerDividerX_ = -1.f;
+    float pagerDividerY_ = -1.f;
     D2D1_SIZE_F card_{};
-    float margin_ = 18;  // room for the shadow around the card
-    int hover_ = -1;
+    float margin_ = 22;   // room for the shadow (3*stdDev + offsetY = 21 DIP) around the card
+    float cardRadius_ = 14;
+    float pillRadius_ = 6;
+    float textInset_ = 14;   // card edge to the first candidate's number
+    int hover_ = kHitNone;
+    int pressed_ = kHitNone;
+    int wheelAccum_ = 0;
+    int hwheelAccum_ = 0;
 
     // Colours
     bool dark_ = false;
+    bool highContrast_ = false;
+    bool translucent_ = false;   // backdrop available and transparency effects on
     D2D1_COLOR_F accent_{}, background_{}, border_{}, text_{}, secondary_{}, selectedText_{};
 
     // Highlight animation

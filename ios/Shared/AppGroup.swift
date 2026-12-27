@@ -45,11 +45,48 @@ enum AppGroup {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }
+
+    /// Keeps librime's glog folder bounded so old logs do not accumulate on device.
+    static func pruneLogs(maxFiles: Int = 20, maxTotalBytes: Int = 5 * 1024 * 1024) {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        guard let urls = try? fm.contentsOfDirectory(at: logsDir, includingPropertiesForKeys: keys) else { return }
+        let entries: [(url: URL, date: Date, size: Int)] = urls.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { return nil }
+            return (url, values.contentModificationDate ?? .distantPast, values.fileSize ?? 0)
+        }.sorted { $0.date > $1.date }
+        var total = 0
+        for (index, entry) in entries.enumerated() {
+            total += entry.size
+            if index >= maxFiles || total > maxTotalBytes {
+                try? fm.removeItem(at: entry.url)
+            }
+        }
+    }
+
+    /// Numeric dot-separated version comparison (e.g. "2026.10.1" > "2026.9.1").
+    static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {
+        if a == b { return .orderedSame }
+        let pa = a.split(separator: ".")
+        let pb = b.split(separator: ".")
+        let count = max(pa.count, pb.count)
+        for i in 0..<count {
+            let sa = i < pa.count ? pa[i] : "0"
+            let sb = i < pb.count ? pb[i] : "0"
+            if let na = Int(sa), let nb = Int(sb) {
+                if na != nb { return na < nb ? .orderedAscending : .orderedDescending }
+            } else if sa != sb {
+                return sa < sb ? .orderedAscending : .orderedDescending
+            }
+        }
+        return .orderedSame
+    }
 }
 
 /// Darwin notifications used to tell the other process that something changed.
-enum CrossProcessNotification: String {
+enum CrossProcessNotification: String, Hashable, Sendable {
     case settingsChanged = "com.atlanyuey.ayime.settings-changed"
+    case willDeploy = "com.atlanyuey.ayime.will-deploy"
     case deployed = "com.atlanyuey.ayime.deployed"
 
     func post() {
@@ -76,7 +113,7 @@ struct EngineState: Codable, Equatable, Sendable {
 
     func save() {
         if let data = try? JSONEncoder().encode(self) {
-            try? data.write(to: AppGroup.stateURL, options: .atomic)
+            try? data.write(to: AppGroup.stateURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 }
@@ -92,8 +129,14 @@ enum DarwinNotificationBridge {
     private final class Token: Sendable {
         static let shared = Token()
     }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var observed = Set<CrossProcessNotification>()
 
     static func observe(_ notification: CrossProcessNotification) {
+        lock.lock()
+        let inserted = observed.insert(notification).inserted
+        lock.unlock()
+        guard inserted else { return }
         let observer = Unmanaged.passUnretained(Token.shared).toOpaque()
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(), observer,

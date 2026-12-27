@@ -110,8 +110,11 @@ Bytes HmacSha256(const Bytes& key, const uint8_t* data, size_t size) {
 
 Bytes Hkdf(const Bytes& ikm, const Bytes& salt, std::string_view info, size_t length) {
     // Extract
-    const Bytes prk = HmacSha256(salt.empty() ? Bytes(32, 0) : salt, ikm.data(), ikm.size());
-    if (prk.empty() || length > 255 * 32) return {};
+    Bytes prk = HmacSha256(salt.empty() ? Bytes(32, 0) : salt, ikm.data(), ikm.size());
+    if (prk.empty() || length > 255 * 32) {
+        if (!prk.empty()) SecureZeroMemory(prk.data(), prk.size());
+        return {};
+    }
     // Expand
     Bytes okm, t;
     uint8_t counter = 1;
@@ -119,10 +122,19 @@ Bytes Hkdf(const Bytes& ikm, const Bytes& salt, std::string_view info, size_t le
         Bytes block = t;
         block.insert(block.end(), info.begin(), info.end());
         block.push_back(counter++);
-        t = HmacSha256(prk, block.data(), block.size());
-        if (t.empty()) return {};
+        Bytes next = HmacSha256(prk, block.data(), block.size());
+        if (!block.empty()) SecureZeroMemory(block.data(), block.size());
+        if (!t.empty()) SecureZeroMemory(t.data(), t.size());
+        t = std::move(next);
+        if (t.empty()) {
+            SecureZeroMemory(prk.data(), prk.size());
+            if (!okm.empty()) SecureZeroMemory(okm.data(), okm.size());
+            return {};
+        }
         okm.insert(okm.end(), t.begin(), t.end());
     }
+    SecureZeroMemory(prk.data(), prk.size());
+    if (!t.empty()) SecureZeroMemory(t.data(), t.size());
     okm.resize(length);
     return okm;
 }
@@ -167,9 +179,11 @@ std::string Base64(const uint8_t* data, size_t size, bool url) {
 
 bool FromBase64(std::string_view text, Bytes& out) {
     out.clear();
+    if (text.empty()) return true;
     out.reserve(text.size() / 4 * 3 + 3);
     uint32_t buffer = 0;
     int bits = 0;
+    size_t dataChars = 0;
     size_t padding = 0;
     for (char c : text) {
         if (c == '=') {
@@ -179,6 +193,7 @@ bool FromBase64(std::string_view text, Bytes& out) {
         if (padding) return false;   // data after padding
         const int v = DecodeChar(c);
         if (v < 0) return false;
+        ++dataChars;
         buffer = (buffer << 6) | uint32_t(v);
         bits += 6;
         if (bits >= 8) {
@@ -186,7 +201,12 @@ bool FromBase64(std::string_view text, Bytes& out) {
             out.push_back(uint8_t((buffer >> bits) & 0xff));
         }
     }
-    return padding <= 2 && bits < 6;
+    const size_t rem = dataChars % 4;
+    if (rem == 1) return false;
+    if (padding > 0 && (dataChars + padding) % 4 != 0) return false;
+    if (padding > 2) return false;
+    if (bits > 0 && (buffer & ((1u << bits) - 1u)) != 0) return false;  // non-zero trailing pad bits
+    return true;
 }
 
 std::string Hex(const Bytes& b) {
@@ -234,8 +254,8 @@ bool Unprotect(const Bytes& blob, Bytes& out) {
 
 bool Equal(const Bytes& a, const Bytes& b) {
     if (a.size() != b.size()) return false;
-    uint8_t diff = 0;
-    for (size_t i = 0; i < a.size(); ++i) diff |= uint8_t(a[i] ^ b[i]);
+    volatile uint8_t diff = 0;
+    for (size_t i = 0; i < a.size(); ++i) diff = uint8_t(diff | uint8_t(a[i] ^ b[i]));
     return diff == 0;
 }
 

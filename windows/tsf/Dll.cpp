@@ -76,15 +76,15 @@ HRESULT RegisterClsid() {
     const std::wstring key = L"Software\\Classes\\CLSID\\" + GuidString(kClsid);
     HKEY h = nullptr;
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, key.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &h, nullptr)) return SELFREG_E_CLASS;
-    RegSetValueExW(h, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(kDisplayName), sizeof(kDisplayName));
+    LSTATUS st = RegSetValueExW(h, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(kDisplayName), sizeof(kDisplayName));
     HKEY inproc = nullptr;
-    LSTATUS st = RegCreateKeyExW(h, L"InprocServer32", 0, nullptr, 0, KEY_WRITE, nullptr, &inproc, nullptr);
+    if (!st) st = RegCreateKeyExW(h, L"InprocServer32", 0, nullptr, 0, KEY_WRITE, nullptr, &inproc, nullptr);
     if (!st) {
         const std::wstring path = ModulePath();
-        RegSetValueExW(inproc, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(path.c_str()),
-                       DWORD((path.size() + 1) * sizeof(wchar_t)));
+        st = RegSetValueExW(inproc, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(path.c_str()),
+                            DWORD((path.size() + 1) * sizeof(wchar_t)));
         constexpr wchar_t model[] = L"Apartment";
-        RegSetValueExW(inproc, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(model), sizeof(model));
+        if (!st) st = RegSetValueExW(inproc, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(model), sizeof(model));
         RegCloseKey(inproc);
     }
     RegCloseKey(h);
@@ -132,8 +132,7 @@ const wchar_t* ModuleDirectory() { return g_moduleDir; }
 
 using namespace ayime::tsf;
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
-    if (reason == DLL_PROCESS_DETACH && !reserved) UnregisterRefreshClass();  // FreeLibrary, not exit
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = instance;
         DisableThreadLibraryCalls(instance);
@@ -153,6 +152,7 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv) {
 STDAPI DllCanUnloadNow() { return DllRefCount() == 0 ? S_OK : S_FALSE; }
 
 STDAPI DllRegisterServer() {
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     HRESULT hr = RegisterClsid();
     if (SUCCEEDED(hr)) hr = RegisterProfile();
     if (SUCCEEDED(hr)) hr = RegisterCategories(true);
@@ -161,12 +161,15 @@ STDAPI DllRegisterServer() {
         UnregisterProfile();
         UnregisterClsid();
     }
+    if (SUCCEEDED(coHr)) CoUninitialize();
     return hr;
 }
 
 STDAPI DllUnregisterServer() {
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     RegisterCategories(false);
     UnregisterProfile();
     UnregisterClsid();
+    if (SUCCEEDED(coHr)) CoUninitialize();
     return S_OK;
 }

@@ -70,6 +70,7 @@ private:
     void KickMaintenance();
     void MaintenanceWorker();
     void DeployOnce(bool force);
+    void WarmUp();
     void SyncOnce();
 
     // SyncHost

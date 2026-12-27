@@ -77,6 +77,15 @@ bool RimeHost::SyncUserData() {
     return true;
 }
 
+void RimeHost::WarmUp() {
+    if (!started_) return;
+    const RimeSessionId s = api_->create_session();   // closed by finalize / sync_user_data
+    if (!s) return;
+    api_->process_key(s, 'n', 0);
+    api_->process_key(s, 'i', 0);
+    api_->clear_composition(s);
+}
+
 RimeSessionId RimeHost::CreateSession() {
     if (!started_) return 0;
     RimeSessionId s = api_->create_session();

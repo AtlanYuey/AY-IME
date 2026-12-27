@@ -49,6 +49,11 @@ public:
     bool SyncUserData();
     bool IsStarted() const { return started_; }
 
+    // Opens a session that is never used and loads the dictionaries. librime unloads them with
+    // the last session, and loading again on the first key of an app can take longer than the
+    // text service waits, so that key would come out as English.
+    void WarmUp();
+
     RimeSessionId CreateSession();
     void DestroySession(RimeSessionId s);
     bool EnsureSession(RimeSessionId& s);

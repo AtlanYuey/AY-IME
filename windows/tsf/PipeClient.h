@@ -35,6 +35,8 @@ private:
     HANDLE event_ = nullptr;
     std::wstring name_;
     ULONGLONG lastFailure_ = 0;
+    bool firstCall_ = false;   // nothing answered on this connection yet
+    bool timedOut_ = false;    // the last call got no answer in time
     uint64_t generation_ = 0;
     uint8_t buffer_[proto::kMaxMessage];
 };

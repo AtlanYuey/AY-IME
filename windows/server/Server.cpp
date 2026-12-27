@@ -346,7 +346,11 @@ void Server::ServeClient(HANDLE pipe) {
             break;
         proto::Request req;
         std::memcpy(&req, buffer.data(), sizeof(req));
+        const ULONGLONG received = GetTickCount64();
         proto::Response resp = Handle(req, client);
+        if (const ULONGLONG ms = GetTickCount64() - received; ms > 150)
+            log::Write("slow answer: request " + std::to_string(uint32_t(req.command)) + " took " +
+                       std::to_string(ms) + " ms");
         auto bytes = proto::Encode(resp);
         DWORD written = 0;
         if (!PipeWriteOverlapped(pipe, bytes.data(), DWORD(bytes.size()), written, ioEvent, shutdownEvent_)) break;
@@ -718,6 +722,13 @@ void Server::MaintenanceWorker() {
     }
 }
 
+// Only while ready_ is false: no pipe worker touches librime then.
+void Server::WarmUp() {
+    const ULONGLONG started = GetTickCount64();
+    rime_.WarmUp();
+    log::Write("warm-up: " + std::to_string(GetTickCount64() - started) + " ms");
+}
+
 void Server::DeployOnce(bool force) {
     // For background deploys, let the user finish the current word (up to 5 s).
     if (!force) {
@@ -780,6 +791,7 @@ void Server::DeployOnce(bool force) {
                std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
                                    std::chrono::steady_clock::now() - started).count()) + " s");
     if (ok && running_) {
+        WarmUp();
         state = EngineState::Load();
         state.dataVersion = bundledDataVersion_;
         state.deployedConfigHash = hash;
@@ -861,6 +873,7 @@ void Server::SyncOnce() {
         syncingNow_ = true;
         ok = rime_.SyncUserData();
         syncingNow_ = false;
+        if (running_) WarmUp();
         std::lock_guard lock(mutex_);
         if (running_) ready_ = true;
     }

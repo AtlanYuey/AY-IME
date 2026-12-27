@@ -8,6 +8,7 @@
 namespace ayime::tsf {
 namespace {
 constexpr DWORD kCallTimeoutMs = 400;
+constexpr DWORD kFirstCallTimeoutMs = 1000;   // the server opens a Rime session; only waited for once
 constexpr ULONGLONG kRetryAfterMs = 1000;   // don't hammer a missing server on every key
 constexpr ULONGLONG kLaunchEveryMs = 10000;
 std::atomic<ULONGLONG> g_lastLaunch{0};
@@ -120,6 +121,7 @@ bool PipeClient::Connect() {
         return false;
     }
     lastFailure_ = 0;
+    firstCall_ = true;
     ++generation_;
     return true;
 }
@@ -145,7 +147,9 @@ bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t ar
         DWORD read = 0;
         BOOL ok = TransactNamedPipe(pipe_, &req, sizeof(req), buffer_, sizeof(buffer_), &read, &ov);
         if (!ok && GetLastError() == ERROR_IO_PENDING) {
-            if (WaitForSingleObject(event_, kCallTimeoutMs) != WAIT_OBJECT_0) {
+            const DWORD patience = firstCall_ && !timedOut_ ? kFirstCallTimeoutMs : kCallTimeoutMs;
+            if (WaitForSingleObject(event_, patience) != WAIT_OBJECT_0) {
+                timedOut_ = true;
                 CancelIoEx(pipe_, &ov);
                 GetOverlappedResult(pipe_, &ov, &read, TRUE);
                 Close();
@@ -155,6 +159,7 @@ bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t ar
             ok = GetOverlappedResult(pipe_, &ov, &read, FALSE);
         }
         if (ok) {
+            firstCall_ = timedOut_ = false;
             if (proto::Decode(buffer_, read, resp)) return true;
             // Malformed payload is not a transport disconnect: don't replay the keystroke.
             Close();

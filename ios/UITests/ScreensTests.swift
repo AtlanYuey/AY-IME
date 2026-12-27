@@ -60,6 +60,40 @@ final class ScreensTests: XCTestCase {
         save("deployed")
     }
 
+    func testAiPages() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launch()
+        pause(2)
+        let row = app.staticTexts["AI 翻译"].firstMatch
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        pause(2)
+        save("ai")
+        app.swipeUp()
+        pause(1)
+        save("ai-services")
+        let add = app.buttons["添加服务"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 3), "no add button")
+        add.tap()
+        pause(2)
+        save("ai-providers")
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("kimi")
+        pause(1)
+        save("ai-search")
+        app.staticTexts["月之暗面 · Kimi"].firstMatch.tap()
+        pause(1)
+        save("ai-edit")
+        let test = app.buttons["保存并测试"].firstMatch
+        for _ in 0..<3 where !test.isHittable { app.swipeUp() }
+        test.tap()
+        pause(1)
+        XCTAssertTrue(app.staticTexts["请填写 API Key"].exists, "saved without a key")
+        save("ai-edit-no-key")
+    }
+
     func testKeyboard() throws {
         continueAfterFailure = true
         let app = XCUIApplication()

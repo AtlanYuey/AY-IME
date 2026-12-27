@@ -10,6 +10,7 @@ final class KeyboardViewController: UIInputViewController {
     private var root: KeyboardRootView?
     private let engine = KeyboardEngine()
     private let sync = KeyboardSync()
+    private let translator = KeyboardTranslator()
     private let feedback = KeyFeedback()
     private var heightConstraint: NSLayoutConstraint?
 
@@ -33,6 +34,7 @@ final class KeyboardViewController: UIInputViewController {
     private var hasAccess = false
     /// Text removed by the last swipe-up on delete, for swipe-down to restore.
     private var clearedText = ""
+    private var clearedDraft = false
     /// Characters deleted by the delete key since it was pressed (part of a later clear).
     private var deletedThisPress = ""
 
@@ -40,6 +42,16 @@ final class KeyboardViewController: UIInputViewController {
     private var isT9: Bool { layoutKind == .t9 && chinese && !isSecureField && page == .letters }
     private var schemaID: String { layoutKind == .t9 ? "wanxiang_t9" : "wanxiang" }
     private var isComposing: Bool { snapshot.isComposing }
+    /// Translation is for ordinary text: never for passwords, numbers, addresses or links.
+    private var fieldAllowsTranslation: Bool {
+        guard !isSecureField else { return false }
+        switch textDocumentProxy.keyboardType ?? .default {
+        case .numberPad, .decimalPad, .phonePad, .asciiCapableNumberPad, .emailAddress, .URL: return false
+        default: return true
+        }
+    }
+    private var isTranslating: Bool { translator.isOn && fieldAllowsTranslation }
+    private var hasDraft: Bool { isTranslating && translator.hasDraft }
 
     // MARK: lifecycle
 
@@ -79,8 +91,14 @@ final class KeyboardViewController: UIInputViewController {
             return await self.mergeDictionaryWhenIdle()
         }
 
+        translator.onChange = { [weak self] in self?.translatorChanged() }
+        translator.onCommit = { [weak self] text in self?.insertIntoDocument(text) }
+
         DarwinNotificationBridge.observe(.settingsChanged)
         DarwinNotificationBridge.observe(.deployed)
+        DarwinNotificationBridge.observe(.aiChanged)
+        NotificationCenter.default.addObserver(self, selector: #selector(aiDidChange),
+                                               name: CrossProcessNotification.aiChanged.name, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange),
                                                name: CrossProcessNotification.settingsChanged.name, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dataDidDeploy),
@@ -105,6 +123,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         feedback.configure(settings.keyboard, fullAccess: hasFullAccess)
         applyFieldTraits(force: true)
+        if translator.isOn { translator.reload() }
+        translatorChanged()
         updateHeight()
         updateAutoShift()
         refreshLayout()
@@ -117,6 +137,8 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         root?.keys.cancelAllTouches()
         sync.cancel()
+        translator.stopWaiting()
+        root?.setChoosing(false, animated: false)
         pendingKeys.removeAll()
         if isComposing {
             engine.clear()
@@ -147,11 +169,15 @@ final class KeyboardViewController: UIInputViewController {
         super.textDidChange(textInput)
         // The text changed under the user (another field, a sent message): drop the input. Slow
         // apps report our own edits late, so never while typing or it would lose letters.
-        if isComposing, CACurrentMediaTime() - max(lastSelfEditTime, lastKeyTime) > 1 {
-            engine.clear()
-            refreshSnapshot()
+        if CACurrentMediaTime() - max(lastSelfEditTime, lastKeyTime) > 1 {
+            translator.stopWaiting()
+            if isComposing {
+                engine.clear()
+                refreshSnapshot()
+            }
         }
         applyFieldTraits(force: false)
+        if let root, root.isTranslating != isTranslating { translatorChanged() }
         updateAutoShift()
         refreshLayout()
     }
@@ -196,12 +222,35 @@ final class KeyboardViewController: UIInputViewController {
             switch item {
             case .toggleLayout: self.toggleLayout()
             case .traditional: self.toggleTraditional()
+            case .translate: self.toggleTranslate()
             case .dismiss: self.dismissKeyboard()
             case .clipboard: self.toggleClipboard()
             case .edit: self.toggleEditing()
             case .suggestion: self.pasteSuggestion()
             case .dismissSuggestion: self.sync.dismissSuggestion()
             }
+        }
+        root.strip.onAction = { [weak self] action in
+            guard let self else { return }
+            self.feedback.keyDown(KeyModel(action: .none))
+            switch action {
+            case .choose: self.toggleTranslateChoices()
+            case .insert:
+                if self.isComposing { self.commitHighlighted() }
+                self.translator.commit()
+            case .insertOriginal:
+                if self.isComposing { self.commitHighlighted() }
+                self.translator.commitOriginal()
+            case .retry: self.translator.retry()
+            }
+        }
+        root.choices.onLanguage = { [weak self] id in
+            self?.translator.use(language: id)
+            self?.root?.setChoosing(false, animated: true)
+        }
+        root.choices.onService = { [weak self] id in
+            self?.translator.use(service: id)
+            self?.updateTranslateChoices()
         }
         root.edit.onFeedback = { [weak self] in self?.feedback.keyDown(KeyModel(action: .none)) }
         root.edit.onCommand = { [weak self] command in self?.edit(command) }
@@ -304,6 +353,10 @@ final class KeyboardViewController: UIInputViewController {
             c.returnTitle = "确认"
             c.returnAccented = false
             c.returnEnabled = true
+        } else if hasDraft {
+            if case .failed = translator.state { c.returnTitle = "原文" } else { c.returnTitle = "译文" }
+            c.returnAccented = true
+            c.returnEnabled = true
         } else {
             let r = ReturnKeyTitle.title(for: textDocumentProxy.returnKeyType ?? .default, chinese: c.chinese)
             c.returnTitle = r.title
@@ -324,7 +377,7 @@ final class KeyboardViewController: UIInputViewController {
         root.keys.calloutsEnabled = settings.keyboard.keyPopup
         root.keys.cursorDragEnabled = true
         root.bar.toolbarAlignment = settings.keyboard.toolbarAlignment
-        root.bar.setToolbar(t9: layoutKind == .t9, traditional: settings.input.traditional,
+        root.bar.setToolbar(t9: layoutKind == .t9, traditional: settings.input.traditional, translating: isTranslating,
                             editing: root.isEditing, clipboardOpen: root.isClipboardOpen,
                             message: bannerMessage(), suggestion: sync.suggestion?.text)
         refreshSideList()
@@ -426,6 +479,68 @@ final class KeyboardViewController: UIInputViewController {
         root.clipboard.update(local: hasAccess ? LocalClipboard.load() : [], fullAccess: hasAccess)
         root.clipboard.setComputer(available: sync.isPaired && settings.sync.clipboard)
         root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
+    }
+
+    // MARK: AI translation
+
+    @objc private func aiDidChange() {
+        guard hasAccess, translator.isOn else { return }
+        translator.reload()
+    }
+
+    private func toggleTranslate() {
+        if translator.isOn {
+            if isComposing { commitHighlighted() }
+            insertIntoDocument(translator.turnOff())
+            return
+        }
+        guard hasFullAccess else { toast("需要开启「完全访问」"); return }
+        guard fieldAllowsTranslation else { toast("这个输入框不翻译"); return }
+        translator.reload()
+        guard translator.canTranslate else { toast("请先在 App 的「AI 翻译」里添加服务"); return }
+        translator.turnOn()
+    }
+
+    private func toggleTranslateChoices() {
+        guard let root else { return }
+        if isComposing { commitHighlighted() }
+        updateTranslateChoices()
+        root.setChoosing(!root.isChoosing, animated: true)
+    }
+
+    private func updateTranslateChoices() {
+        let data = translator.data
+        var services = data.visible.map { TranslateChoices.Item(id: $0.id, title: $0.name, selected: $0.id == data.activeID) }
+        if data.account {
+            services.append(.init(id: AiData.chatGPT, title: "ChatGPT", selected: data.activeID == AiData.chatGPT))
+        }
+        root?.choices.update(services: services, languages: AiCatalog.shared.languages.map {
+            .init(id: $0.id, title: $0.name, selected: $0.id == data.prefs.target)
+        })
+    }
+
+    private func translatorChanged() {
+        guard let root else { return }
+        var content = TranslateContent()
+        content.language = translator.languageName
+        content.source = translator.draft
+        content.translation = translator.translation
+        content.sending = translator.isWaitingToCommit
+        switch translator.state {
+        case _ where !translator.hasDraft: content.phase = .empty
+        case .idle: content.phase = .typing
+        case .translating: content.phase = .translating
+        case .ready: content.phase = .ready
+        case .failed(let message):
+            content.phase = .failed
+            content.translation = message
+        }
+        root.strip.update(content: content)
+        if root.isTranslating != isTranslating {
+            root.setTranslating(isTranslating, animated: true)
+            updateHeight()
+        }
+        refreshLayout()
     }
 
     // MARK: 繁简
@@ -537,12 +652,12 @@ final class KeyboardViewController: UIInputViewController {
         case .paste:
             guard hasFullAccess else { toast("需要开启「完全访问」"); return }
             guard let text = UIPasteboard.general.string, !text.isEmpty else { toast("剪贴板是空的"); return }
-            insert(text)
+            insertIntoDocument(text)
         case .delete:
             lastSelfEditTime = CACurrentMediaTime()
             proxy.deleteBackward()
         case .newline:
-            insert("\n")
+            insertIntoDocument("\n")
         case .close:
             root?.setEditing(false, animated: true)
             refreshLayout()
@@ -625,6 +740,8 @@ final class KeyboardViewController: UIInputViewController {
                 pendingKeys.removeLast()
             } else if isComposing {
                 sendToRime(RimeKey.backSpace)
+            } else if hasDraft {
+                translator.deleteBackward()
             } else {
                 if let last = textDocumentProxy.documentContextBeforeInput?.last {
                     deletedThisPress = String(last) + deletedThisPress
@@ -657,6 +774,11 @@ final class KeyboardViewController: UIInputViewController {
             refreshSnapshot()
             return
         }
+        if hasDraft {
+            clearedText = translator.takeDraft()
+            clearedDraft = true
+            return
+        }
         var removed = ""
         var prevBefore = ""
         // The proxy only exposes part of the document at a time; stop if the host does not advance.
@@ -668,7 +790,10 @@ final class KeyboardViewController: UIInputViewController {
             removed = before + removed
         }
         removed += deletedThisPress
-        if !removed.isEmpty { clearedText = removed }
+        if !removed.isEmpty {
+            clearedText = removed
+            clearedDraft = false
+        }
         updateAutoShift()
     }
 
@@ -681,12 +806,26 @@ final class KeyboardViewController: UIInputViewController {
         let toRestore = clearedText.isEmpty ? deletedThisPress : (clearedText + deletedThisPress)
         deletedThisPress = ""
         guard !toRestore.isEmpty else { return }
-        insert(toRestore)
+        if clearedDraft { insert(toRestore) } else { insertIntoDocument(toRestore) }
         clearedText = ""
+        clearedDraft = false
         updateAutoShift()
     }
 
+    /// Typed text: into the draft while translating, otherwise into the document.
     private func insert(_ text: String) {
+        guard !text.isEmpty else { return }
+        if isTranslating {
+            if translator.accept(text) { return }
+            if translator.hasDraft {   // too long for one translation
+                translator.commitOriginal()
+                toast("内容太长，已直接输入原文")
+            }
+        }
+        insertIntoDocument(text)
+    }
+
+    private func insertIntoDocument(_ text: String) {
         guard !text.isEmpty else { return }
         lastSelfEditTime = CACurrentMediaTime()
         textDocumentProxy.insertText(text)
@@ -729,6 +868,11 @@ final class KeyboardViewController: UIInputViewController {
             }
             return
         }
+        if hasDraft {
+            insert(" ")
+            updateAutoShift()
+            return
+        }
         let now = CACurrentMediaTime()
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         if !useChinese, !isSecureField, now - lastSpaceTap < 0.4, before.hasSuffix(" "),
@@ -760,7 +904,7 @@ final class KeyboardViewController: UIInputViewController {
             }
             return
         }
-        insert("\n")
+        if hasDraft { translator.commit() } else { insertIntoDocument("\n") }
         updateAutoShift()
     }
 
@@ -785,7 +929,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func updateAutoShift() {
         guard !isSecureField, !chinese, page == .letters, shift != .locked else { return }
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let before = hasDraft ? translator.draft : textDocumentProxy.documentContextBeforeInput ?? ""
         var want = false
         switch textDocumentProxy.autocapitalizationType ?? .sentences {
         case .allCharacters:
@@ -872,7 +1016,7 @@ final class KeyboardViewController: UIInputViewController {
         if let commit = engine.takeCommit() { insert(commit) }
         if !handled && fallbackInsert {
             switch code {
-            case RimeKey.returnKey: insert("\n")
+            case RimeKey.returnKey: insertIntoDocument("\n")
             case RimeKey.backSpace:
                 lastSelfEditTime = CACurrentMediaTime()
                 textDocumentProxy.deleteBackward()
@@ -950,6 +1094,7 @@ final class KeyboardViewController: UIInputViewController {
         let wasComposing = isComposing
         snapshot = engine.snapshot()
         root?.update(snapshot: snapshot)
+        translator.isComposing = isComposing
         if wasComposing != isComposing {
             refreshLayout()
             if !isComposing, reloadWhenIdle {

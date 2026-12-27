@@ -83,6 +83,16 @@ struct AYSettings: Codable, Equatable, Sendable {
         var enabled = true
         var clipboard = true
         var dictionary = true
+        var ai = true                      // AI translation: services, keys and target language
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
+            clipboard = (try? c.decode(Bool.self, forKey: .clipboard)) ?? true
+            dictionary = (try? c.decode(Bool.self, forKey: .dictionary)) ?? true
+            ai = (try? c.decode(Bool.self, forKey: .ai)) ?? true
+        }
     }
 
     enum Theme: String, Codable, CaseIterable, Sendable { case system, light, dark }

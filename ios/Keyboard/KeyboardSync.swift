@@ -95,7 +95,8 @@ final class KeyboardSync {
         let wantsDictionary = dictionary && settings.dictionary
             && (state.dictSyncRequested
                 || (now - state.lastDictSync > Self.dictionaryInterval && now - lastDictAttempt > Self.retryInterval))
-        guard wantsClipboard || wantsDictionary else { return }
+        let wantsAi = settings.ai
+        guard wantsClipboard || wantsDictionary || wantsAi else { return }
         if wantsClipboard {
             panelState = .loading
             onChange?()
@@ -130,6 +131,7 @@ final class KeyboardSync {
                 }
                 onChange?()
             }
+            if wantsAi, !Task.isCancelled { try? await SyncClient.syncAi(on: conn, info: info) }
             if wantsDictionary, info.dictionary != false, !Task.isCancelled {
                 await syncDictionary(on: conn)
             }

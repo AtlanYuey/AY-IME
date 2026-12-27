@@ -2,10 +2,10 @@ import UIKit
 
 /// Top strip of the keyboard. While typing it shows the pinyin being composed
 /// and a horizontally scrolling candidate row; otherwise a toolbar: the app mark,
-/// round buttons (layout, 繁/简, clipboard overview, text editing) and a button
+/// round buttons (layout, 繁/简, translation, clipboard overview, text editing) and a button
 /// that hides the keyboard.
 final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    enum ToolbarItem { case toggleLayout, traditional, clipboard, edit, dismiss, suggestion, dismissSuggestion }
+    enum ToolbarItem { case toggleLayout, traditional, translate, clipboard, edit, dismiss, suggestion, dismissSuggestion }
 
     var onSelect: ((Int) -> Void)?
     var onExpand: (() -> Void)?
@@ -34,6 +34,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private let logo = MoonMark()
     private let layoutButton = RoundToolButton()
     private let traditionalButton = RoundToolButton()
+    private let translateButton = RoundToolButton()
     private let clipboardButton = RoundToolButton()
     private let editButton = RoundToolButton()
     private let dismissButton = RoundToolButton()
@@ -89,6 +90,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         traditionalButton.setText("繁")
         traditionalButton.accessibilityLabel = "繁体输出"
         traditionalButton.addTarget(self, action: #selector(traditionalTapped), for: .touchUpInside)
+        translateButton.setText("译")
+        translateButton.accessibilityLabel = "AI 翻译"
+        translateButton.addTarget(self, action: #selector(translateTapped), for: .touchUpInside)
         clipboardButton.setSymbol("list.clipboard")
         clipboardButton.accessibilityLabel = "剪贴板"
         clipboardButton.addTarget(self, action: #selector(clipboardTapped), for: .touchUpInside)
@@ -127,7 +131,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         chipDismiss.addTarget(self, action: #selector(chipDismissTapped), for: .touchUpInside)
         chipDismiss.isHidden = true
 
-        for v in [logo, layoutButton, traditionalButton, clipboardButton, editButton, messageLabel, chip, chipDismiss, dismissButton] as [UIView] {
+        for v in [logo, layoutButton, traditionalButton, translateButton, clipboardButton, editButton, messageLabel, chip, chipDismiss, dismissButton] as [UIView] {
             toolbar.addSubview(v)
         }
         addSubview(toolbar)
@@ -175,12 +179,14 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
 
     /// `message` replaces the round buttons (setup problems); `suggestion` is text just
     /// copied on the computer, offered as a one-tap paste.
-    func setToolbar(t9: Bool, traditional: Bool, editing: Bool, clipboardOpen: Bool,
+    func setToolbar(t9: Bool, traditional: Bool, translating: Bool, editing: Bool, clipboardOpen: Bool,
                     message: String?, suggestion: String? = nil) {
         layoutButton.setSymbol(t9 ? "keyboard" : "square.grid.3x3")
         layoutButton.accessibilityLabel = t9 ? "切换到全键盘" : "切换到九键"
         traditionalButton.isOn = traditional
         traditionalButton.accessibilityValue = traditional ? "开" : "关"
+        translateButton.isOn = translating
+        translateButton.accessibilityValue = translating ? "开" : "关"
         editButton.isOn = editing
         clipboardButton.isOn = clipboardOpen
         messageLabel.text = message
@@ -195,7 +201,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         messageLabel.isHidden = !hasMessage
         chip.isHidden = !hasChip
         chipDismiss.isHidden = !hasChip
-        for b in [layoutButton, traditionalButton, clipboardButton, editButton] { b.isHidden = hasMessage || hasChip }
+        for b in [layoutButton, traditionalButton, translateButton, clipboardButton, editButton] { b.isHidden = hasMessage || hasChip }
         setNeedsLayout()
     }
 
@@ -204,7 +210,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         preeditLabel.textColor = style.secondaryText
         expandButton.tintColor = style.keyText
         expandSeparator.backgroundColor = style.separator
-        for b in [layoutButton, traditionalButton, clipboardButton, editButton, dismissButton] {
+        for b in [layoutButton, traditionalButton, translateButton, clipboardButton, editButton, dismissButton] {
             b.apply(style: style)
         }
         logo.tint = style.isDark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.18, alpha: 1)
@@ -251,7 +257,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         toolbar.frame = b
         let edge: CGFloat = 12
         logo.frame = CGRect(x: edge, y: (b.height - 26) / 2, width: 26, height: 26)
-        let buttons = [layoutButton, traditionalButton, clipboardButton, editButton]
+        let buttons = [layoutButton, traditionalButton, translateButton, clipboardButton, editButton]
         let available = max(0, b.width - edge * 2 - 26 - 14 - 12 - Self.toolSize)
         let size = min(Self.toolSize, max(28, floor((available - CGFloat(buttons.count - 1) * 4) / CGFloat(buttons.count))))
         let y = (b.height - Self.toolSize) / 2
@@ -324,6 +330,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     @objc private func layoutTapped() { onToolbar?(.toggleLayout) }
     @objc private func traditionalTapped() { onToolbar?(.traditional) }
     @objc private func dismissTapped() { onToolbar?(.dismiss) }
+    @objc private func translateTapped() { onToolbar?(.translate) }
     @objc private func clipboardTapped() { onToolbar?(.clipboard) }
     @objc private func editTapped() { onToolbar?(.edit) }
     @objc private func chipTapped() { onToolbar?(.suggestion) }

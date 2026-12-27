@@ -8,18 +8,25 @@ final class KeyboardRootView: UIView {
     let panel: CandidatePanel
     let clipboard: ClipboardPanel
     let edit: EditPanel
+    let strip: TranslateStrip
+    let choices: TranslateChoices
     private(set) var style: KeyboardStyle
     private var showPinyin = true
     private var lastSnapshot = RimeSnapshot()
     private(set) var isExpanded = false
     private(set) var isClipboardOpen = false
     private(set) var isEditing = false
+    private(set) var isTranslating = false
+    private(set) var isChoosing = false
+    private var isCompact = false
     private let toast = UILabel()
     private var toastToken = 0
 
     var barHeight: CGFloat {
         CandidateBar.preferredHeight(style: style, showPinyin: showPinyin)
     }
+    /// The translation strip sits above everything else.
+    private var stripHeight: CGFloat { isTranslating ? TranslateStrip.height(isLandscape: isCompact) : 0 }
 
     init(style: KeyboardStyle, layout: KeyboardLayout) {
         self.style = style
@@ -28,6 +35,8 @@ final class KeyboardRootView: UIView {
         panel = CandidatePanel(style: style)
         clipboard = ClipboardPanel(style: style)
         edit = EditPanel(style: style)
+        strip = TranslateStrip(style: style)
+        choices = TranslateChoices(style: style)
         super.init(frame: .zero)
         backgroundColor = .clear
         overrideUserInterfaceStyle = style.isDark ? .dark : .light
@@ -36,6 +45,11 @@ final class KeyboardRootView: UIView {
         edit.isHidden = true
         edit.alpha = 0
         addSubview(edit)
+        for v in [strip, choices] {
+            v.isHidden = true
+            v.alpha = 0
+            addSubview(v)
+        }
         panel.headerHeight = barHeight
         panel.isHidden = true
         panel.alpha = 0
@@ -62,7 +76,11 @@ final class KeyboardRootView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func preferredHeight(isLandscape: Bool, isPad: Bool = false) -> CGFloat {
-        barHeight + style.keysHeight(isLandscape: isLandscape, isPad: isPad)
+        if isCompact != isLandscape {
+            isCompact = isLandscape
+            setNeedsLayout()
+        }
+        return stripHeight + barHeight + style.keysHeight(isLandscape: isLandscape, isPad: isPad)
     }
 
     func update(style: KeyboardStyle, layout: KeyboardLayout, showPinyin: Bool) {
@@ -76,6 +94,8 @@ final class KeyboardRootView: UIView {
         panel.update(style: style)
         clipboard.update(style: style)
         edit.update(style: style)
+        strip.update(style: style)
+        choices.update(style: style)
         setNeedsLayout()
     }
 
@@ -131,7 +151,7 @@ final class KeyboardRootView: UIView {
 
     private func positionToast() {
         let width = max(0, min(bounds.width - 40, toast.intrinsicContentSize.width + 30))
-        toast.frame = CGRect(x: (bounds.width - width) / 2, y: barHeight + 10, width: width, height: 32)
+        toast.frame = CGRect(x: (bounds.width - width) / 2, y: stripHeight + barHeight + 10, width: width, height: 32)
         toast.layer.cornerRadius = 16
     }
 
@@ -140,6 +160,7 @@ final class KeyboardRootView: UIView {
         guard editing != isEditing else { return }
         isEditing = editing
         if editing {
+            if isChoosing { setChoosing(false, animated: false) }
             if isExpanded { setExpanded(false, animated: false) }
             if isClipboardOpen { setClipboardOpen(false, animated: false) }
             edit.isHidden = false
@@ -162,12 +183,55 @@ final class KeyboardRootView: UIView {
         }
     }
 
+    /// Shows the translation strip. The keyboard grows by its height, see `preferredHeight`.
+    func setTranslating(_ on: Bool, animated: Bool) {
+        guard on != isTranslating else { return }
+        isTranslating = on
+        if on { strip.isHidden = false } else if isChoosing { setChoosing(false, animated: animated) }
+        setNeedsLayout()
+        let changes = { self.strip.alpha = on ? 1 : 0 }
+        let done: (Bool) -> Void = { _ in if !self.isTranslating { self.strip.isHidden = true } }
+        if animated {
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                           animations: changes, completion: done)
+        } else {
+            changes()
+            done(true)
+        }
+    }
+
+    /// The languages and services to translate with take the place of the keys.
+    func setChoosing(_ choosing: Bool, animated: Bool) {
+        guard choosing != isChoosing else { return }
+        isChoosing = choosing
+        if choosing {
+            if isExpanded { setExpanded(false, animated: false) }
+            if isClipboardOpen { setClipboardOpen(false, animated: false) }
+            if isEditing { setEditing(false, animated: false) }
+            choices.scrollToTop()
+            choices.isHidden = false
+        }
+        let changes = {
+            self.choices.alpha = choosing ? 1 : 0
+            self.keys.alpha = choosing ? 0 : 1
+        }
+        let done: (Bool) -> Void = { _ in if !self.isChoosing { self.choices.isHidden = true } }
+        if animated {
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                           animations: changes, completion: done)
+        } else {
+            changes()
+            done(true)
+        }
+    }
+
     func setClipboardOpen(_ open: Bool, animated: Bool) {
         guard open != isClipboardOpen else { return }
         isClipboardOpen = open
         if open {
             if isExpanded { setExpanded(false, animated: false) }
             if isEditing { setEditing(false, animated: false) }
+            if isChoosing { setChoosing(false, animated: false) }
             clipboard.isHidden = false
             clipboard.transform = CGAffineTransform(translationX: 0, y: 12)
         }
@@ -193,8 +257,11 @@ final class KeyboardRootView: UIView {
         super.layoutSubviews()
         let b = bounds
         let h = barHeight
-        bar.frame = CGRect(x: 0, y: 0, width: b.width, height: h)
-        keys.frame = CGRect(x: 0, y: h, width: b.width, height: max(0, b.height - h))
+        let top = stripHeight
+        strip.frame = CGRect(x: 0, y: 0, width: b.width, height: TranslateStrip.height(isLandscape: isCompact))
+        bar.frame = CGRect(x: 0, y: top, width: b.width, height: h)
+        keys.frame = CGRect(x: 0, y: top + h, width: b.width, height: max(0, b.height - top - h))
+        choices.frame = keys.frame
         edit.bounds = CGRect(origin: .zero, size: keys.frame.size)
         edit.center = CGPoint(x: keys.frame.midX, y: keys.frame.midY)
         panel.bounds = b

@@ -38,6 +38,7 @@ struct KeyboardPreview: View {
     let settings: AYSettings
     var layout: AYSettings.Layout? = nil
     var showToolbar = false
+    var translation: TranslateContent?
     @Environment(\.colorScheme) private var colorScheme
 
     private var style: KeyboardStyle {
@@ -50,8 +51,9 @@ struct KeyboardPreview: View {
         let barH = CandidateBar.preferredHeight(style: style, showPinyin: settings.appearance.showPinyin)
         PreviewRepresentable(settings: settings, style: style,
                              layout: layout ?? settings.input.defaultLayout,
-                             showToolbar: showToolbar)
-            .frame(height: barH + style.keysHeight(isLandscape: false))
+                             showToolbar: showToolbar, translation: translation)
+            .frame(height: barH + style.keysHeight(isLandscape: false)
+                + (translation == nil ? 0 : TranslateStrip.height(isLandscape: false)))
             .background(Color(style.previewBackground))
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
             .animation(.smooth(duration: 0.25), value: settings.keyboard.heightScale)
@@ -64,6 +66,7 @@ private struct PreviewRepresentable: UIViewRepresentable {
     let style: KeyboardStyle
     let layout: AYSettings.Layout
     let showToolbar: Bool
+    let translation: TranslateContent?
 
     static let demo = RimeSnapshot(
         preedit: "yue ying",
@@ -98,8 +101,10 @@ private struct PreviewRepresentable: UIViewRepresentable {
         view.update(style: style, layout: KeyboardLayouts.make(self.context()), showPinyin: settings.appearance.showPinyin)
         view.keys.calloutsEnabled = settings.keyboard.keyPopup
         view.bar.toolbarAlignment = settings.keyboard.toolbarAlignment
-        view.bar.setToolbar(t9: layout == .t9, traditional: settings.input.traditional,
+        view.bar.setToolbar(t9: layout == .t9, traditional: settings.input.traditional, translating: translation != nil,
                             editing: false, clipboardOpen: false, message: nil)
+        view.setTranslating(translation != nil, animated: false)
+        if let translation { view.strip.update(content: translation) }
         coordinator.feedback?.configure(settings.keyboard, fullAccess: true)
         view.keys.sideList.setItems(showToolbar ? T9Pinyin.idlePunctuation : T9Pinyin.choices(forDigits: "98"))
         view.update(snapshot: showToolbar ? RimeSnapshot() : Self.demo)

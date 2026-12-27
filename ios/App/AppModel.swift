@@ -31,6 +31,7 @@ final class AppModel {
     private(set) var keyboardSeen = false
     private(set) var keyboardAdded = false
 
+    let ai = AiModel()
     private(set) var syncState = SyncStore.load()
     private(set) var syncConnection: SyncConnection = .unknown
     private(set) var pairingPhase: PairingPhase = .ready
@@ -69,6 +70,8 @@ final class AppModel {
         importedFonts = FontRegistry.importedFonts()
         engineState = EngineState.load()
         syncState = SyncStore.load()
+        ai.reload()
+        Task { await ai.sync() }
         refreshKeyboardStatus()
         if needsDeploy, deployState != .deploying {
             Task { await deploy() }
@@ -94,6 +97,8 @@ final class AppModel {
     private func settingsDidChange(from old: AYSettings) {
         guard !suppressSettingsSave else { return }
         settings.save()
+        if old.sync.enabled, old.sync.ai, !(settings.sync.enabled && settings.sync.ai) { ai.forgetAccount() }
+        if !(old.sync.enabled && old.sync.ai), settings.sync.enabled, settings.sync.ai { Task { await ai.sync() } }
         if RimeConfigWriter.render(settings).hash != RimeConfigWriter.render(old).hash {
             scheduleDeploy()
         }
@@ -217,6 +222,7 @@ final class AppModel {
                 syncState = SyncStore.load()
                 syncConnection = .online
                 pairingPhase = .done
+                Task { await ai.sync() }
                 return
             } catch {
                 failure = error
@@ -267,6 +273,7 @@ final class AppModel {
 
     func forgetComputer() {
         SyncStore.forget()
+        ai.forgetAccount()
         syncState = SyncStore.load()
         syncConnection = .unknown
         clipboardMessage = nil

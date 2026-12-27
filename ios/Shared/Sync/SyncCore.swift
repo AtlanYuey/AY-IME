@@ -9,6 +9,7 @@ enum SyncError: LocalizedError, Equatable {
     case unreachable
     case rejected(String)
     case server(String)
+    case message(String)       // in words, from the computer
     case protocolError
     case closed
 
@@ -22,6 +23,7 @@ enum SyncError: LocalizedError, Equatable {
         case .rejected(let code): return "电脑拒绝了连接（\(code)）"
         case .server("disabled"): return "电脑上关闭了这项同步"
         case .server(let code): return "同步失败（\(code)）"
+        case .message(let text): return text
         case .protocolError: return "数据校验失败，请重新配对"
         case .closed: return "连接已断开"
         }
@@ -93,11 +95,21 @@ struct SyncRequest: Encodable, Sendable {
     var text: String?
     var installation: String?
     var files: [DictFile]?
+    var services: [AiService]?
+    var prefs: AiPrefs?
+    var service: String?
+    var target: String?
 }
 
 struct SyncResponse: Decodable, Sendable {
     var ok: Bool?
     var error: String?
+    var message: String?
+    var text: String?
+    var ai: Bool?
+    var services: [AiService]?
+    var prefs: AiPrefs?
+    var account: Bool?
     var name: String?
     var addresses: [String]?
     var port: UInt16?

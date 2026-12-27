@@ -102,11 +102,16 @@ final class SyncConnection: @unchecked Sendable {
                 close()
                 throw SyncError.protocolError
             }
-            if !ok { throw SyncError.server(response.error ?? "error") }
+            if !ok {
+                if let message = response.message, !message.isEmpty { throw SyncError.message(message) }
+                throw SyncError.server(response.error ?? "error")
+            }
             return response
         } catch let error as SyncError {
-            if case .server = error { throw error }
-            close()
+            switch error {
+            case .server, .message: break   // a clear answer; the connection is fine
+            default: close()
+            }
             throw error
         } catch is DecodingError {
             close()
@@ -442,5 +447,32 @@ enum SyncClient {
     static func clipboard(after seq: Double, on conn: SyncConnection) async throws -> (seq: Double, items: [ClipItem]) {
         let response = try await conn.request(SyncRequest(op: "clip.get", after: seq))
         return (response.seq ?? seq, response.items ?? [])
+    }
+
+    // MARK: AI translation
+
+    /// Exchanges services and preferences; `info` is the computer's answer to `ping`.
+    static func syncAi(on conn: SyncConnection, info: SyncResponse) async throws {
+        guard info.ai == true else {   // switched off there, or an older version
+            AiStore.update { $0.account = false }
+            return
+        }
+        let mine = AiStore.load()
+        let answer = try await conn.request(SyncRequest(op: "ai.sync", services: mine.services, prefs: mine.prefs))
+        AiStore.update {
+            $0.merge(services: answer.services ?? [], prefs: answer.prefs)
+            $0.account = answer.account ?? false
+        }
+    }
+
+    /// The computer translates: with its ChatGPT account, or with a model that runs on it.
+    static func translate(_ text: String, service: String, target: String) async throws -> String {
+        let conn = try await connect()
+        defer { conn.close() }
+        let answer = try await conn.request(SyncRequest(op: "ai.translate", text: text, service: service, target: target),
+                                            timeout: 60)
+        SyncStore.update { $0.lastContact = now }
+        guard let translation = answer.text, !translation.isEmpty else { throw SyncError.message("电脑没有给出译文") }
+        return translation
     }
 }

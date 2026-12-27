@@ -56,6 +56,8 @@ echo "==> legal"
 mkdir -p "$IOS_DIR/App/Resources/Legal"
 cp "$ROOT/LICENSE" "$IOS_DIR/App/Resources/Legal/LICENSE.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$IOS_DIR/App/Resources/Legal/THIRD_PARTY_NOTICES.md"
+cat "$ROOT/data/ai/NOTICE" "$ROOT/data/ai/LICENSE" "$ROOT/data/ai/icons/LICENSE.txt" \
+  > "$IOS_DIR/App/Resources/Legal/AI-Catalog-LICENSE.txt"
 
 echo "==> AtlanYuey Sans"
 FONT_VERSION="1.0"

@@ -87,6 +87,7 @@ enum AppGroup {
 enum CrossProcessNotification: String, Hashable, Sendable {
     case settingsChanged = "com.atlanyuey.ayime.settings-changed"
     case deployed = "com.atlanyuey.ayime.deployed"
+    case aiChanged = "com.atlanyuey.ayime.ai-changed"
 
     func post() {
         CFNotificationCenterPostNotification(

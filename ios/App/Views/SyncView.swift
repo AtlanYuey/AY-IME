@@ -29,6 +29,8 @@ struct SyncView: View {
                         .disabled(!sync.enabled)
                     Toggle("用户词库", isOn: $bindable.settings.sync.dictionary)
                         .disabled(!sync.enabled)
+                    Toggle("AI 翻译设置", isOn: $bindable.settings.sync.ai)
+                        .disabled(!sync.enabled)
                 } header: {
                     Text("同步内容")
                 } footer: {
@@ -172,7 +174,7 @@ private struct UnpairedSections: View {
             VStack(spacing: 14) {
                 PairingGraphic(phase: .ready)
                 Text("与电脑同步").font(.title3.bold())
-                Text("和 Windows 版月影输入法互传剪贴板、合并自造词。只在同一个 Wi-Fi 内加密传输，不经过任何服务器。")
+                Text("和 Windows 版月影输入法互传剪贴板、互相备份自造词、共用 AI 翻译。只在同一个 Wi-Fi 内加密传输，不经过任何服务器。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

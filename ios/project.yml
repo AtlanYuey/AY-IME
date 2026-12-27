@@ -36,6 +36,11 @@ targets:
       - path: App/Resources/Legal
         buildPhase: resources
         optional: true
+      - path: ../data/ai/catalog.json
+        buildPhase: resources
+      - path: ../data/ai/icons
+        type: folder
+        buildPhase: resources
     dependencies:
       - framework: Vendor/CRime.xcframework
         embed: false
@@ -54,8 +59,10 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.atlanyuey.ayime.pair
             CFBundleURLSchemes: [ayime]
-        NSLocalNetworkUsageDescription: 用于在同一个 Wi-Fi 内与电脑上的月影输入法配对，同步剪贴板和用户词库。
+        NSLocalNetworkUsageDescription: 用于在同一个 Wi-Fi 内与电脑上的月影输入法配对，同步剪贴板、用户词库和 AI 翻译设置。
         NSBonjourServices: [_ayime._tcp]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true   # http:// only to models on the user's own network
         BGTaskSchedulerPermittedIdentifiers: [com.atlanyuey.ayime.hotwords]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
@@ -87,6 +94,8 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
+      - path: ../data/ai/catalog.json
+        buildPhase: resources
     dependencies:
       - framework: Vendor/CRime.xcframework
         embed: false
@@ -107,6 +116,8 @@ targets:
             RequestsOpenAccess: true
         NSLocalNetworkUsageDescription: 用于在同一个 Wi-Fi 内与电脑上的月影输入法同步剪贴板和用户词库。
         NSBonjourServices: [_ayime._tcp]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     entitlements:
       path: Keyboard/AYIMEKeyboard.entitlements
       properties:

@@ -3,19 +3,23 @@ import UIKit
 /// Candidate bar + keys + expanded candidate panel. Shared by the keyboard
 /// extension and the live preview in the app.
 final class KeyboardRootView: UIView {
-    static let barHeight: CGFloat = 52
-
     let bar: CandidateBar
     let keys: KeysView
     let panel: CandidatePanel
     let clipboard: ClipboardPanel
     let edit: EditPanel
     private(set) var style: KeyboardStyle
+    private var showPinyin = true
+    private var lastSnapshot = RimeSnapshot()
     private(set) var isExpanded = false
     private(set) var isClipboardOpen = false
     private(set) var isEditing = false
     private let toast = UILabel()
     private var toastToken = 0
+
+    var barHeight: CGFloat {
+        CandidateBar.preferredHeight(style: style, showPinyin: showPinyin)
+    }
 
     init(style: KeyboardStyle, layout: KeyboardLayout) {
         self.style = style
@@ -26,16 +30,17 @@ final class KeyboardRootView: UIView {
         edit = EditPanel(style: style)
         super.init(frame: .zero)
         backgroundColor = .clear
+        overrideUserInterfaceStyle = style.isDark ? .dark : .light
         addSubview(bar)
         addSubview(keys)
         edit.isHidden = true
         edit.alpha = 0
         addSubview(edit)
-        panel.headerHeight = Self.barHeight
+        panel.headerHeight = barHeight
         panel.isHidden = true
         panel.alpha = 0
         addSubview(panel)
-        clipboard.headerHeight = Self.barHeight
+        clipboard.headerHeight = barHeight
         clipboard.isHidden = true
         clipboard.alpha = 0
         addSubview(clipboard)
@@ -56,12 +61,16 @@ final class KeyboardRootView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func preferredHeight(isLandscape: Bool) -> CGFloat {
-        Self.barHeight + style.keysHeight(isLandscape: isLandscape)
+    func preferredHeight(isLandscape: Bool, isPad: Bool = false) -> CGFloat {
+        barHeight + style.keysHeight(isLandscape: isLandscape, isPad: isPad)
     }
 
     func update(style: KeyboardStyle, layout: KeyboardLayout, showPinyin: Bool) {
         self.style = style
+        self.showPinyin = showPinyin
+        overrideUserInterfaceStyle = style.isDark ? .dark : .light
+        panel.headerHeight = barHeight
+        clipboard.headerHeight = barHeight
         bar.update(style: style, showPinyin: showPinyin)
         keys.update(layout: layout, style: style)
         panel.update(style: style)
@@ -71,12 +80,11 @@ final class KeyboardRootView: UIView {
     }
 
     func update(snapshot: RimeSnapshot) {
+        lastSnapshot = snapshot
         bar.update(snapshot: snapshot)
         if isExpanded {
             if snapshot.isComposing { panel.update(snapshot: snapshot) }
             else { setExpanded(false, animated: true) }
-        } else {
-            panel.update(snapshot: snapshot)
         }
     }
 
@@ -84,6 +92,7 @@ final class KeyboardRootView: UIView {
         guard expanded != isExpanded else { return }
         isExpanded = expanded
         if expanded {
+            panel.update(snapshot: lastSnapshot)
             panel.isHidden = false
             panel.transform = CGAffineTransform(translationX: 0, y: -10)
         }
@@ -109,9 +118,7 @@ final class KeyboardRootView: UIView {
     func showToast(_ text: String) {
         bringSubviewToFront(toast)
         toast.text = text
-        let width = min(bounds.width - 40, toast.intrinsicContentSize.width + 30)
-        toast.frame = CGRect(x: (bounds.width - width) / 2, y: Self.barHeight + 10, width: width, height: 32)
-        toast.layer.cornerRadius = 16
+        positionToast()
         toastToken += 1
         let token = toastToken
         UIView.animate(withDuration: 0.2) { self.toast.alpha = 1 }
@@ -120,6 +127,12 @@ final class KeyboardRootView: UIView {
             guard let self, self.toastToken == token else { return }
             UIView.animate(withDuration: 0.3) { self.toast.alpha = 0 }
         }
+    }
+
+    private func positionToast() {
+        let width = max(0, min(bounds.width - 40, toast.intrinsicContentSize.width + 30))
+        toast.frame = CGRect(x: (bounds.width - width) / 2, y: barHeight + 10, width: width, height: 32)
+        toast.layer.cornerRadius = 16
     }
 
     /// The editing panel takes the place of the keys; the toolbar stays.
@@ -179,13 +192,15 @@ final class KeyboardRootView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
-        bar.frame = CGRect(x: 0, y: 0, width: b.width, height: Self.barHeight)
-        keys.frame = CGRect(x: 0, y: Self.barHeight, width: b.width, height: max(0, b.height - Self.barHeight))
+        let h = barHeight
+        bar.frame = CGRect(x: 0, y: 0, width: b.width, height: h)
+        keys.frame = CGRect(x: 0, y: h, width: b.width, height: max(0, b.height - h))
         edit.bounds = CGRect(origin: .zero, size: keys.frame.size)
         edit.center = CGPoint(x: keys.frame.midX, y: keys.frame.midY)
         panel.bounds = b
         panel.center = CGPoint(x: b.midX, y: b.midY)
         clipboard.bounds = b
         clipboard.center = CGPoint(x: b.midX, y: b.midY)
+        if toast.alpha > 0 { positionToast() }
     }
 }

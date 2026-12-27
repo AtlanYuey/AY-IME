@@ -71,6 +71,7 @@ struct LayoutContext: Sendable, Equatable {
     var shift: ShiftState = .off
     var t9 = false
     var needsGlobe = false
+    var keyboardType: UIKeyboardType = .default
     var returnTitle = "换行"
     var returnAccented = false
     var returnEnabled = true
@@ -153,9 +154,20 @@ enum KeyboardLayouts {
         }
         add(KeyModel(action: .page(.numbers), title: "123", role: .function), switchSpot.width)
         if c.needsGlobe { add(globe(), 1) }
-        add(c.chinese
-                ? KeyModel(action: .character("，"), title: "，", subtitle: "。", alternate: "。")
-                : KeyModel(action: .character(","), title: ",", subtitle: ".", alternate: "."), 1)
+        let punctKey: KeyModel
+        if c.chinese {
+            punctKey = KeyModel(action: .character("，"), title: "，", subtitle: "。", alternate: "。")
+        } else {
+            switch c.keyboardType {
+            case .emailAddress:
+                punctKey = KeyModel(action: .character("@"), title: "@", subtitle: ".", alternate: ".")
+            case .URL, .webSearch:
+                punctKey = KeyModel(action: .character("."), title: ".", subtitle: "/", alternate: "/")
+            default:
+                punctKey = KeyModel(action: .character(","), title: ",", subtitle: ".", alternate: ".")
+            }
+        }
+        add(punctKey, 1)
         let tail: CGFloat = c.needsGlobe ? 1 + 2.1 : 1.1 + 2.15
         add(space(c), 10 - x - tail)
         add(language(c), c.needsGlobe ? 1 : 1.1)
@@ -200,13 +212,23 @@ enum KeyboardLayouts {
                               x: padRightX, y: 1, width: padRight))
         keys.append(PlacedKey(model: returnKey(c), x: padRightX, y: 2, width: padRight, height: 2))
 
-        // 返回 where 123 was; 符 where 九键 has it.
-        keys.append(PlacedKey(model: KeyModel(action: .page(.letters), title: "返回", role: .function),
-                              x: switchSpot.x, y: 3, width: switchSpot.width))
-        keys.append(PlacedKey(model: KeyModel(action: .page(.symbols), title: "符", role: .function),
-                              x: symbolSpot.x, y: 3, width: symbolSpot.width))
-        keys.append(digit("0", col: 1, row: 3))
-        keys.append(PlacedKey(model: space(c), x: padSide + 2 * padKey, y: 3, width: padKey))
+        if c.needsGlobe {
+            keys.append(PlacedKey(model: KeyModel(action: .page(.letters), title: "返回", role: .function),
+                                  x: 0, y: 3, width: 1.55))
+            keys.append(PlacedKey(model: globe(), x: 1.55, y: 3, width: 1.35))
+            keys.append(PlacedKey(model: KeyModel(action: .page(.symbols), title: "符", role: .function),
+                                  x: 2.9, y: 3, width: 1.2))
+            keys.append(digit("0", col: 1, row: 3))
+            keys.append(PlacedKey(model: space(c), x: padSide + 2 * padKey, y: 3, width: padKey))
+        } else {
+            // 返回 where 123 was; 符 where 九键 has it.
+            keys.append(PlacedKey(model: KeyModel(action: .page(.letters), title: "返回", role: .function),
+                                  x: switchSpot.x, y: 3, width: switchSpot.width))
+            keys.append(PlacedKey(model: KeyModel(action: .page(.symbols), title: "符", role: .function),
+                                  x: symbolSpot.x, y: 3, width: symbolSpot.width))
+            keys.append(digit("0", col: 1, row: 3))
+            keys.append(PlacedKey(model: space(c), x: padSide + 2 * padKey, y: 3, width: padKey))
+        }
         return KeyboardLayout(columns: 10, rows: 4, keys: keys,
                               sideList: CGRect(x: 0, y: 0, width: padSide, height: 3), isT9: false)
     }
@@ -266,12 +288,14 @@ enum KeyboardLayouts {
         let letters = ["", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"]
         for i in 0..<9 {
             let col = CGFloat(i % 3), row = CGFloat(i / 3)
+            let digitStr = String(i + 1)
             let model: KeyModel
             if i == 0 {
-                model = KeyModel(action: .t9Separator, title: "分词", subtitle: "1", role: .t9)
+                model = KeyModel(action: .t9Separator, title: "分词", subtitle: digitStr,
+                                 alternate: digitStr, role: .t9)
             } else {
-                model = KeyModel(action: .t9Digit(String(i + 1)), title: letters[i],
-                                 subtitle: String(i + 1), role: .t9)
+                model = KeyModel(action: .t9Digit(digitStr), title: letters[i],
+                                 subtitle: digitStr, alternate: digitStr, role: .t9)
             }
             keys.append(PlacedKey(model: model, x: padSide + col * padKey, y: row, width: padKey))
         }
@@ -280,12 +304,19 @@ enum KeyboardLayouts {
                               x: padRightX, y: 1, width: padRight))
         keys.append(PlacedKey(model: returnKey(c), x: padRightX, y: 2, width: padRight, height: 2))
 
-        // Bottom row, aligned with the columns above; 123 and 符 in their fixed spots.
-        keys.append(PlacedKey(model: KeyModel(action: .page(.numbers), title: "123", role: .function),
-                              x: switchSpot.x, y: 3, width: switchSpot.width))
-        keys.append(PlacedKey(model: c.needsGlobe
-                                ? globe() : KeyModel(action: .page(.symbols), title: "符", role: .function),
-                              x: symbolSpot.x, y: 3, width: symbolSpot.width))
+        // Bottom row, aligned with the columns above; keep 符 reachable even when Globe is shown.
+        if c.needsGlobe {
+            keys.append(PlacedKey(model: KeyModel(action: .page(.numbers), title: "123", role: .function),
+                                  x: 0, y: 3, width: 1.55))
+            keys.append(PlacedKey(model: globe(), x: 1.55, y: 3, width: 1.35))
+            keys.append(PlacedKey(model: KeyModel(action: .page(.symbols), title: "符", role: .function),
+                                  x: 2.9, y: 3, width: 1.2))
+        } else {
+            keys.append(PlacedKey(model: KeyModel(action: .page(.numbers), title: "123", role: .function),
+                                  x: switchSpot.x, y: 3, width: switchSpot.width))
+            keys.append(PlacedKey(model: KeyModel(action: .page(.symbols), title: "符", role: .function),
+                                  x: symbolSpot.x, y: 3, width: symbolSpot.width))
+        }
         keys.append(PlacedKey(model: KeyModel(action: .space, title: "空格", role: .space),
                               x: padSide + padKey, y: 3, width: padKey))
         keys.append(PlacedKey(model: language(c), x: padSide + 2 * padKey, y: 3, width: padKey))

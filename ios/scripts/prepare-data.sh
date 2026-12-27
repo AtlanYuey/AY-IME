@@ -34,12 +34,21 @@ echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"
 curl -fsSL --retry 3 -o "$OUT/ay_hotwords.dict.yaml" "$base/ay_hotwords.dict.yaml"
 curl -fsSL --retry 3 -o "$OUT/ay_hotwords.manifest.json" "$base/manifest.json"
+python3 - "$OUT/ay_hotwords.dict.yaml" "$OUT/ay_hotwords.manifest.json" <<'PYEOF'
+import hashlib, json, sys
+dict_path, manifest_path = sys.argv[1], sys.argv[2]
+m = json.load(open(manifest_path, encoding="utf-8"))
+raw = open(dict_path, "rb").read()
+got_sha = hashlib.sha256(raw).hexdigest()
+if len(raw) != int(m["size"]) or got_sha != str(m["sha256"]).lower():
+    raise SystemExit(f"hotwords integrity mismatch: size={len(raw)} vs {m['size']}, sha={got_sha} vs {m['sha256']}")
+PYEOF
 
 echo "==> version stamp"
-wx_version="$(cat "$OUT/version.txt" 2>/dev/null || echo unknown)"
-hot_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$OUT/ay_hotwords.manifest.json")"
+wx_version="$(cat "$OUT/version.txt" 2>/dev/null | tr -d '\r\n' || echo unknown)"
+hot_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$OUT/ay_hotwords.manifest.json")"
 data_hash="$(cd "$OUT" && find . -type f ! -name ay_data_version.txt -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)"
-echo "wx-$wx_version+hot-$hot_version+$data_hash" > "$OUT/ay_data_version.txt"
+echo "wx-${wx_version:-unknown}+hot-$hot_version+$data_hash" > "$OUT/ay_data_version.txt"
 cat "$OUT/ay_data_version.txt"
 
 echo "==> legal"

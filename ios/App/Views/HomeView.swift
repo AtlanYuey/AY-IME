@@ -25,6 +25,20 @@ struct HomeView: View {
                         } icon: {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         }
+                    } else if model.keyboardAdded {
+                        NavigationLink {
+                            SetupGuideView()
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("已添加月影输入法")
+                                    Text("请开启「允许完全访问」以启用中文词库")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                            }
+                        }
                     } else {
                         NavigationLink {
                             SetupGuideView()

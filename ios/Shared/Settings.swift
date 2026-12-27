@@ -111,7 +111,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(sanitized()) {
-            try? data.write(to: AppGroup.settingsURL, options: .atomic)
+            try? data.write(to: AppGroup.settingsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             CrossProcessNotification.settingsChanged.post()
         }
     }
@@ -120,8 +120,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var s = self
         s.appearance.fontSize = min(max(s.appearance.fontSize, 14), 30)
         s.appearance.fontWeight = min(max(s.appearance.fontWeight / 100 * 100, 100), 900)
-        // 万象 reserves the digits 7–0 for tones, so at most 6 numbered candidates.
-        s.appearance.candidateCount = min(max(s.appearance.candidateCount, 3), 6)
+        s.appearance.candidateCount = min(max(s.appearance.candidateCount, 3), 9)
         s.keyboard.heightScale = min(max(s.keyboard.heightScale, 0.85), 1.25)
         return s
     }

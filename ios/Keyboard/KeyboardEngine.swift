@@ -13,6 +13,10 @@ final class KeyboardEngine {
         case idle, loading, ready, notDeployed, noAccess, failed
     }
 
+    /// Dedicated serial queue shared across keyboard instances so overlapping
+    /// view controllers never invoke librime init/shutdown concurrently.
+    private static let rimeQueue = DispatchQueue(label: "com.atlanyuey.ayime.rime", qos: .userInitiated)
+
     private(set) var status: Status = .idle
     /// True while a dictionary merge runs; keys typed meanwhile are queued like during loading.
     private(set) var isSyncing = false
@@ -21,6 +25,9 @@ final class KeyboardEngine {
     private(set) var traditional = false
     private var session: RimeSessionId = 0
     private var loadedStamp: Double = 0
+    private var pendingReload = false
+    private var pendingHasAccess = false
+    private var loadGeneration = 0
     private let rime = RimeEngine.shared
 
     var onStatusChange: (() -> Void)?
@@ -49,7 +56,9 @@ final class KeyboardEngine {
         session = 0
         let stamp = state.deployStamp
         let traditional = self.traditional
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        loadGeneration += 1
+        let gen = loadGeneration
+        Self.rimeQueue.async { [weak self] in
             let rime = RimeEngine.shared
             if oldSession != 0 { rime.destroySession(oldSession) }
             rime.shutDown()
@@ -61,12 +70,34 @@ final class KeyboardEngine {
                 Self.applyOptions(rime, s, traditional: traditional)
             }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self.finishLoading(session: s, stamp: stamp, loadedSchema: schema) }
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        if s != 0 {
+                            Self.rimeQueue.async { RimeEngine.shared.destroySession(s) }
+                        }
+                        return
+                    }
+                    self.finishLoading(session: s, stamp: stamp, loadedSchema: schema, generation: gen)
+                }
             }
         }
     }
 
-    private func finishLoading(session s: RimeSessionId, stamp: Double, loadedSchema: String) {
+    private func finishLoading(session s: RimeSessionId, stamp: Double, loadedSchema: String, generation: Int) {
+        guard generation == loadGeneration else {
+            if s != 0 {
+                Self.rimeQueue.async { RimeEngine.shared.destroySession(s) }
+            }
+            return
+        }
+        if pendingReload {
+            let access = pendingHasAccess
+            pendingReload = false
+            session = s
+            status = .idle
+            start(schema: schema, hasAccess: access)
+            return
+        }
         guard s != 0 else { set(.failed); return }
         session = s
         loadedStamp = stamp
@@ -75,9 +106,27 @@ final class KeyboardEngine {
         onStatusChange?()
     }
 
+    /// Releases librime's userdb lock when the main app is about to deploy.
+    func suspendForDeploy() {
+        loadGeneration += 1
+        let oldSession = session
+        session = 0
+        pendingReload = false
+        set(.loading)
+        Self.rimeQueue.async {
+            let rime = RimeEngine.shared
+            if oldSession != 0 { rime.destroySession(oldSession) }
+            rime.shutDown()
+        }
+    }
+
     /// Reloads after the app deployed new data (settings, hot words…).
     func reload(hasAccess: Bool) {
-        guard status != .loading else { return }
+        if status == .loading {
+            pendingReload = true
+            pendingHasAccess = hasAccess
+            return
+        }
         if status == .ready { status = .idle }
         start(schema: schema, hasAccess: hasAccess)
     }
@@ -88,13 +137,17 @@ final class KeyboardEngine {
         guard status == .ready else { return false }
         isSyncing = true
         status = .loading
+        let oldSession = session
         session = 0
         let schema = self.schema
         let stamp = loadedStamp
         let traditional = self.traditional
+        loadGeneration += 1
+        let gen = loadGeneration
         let result: (ok: Bool, session: RimeSessionId) = await withCheckedContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
+            Self.rimeQueue.async {
                 let rime = RimeEngine.shared
+                if oldSession != 0 { rime.destroySession(oldSession) }
                 let ok = rime.syncUserData()
                 let s = rime.createSession()
                 if s != 0 {
@@ -105,7 +158,7 @@ final class KeyboardEngine {
             }
         }
         isSyncing = false
-        finishLoading(session: result.session, stamp: stamp, loadedSchema: schema)
+        finishLoading(session: result.session, stamp: stamp, loadedSchema: schema, generation: gen)
         return result.ok
     }
 
@@ -155,6 +208,12 @@ final class KeyboardEngine {
         rime.selectCandidate(session, index: index)
     }
 
+    @discardableResult
+    func deleteCandidate(_ index: Int) -> Bool {
+        guard isReady else { return false }
+        return rime.deleteCandidate(session, index: index)
+    }
+
     func clear() {
         guard isReady else { return }
         rime.clearComposition(session)
@@ -165,8 +224,13 @@ final class KeyboardEngine {
         rime.setInput(session, text)
     }
 
-    func snapshot() -> RimeSnapshot {
+    func snapshot(limit: Int = 40) -> RimeSnapshot {
         guard isReady else { return RimeSnapshot() }
-        return rime.snapshot(session, limit: 150)
+        return rime.snapshot(session, limit: limit)
+    }
+
+    func loadMoreCandidates(from offset: Int, limit: Int = 60) -> (items: [RimeCandidateItem], hasMore: Bool) {
+        guard isReady else { return ([], false) }
+        return rime.candidates(session, from: offset, limit: limit)
     }
 }

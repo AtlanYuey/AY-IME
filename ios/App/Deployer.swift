@@ -46,7 +46,8 @@ enum DataInstaller {
 
         // A newer bundled hot-word list replaces an older downloaded one.
         let bundledHot = bundledHotwordsVersion
-        if state.hotwordsVersion.isEmpty || bundledHot > state.hotwordsVersion {
+        if state.hotwordsVersion.isEmpty
+            || AppGroup.compareVersions(bundledHot, state.hotwordsVersion) == .orderedDescending {
             try? fm.removeItem(at: userHotwordsURL)
             state.hotwordsVersion = bundledHot
         }
@@ -56,36 +57,56 @@ enum DataInstaller {
 
 /// Compiles schemes and dictionaries. Runs off the main thread.
 enum Deployer {
+    private static let deployLock = NSLock()
+
     struct Outcome: Sendable {
         var ok: Bool
         var message: String?
     }
 
     static func run(settings: AYSettings, force: Bool) -> Outcome {
+        deployLock.lock()
+        defer { deployLock.unlock() }
+
         AppGroup.ensureDirectories()
         var state = EngineState.load()
         do {
             let copied = try DataInstaller.installIfNeeded(state: &state)
             let hash = RimeConfigWriter.write(settings)
+            // Ask any live keyboard extension to release librime's userdb lock first.
+            CrossProcessNotification.willDeploy.post()
+            Thread.sleep(forTimeInterval: 0.15)
+
             let rime = RimeEngine.shared
             rime.setUp(appName: "app")
             rime.deploy(fullCheck: copied || force)
             // Release the user dictionaries so the keyboard can open them.
             rime.shutDown()
+            AppGroup.pruneLogs()
 
-            let built = AppGroup.rimeUserDir.appendingPathComponent("build/wanxiang.schema.yaml")
-            let ok = FileManager.default.fileExists(atPath: built.path)
+            let fm = FileManager.default
+            let buildDir = AppGroup.rimeUserDir.appendingPathComponent("build", isDirectory: true)
+            let hasQwerty = fm.fileExists(atPath: buildDir.appendingPathComponent("wanxiang.schema.yaml").path)
+            let hasT9 = fm.fileExists(atPath: buildDir.appendingPathComponent("wanxiang_t9.schema.yaml").path)
+            let hasHotwordSource = fm.fileExists(atPath: DataInstaller.userHotwordsURL.path)
+                || fm.fileExists(atPath: AppGroup.rimeSharedDir.appendingPathComponent("ay_hotwords.dict.yaml").path)
+            let hasHotwordBuilt = !hasHotwordSource
+                || fm.fileExists(atPath: buildDir.appendingPathComponent("ay_hotwords.prism.bin").path)
+                || fm.fileExists(atPath: buildDir.appendingPathComponent("ay_hotwords.table.bin").path)
+
+            let ok = hasQwerty && hasT9 && hasHotwordBuilt
             if ok {
                 state.deployedConfigHash = hash
                 state.deployStamp = Date().timeIntervalSince1970
                 state.lastDeployError = nil
             } else {
-                state.lastDeployError = "部署没有生成方案文件，请查看日志"
+                state.lastDeployError = "部署没有生成完整的方案文件，请查看日志"
             }
             state.save()
             if ok { CrossProcessNotification.deployed.post() }
             return Outcome(ok: ok, message: state.lastDeployError)
         } catch {
+            RimeEngine.shared.shutDown()
             state.lastDeployError = error.localizedDescription
             state.save()
             return Outcome(ok: false, message: error.localizedDescription)

@@ -67,6 +67,7 @@ targets:
       path: App/AYIME.entitlements
       properties:
         com.apple.security.application-groups: [group.com.atlanyuey.ayime]
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.atlanyuey.ayime.sync"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atlanyuey.ayime
@@ -94,7 +95,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
           NSExtensionAttributes:
-            IsASCIICapable: false
+            IsASCIICapable: true
             PrefersRightToLeft: false
             PrimaryLanguage: zh-Hans
             RequestsOpenAccess: true
@@ -104,6 +105,7 @@ targets:
       path: Keyboard/AYIMEKeyboard.entitlements
       properties:
         com.apple.security.application-groups: [group.com.atlanyuey.ayime]
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.atlanyuey.ayime.sync"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atlanyuey.ayime.keyboard

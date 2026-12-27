@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UIKit
 
@@ -263,54 +264,57 @@ struct PairingSheet: View {
 
     var body: some View {
         let phase = model.pairingPhase
-        VStack(spacing: 0) {
-            Spacer(minLength: 20)
-            PairingGraphic(phase: phase)
-            Text(title(phase))
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-                .padding(.top, 26)
-                .contentTransition(.opacity)
-            Text(message(phase))
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
-                .contentTransition(.opacity)
-            Spacer(minLength: 24)
+        ScrollView {
+            VStack(spacing: 0) {
+                PairingGraphic(phase: phase)
+                    .padding(.top, 24)
+                Text(title(phase))
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 24)
+                    .contentTransition(.opacity)
+                Text(message(phase))
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+                    .contentTransition(.opacity)
 
-            Button(action: primaryAction) {
-                ZStack {
-                    Text(primaryTitle(phase)).opacity(phase == .working ? 0 : 1)
-                    if phase == .working { ProgressView().tint(.white) }
+                Button(action: primaryAction) {
+                    ZStack {
+                        Text(primaryTitle(phase)).opacity(phase == .working ? 0 : 1)
+                        if phase == .working { ProgressView().tint(.white) }
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 30)
                 }
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 30)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.roundedRectangle(radius: 14))
-            .controlSize(.large)
-            .tint(.teal)
-            .disabled(phase == .working)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .controlSize(.large)
+                .tint(.teal)
+                .disabled(phase == .working)
+                .padding(.top, 28)
 
-            Button(phase == .needsPermission ? "重试" : "取消") {
-                if phase == .needsPermission {
-                    Task { await model.pair(link) }
-                } else {
-                    dismiss()
+                Button(phase == .needsPermission ? "重试" : "取消") {
+                    if phase == .needsPermission {
+                        Task { await model.pair(link) }
+                    } else {
+                        dismiss()
+                    }
                 }
-            }
                 .padding(.top, 14)
+                .padding(.bottom, 16)
                 .opacity(phase == .done || phase == .working ? 0 : 1)
                 .disabled(phase == .done || phase == .working)
+            }
+            .padding(.horizontal, 28)
         }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 12)
+        .scrollBounceBehavior(.basedOnSize)
         .animation(.smooth(duration: 0.3), value: phase)
         .sensoryFeedback(.success, trigger: phase) { _, new in new == .done }
         .interactiveDismissDisabled(phase == .working)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(28)
     }
@@ -368,5 +372,8 @@ struct PairingSheet: View {
 }
 
 extension PairingLink: Identifiable {
-    var id: String { computerID + "/" + secret.base64EncodedString() }
+    var id: String {
+        let digest = SHA256.hash(data: secret).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return computerID + "/" + digest
+    }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct InputSettingsView: View {
     @Environment(AppModel.self) private var model
@@ -21,8 +22,9 @@ struct InputSettingsView: View {
 
             Section {
                 Toggle("空格键选择第一个候选", isOn: $model.settings.input.spaceSelectsFirst)
+                Toggle("繁体输出", isOn: $model.settings.input.traditional)
             } footer: {
-                Text("关闭后，空格会直接上屏输入的拼音字母。")
+                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。")
             }
 
             Section {
@@ -60,11 +62,11 @@ struct KeyboardFeelView: View {
         @Bindable var model = model
         Form {
             Section {
-                KeyboardPreview(settings: model.settings)
+                KeyboardPreview(settings: model.settings, showToolbar: true)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             } footer: {
-                Text("可以直接点击预览里的按键感受震动和按键音。")
+                Text("可以直接点击预览里的按键感受震动和按键音，并实时预览工具栏按钮位置。")
             }
 
             Section {
@@ -181,10 +183,10 @@ struct AboutView: View {
     var body: some View {
         List {
             Section {
-                VStack(spacing: 10) {
-                    Image(systemName: "moon.stars.fill")
-                        .font(.system(size: 44))
-                        .foregroundStyle(.tint)
+                VStack(spacing: 12) {
+                    MoonBrandBadge()
+                        .frame(width: 68, height: 68)
+                        .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
                     Text("月影输入法").font(.title2.weight(.semibold))
                     Text("AY-IME \(version)").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -205,6 +207,34 @@ struct AboutView: View {
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
     }
+}
+
+private struct MoonBrandBadge: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [Color(red: 0.055, green: 0.082, blue: 0.145),
+                             Color(red: 0.141, green: 0.231, blue: 0.369)],
+                    startPoint: .top, endPoint: .bottom))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color(red: 0.59, green: 0.75, blue: 1.0).opacity(0.22), lineWidth: 1)
+                )
+            MoonMarkRepresentable()
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct MoonMarkRepresentable: UIViewRepresentable {
+    func makeUIView(context: Context) -> MoonMark {
+        let v = MoonMark()
+        v.tint = UIColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 1)
+        return v
+    }
+    func updateUIView(_ uiView: MoonMark, context: Context) {}
 }
 
 struct LegalTextView: View {

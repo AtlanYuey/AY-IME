@@ -23,35 +23,64 @@ struct KeyboardStyle: Equatable {
     var sideInset: CGFloat { 4 }
     var topInset: CGFloat { 4 }
     var bottomInset: CGFloat { 5 }
-    var candidateBarHeight: CGFloat { 46 }
 
-    func keysHeight(isLandscape: Bool) -> CGFloat {
-        (isLandscape ? 164 : 228) * heightScale
+    func keysHeight(isLandscape: Bool, isPad: Bool = false) -> CGFloat {
+        let base: CGFloat
+        if isPad {
+            base = isLandscape ? 260 : 244
+        } else {
+            base = isLandscape ? 164 : 228
+        }
+        return base * heightScale
     }
 
     // Colours ----------------------------------------------------------
-    // Dark: light grey letter keys on darker function keys, as in the reference.
+    // Opaque fills in dark mode prevent CALayer's 1pt bottom shadow from bleeding through the keycap.
     var letterKey: UIColor {
-        isDark ? UIColor(white: 1, alpha: 0.29) : .white
+        isDark ? UIColor(white: 0.34, alpha: 1) : .white
     }
     var functionKey: UIColor {
-        isDark ? UIColor(white: 1, alpha: 0.11) : UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1)
+        isDark ? UIColor(white: 0.22, alpha: 1) : UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1)
     }
     var keyShadow: UIColor {
-        isDark ? UIColor(white: 0, alpha: 0.45) : UIColor(red: 0.53, green: 0.54, blue: 0.56, alpha: 1)
+        isDark ? UIColor(white: 0.06, alpha: 0.9) : UIColor(red: 0.53, green: 0.54, blue: 0.56, alpha: 1)
     }
     var keyText: UIColor { isDark ? .white : .black }
+    var spaceText: UIColor { isDark ? UIColor(white: 1, alpha: 0.72) : UIColor(white: 0, alpha: 0.62) }
     var secondaryText: UIColor { isDark ? UIColor(white: 1, alpha: 0.55) : UIColor(white: 0, alpha: 0.5) }
-    var separator: UIColor { isDark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.1) }
+    var separator: UIColor { isDark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.11) }
     var popupFill: UIColor { isDark ? UIColor(white: 0.42, alpha: 1) : .white }
     var panelBackground: UIColor {
         isDark ? UIColor(red: 0.11, green: 0.115, blue: 0.125, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)
     }
     /// Approximates the system keyboard backdrop, for previews inside the app.
     var previewBackground: UIColor {
-        isDark ? UIColor(white: 0.17, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
+        isDark ? UIColor(white: 0.15, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
     }
     var highlightFill: UIColor { accent.withAlphaComponent(isDark ? 0.28 : 0.14) }
+
+    /// High-contrast foreground colour for text/icons drawn on top of solid `accent` fills.
+    var accentForeground: UIColor {
+        accent.relativeLuminance > 0.36 ? UIColor(white: 0.08, alpha: 1) : .white
+    }
+
+    /// Pressed fill for solid `accent` keys (darkened instead of flipping to grey).
+    var accentPressed: UIColor {
+        accent.blended(with: .black, fraction: isDark ? 0.22 : 0.18)
+    }
+
+    /// Candidate highlight colour adjusted so pale accents stay legible on light bars
+    /// and deep accents stay legible on dark bars.
+    var accentText: UIColor {
+        let lum = accent.relativeLuminance
+        if !isDark, lum > 0.26 {
+            return accent.blended(with: .black, fraction: 0.28)
+        }
+        if isDark, lum < 0.22 {
+            return accent.blended(with: .white, fraction: 0.28)
+        }
+        return accent
+    }
 
     static func make(settings: AYSettings, traits: UITraitCollection, keyboardAppearance: UIKeyboardAppearance?) -> KeyboardStyle {
         let dark: Bool
@@ -59,10 +88,14 @@ struct KeyboardStyle: Equatable {
         case .light: dark = false
         case .dark: dark = true
         case .system:
-            if keyboardAppearance == .dark { dark = true }
-            else { dark = traits.userInterfaceStyle == .dark }
+            switch keyboardAppearance {
+            case .dark: dark = true
+            case .light: dark = false
+            default: dark = traits.userInterfaceStyle == .dark
+            }
         }
-        let accent = UIColor(hex: settings.appearance.accent) ?? .systemBlue
+        let resolvedTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+        let accent = UIColor(hex: settings.appearance.accent) ?? UIColor.systemBlue.resolvedColor(with: resolvedTraits)
         let size = CGFloat(settings.appearance.fontSize)
         let weight = settings.appearance.fontWeight
         return KeyboardStyle(
@@ -84,6 +117,28 @@ extension UIColor {
         self.init(red: CGFloat((v >> 16) & 0xff) / 255,
                   green: CGFloat((v >> 8) & 0xff) / 255,
                   blue: CGFloat(v & 0xff) / 255, alpha: 1)
+    }
+
+    /// WCAG 2.1 relative luminance in sRGB.
+    var relativeLuminance: CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0.2 }
+        func linear(_ c: CGFloat) -> CGFloat {
+            c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    func blended(with other: UIColor, fraction: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 1
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 1
+        guard getRed(&r1, green: &g1, blue: &b1, alpha: &a1),
+              other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2) else { return self }
+        let t = min(max(fraction, 0), 1)
+        return UIColor(red: r1 + (r2 - r1) * t,
+                       green: g1 + (g2 - g1) * t,
+                       blue: b1 + (b2 - b1) * t,
+                       alpha: a1 + (a2 - a1) * t)
     }
 }
 

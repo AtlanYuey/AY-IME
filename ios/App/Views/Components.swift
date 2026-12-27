@@ -37,6 +37,7 @@ struct SettingsRow: View {
 struct KeyboardPreview: View {
     let settings: AYSettings
     var layout: AYSettings.Layout? = nil
+    var showToolbar = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var style: KeyboardStyle {
@@ -46,8 +47,11 @@ struct KeyboardPreview: View {
 
     var body: some View {
         let style = self.style
-        PreviewRepresentable(settings: settings, style: style, layout: layout ?? settings.input.defaultLayout)
-            .frame(height: KeyboardRootView.barHeight + style.keysHeight(isLandscape: false))
+        let barH = CandidateBar.preferredHeight(style: style, showPinyin: settings.appearance.showPinyin)
+        PreviewRepresentable(settings: settings, style: style,
+                             layout: layout ?? settings.input.defaultLayout,
+                             showToolbar: showToolbar)
+            .frame(height: barH + style.keysHeight(isLandscape: false))
             .background(Color(style.previewBackground))
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
             .animation(.smooth(duration: 0.25), value: settings.keyboard.heightScale)
@@ -59,6 +63,7 @@ private struct PreviewRepresentable: UIViewRepresentable {
     let settings: AYSettings
     let style: KeyboardStyle
     let layout: AYSettings.Layout
+    let showToolbar: Bool
 
     static let demo = RimeSnapshot(
         preedit: "yue ying",
@@ -71,7 +76,7 @@ private struct PreviewRepresentable: UIViewRepresentable {
     private func context() -> LayoutContext {
         var c = LayoutContext()
         c.t9 = layout == .t9
-        c.returnTitle = "确认"
+        c.returnTitle = showToolbar ? "换行" : "确认"
         return c
     }
 
@@ -81,19 +86,23 @@ private struct PreviewRepresentable: UIViewRepresentable {
         feedback.configure(settings.keyboard, fullAccess: true)
         context.coordinator.feedback = feedback
         view.keys.onKeyDown = { model in feedback.keyDown(model) }
-        view.keys.calloutsEnabled = settings.keyboard.keyPopup
-        view.bar.toolbarAlignment = settings.keyboard.toolbarAlignment
-        view.keys.sideList.setItems(T9Pinyin.choices(forDigits: "98"))
-        view.update(snapshot: Self.demo)
+        apply(to: view, coordinator: context.coordinator)
         return view
     }
 
     func updateUIView(_ view: KeyboardRootView, context: Context) {
+        apply(to: view, coordinator: context.coordinator)
+    }
+
+    private func apply(to view: KeyboardRootView, coordinator: Coordinator) {
         view.update(style: style, layout: KeyboardLayouts.make(self.context()), showPinyin: settings.appearance.showPinyin)
         view.keys.calloutsEnabled = settings.keyboard.keyPopup
-        context.coordinator.feedback?.configure(settings.keyboard, fullAccess: true)
-        view.keys.sideList.setItems(T9Pinyin.choices(forDigits: "98"))
-        view.update(snapshot: Self.demo)
+        view.bar.toolbarAlignment = settings.keyboard.toolbarAlignment
+        view.bar.setToolbar(t9: layout == .t9, traditional: settings.input.traditional,
+                            editing: false, clipboardOpen: false, message: nil)
+        coordinator.feedback?.configure(settings.keyboard, fullAccess: true)
+        view.keys.sideList.setItems(showToolbar ? T9Pinyin.idlePunctuation : T9Pinyin.choices(forDigits: "98"))
+        view.update(snapshot: showToolbar ? RimeSnapshot() : Self.demo)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

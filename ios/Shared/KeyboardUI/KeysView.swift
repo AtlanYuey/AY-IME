@@ -15,6 +15,9 @@ final class KeysView: UIView {
     var onPress: ((KeyModel) -> Void)?             // a finger lands on a key
     var onGlobe: ((UIView, UIEvent?) -> Void)?
     var onCursorMove: ((Int) -> Void)?
+    var onCursorMoveVertical: ((Int) -> Void)?
+    var onCursorModeChange: ((Bool) -> Void)?
+    var onShiftChordEnd: (() -> Void)?
     var onSideListSelect: ((Int) -> Void)?
 
     var calloutsEnabled = true
@@ -25,6 +28,7 @@ final class KeysView: UIView {
     private var keyViews: [KeyView] = []
     private let callout = KeyCalloutView()
     private var calloutOwner: Int?
+    private var calloutHideWork: DispatchWorkItem?
     let sideList = T9SideList()
 
     private struct Tracked {
@@ -33,13 +37,18 @@ final class KeysView: UIView {
         var alternate = false
         var cursorMode = false
         var lastCursorX: CGFloat = 0
+        var lastCursorY: CGFloat = 0
         var fired = false
         var deleteSwipe: DeleteSwipe = .none
+        var shiftChordUsed = false
     }
     private enum DeleteSwipe { case none, up, down }
     private var tracked: [ObjectIdentifier: Tracked] = [:]
     private var globeTouch: ObjectIdentifier?
-    private var repeatTimer: Timer?
+    private var globeKeyIndex: Int?
+    private var layoutGeneration = 0
+    nonisolated(unsafe) private var repeatTimer: Timer?
+    nonisolated(unsafe) private var spaceHoldTimer: Timer?
 
     init(layout: KeyboardLayout, style: KeyboardStyle) {
         self.layout = layout
@@ -54,8 +63,18 @@ final class KeysView: UIView {
         addSubview(callout)
     }
 
+    deinit {
+        repeatTimer?.invalidate()
+        spaceHoldTimer?.invalidate()
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { cancelAllTouches() }
+    }
 
     func update(layout: KeyboardLayout, style: KeyboardStyle) {
         let styleChanged = style != self.style
@@ -76,6 +95,7 @@ final class KeysView: UIView {
     }
 
     private func rebuild() {
+        layoutGeneration += 1
         keyViews.forEach { $0.removeFromSuperview() }
         keyViews = layout.keys.map { KeyView(model: $0.model, style: style) }
         for v in keyViews { insertSubview(v, belowSubview: callout.superview == nil ? sideList : callout) }
@@ -113,11 +133,11 @@ final class KeysView: UIView {
         }
     }
 
-    /// The key nearest to `p`, so the gaps between keys still register.
+    /// The key nearest to `p`, bounded so off-keyboard touches do not register.
     private func keyIndex(at p: CGPoint) -> Int? {
         if !sideList.isHidden, sideList.frame.contains(p) { return nil }
         var best: Int?
-        var bestDistance = CGFloat.greatestFiniteMagnitude
+        var bestDistance: CGFloat = 44 * 44
         for (i, v) in keyViews.enumerated() {
             let f = v.frame
             let dx = max(f.minX - p.x, 0, p.x - f.maxX)
@@ -128,32 +148,50 @@ final class KeysView: UIView {
         return best
     }
 
+    private func markShiftChordUsed() {
+        for (id, var other) in tracked where other.index < keyViews.count && keyViews[other.index].model.action == .shift {
+            other.shiftChordUsed = true
+            tracked[id] = other
+        }
+    }
+
     // MARK: touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let p = touch.location(in: self)
-            guard let i = keyIndex(at: p) else { continue }
-            let model = keyViews[i].model
+            guard let initialIndex = keyIndex(at: p), initialIndex < keyViews.count else { continue }
+            let initialModel = keyViews[initialIndex].model
+            guard initialModel.enabled else { continue }
             let id = ObjectIdentifier(touch)
 
-            if model.action == .nextKeyboard {
+            if initialModel.action == .nextKeyboard {
                 globeTouch = id
-                press(i)
-                onKeyDown?(model)
-                onGlobe?(self, event)
+                globeKeyIndex = initialIndex
+                press(initialIndex)
+                onKeyDown?(initialModel)
+                onGlobe?(keyViews[initialIndex], event)
                 continue
             }
+
             // A new key while another is held: commit the earlier one now.
-            for (otherID, other) in tracked where !other.fired {
+            let genBefore = layoutGeneration
+            let pendingOthers = tracked.filter { !$0.value.fired }
+            for (otherID, other) in pendingOthers {
+                guard layoutGeneration == genBefore, other.index < keyViews.count else { break }
                 let m = keyViews[other.index].model
                 if m.repeats || m.action == .shift || other.cursorMode { continue }
-                fire(other)
-                release(other.index)
                 tracked.removeValue(forKey: otherID)
+                release(other.index, linger: false)
+                fire(other)
             }
 
-            var t = Tracked(index: i, start: p)
+            // Re-resolve the new touch if committing the earlier key rebuilt the layout.
+            guard let i = keyIndex(at: p), i < keyViews.count else { continue }
+            let model = keyViews[i].model
+            guard model.enabled else { continue }
+
+            var t = Tracked(index: i, start: p, lastCursorX: p.x, lastCursorY: p.y)
             press(i)
             onPress?(model)
             onKeyDown?(model)
@@ -164,6 +202,8 @@ final class KeysView: UIView {
                 onAction?(model.action)
                 t.fired = true
                 startRepeat(model)
+            } else if model.action == .space, cursorDragEnabled {
+                startSpaceHold(touchID: id)
             }
             tracked[id] = t
         }
@@ -172,8 +212,12 @@ final class KeysView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
-            if id == globeTouch { onGlobe?(self, event); continue }
-            guard var t = tracked[id] else { continue }
+            if id == globeTouch {
+                let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
+                onGlobe?(target, event)
+                continue
+            }
+            guard var t = tracked[id], t.index < keyViews.count else { continue }
             let p = touch.location(in: self)
             let model = keyViews[t.index].model
 
@@ -183,8 +227,7 @@ final class KeysView: UIView {
                 if swipe != t.deleteSwipe {
                     t.deleteSwipe = swipe
                     if swipe == .none {
-                        callout.hide()
-                        calloutOwner = nil
+                        hideCalloutImmediately()
                     } else {
                         stopRepeat()
                         onKeyDown?(model)
@@ -192,28 +235,58 @@ final class KeysView: UIView {
                     }
                 }
             } else if model.action == .space, cursorDragEnabled {
-                if !t.cursorMode, abs(p.x - t.start.x) > 14 {
+                if !t.cursorMode, hypot(p.x - t.start.x, p.y - t.start.y) > 16 {
+                    stopSpaceHold()
                     t.cursorMode = true
                     t.lastCursorX = p.x
+                    t.lastCursorY = p.y
+                    onCursorModeChange?(true)
                 }
                 if t.cursorMode {
-                    let step: CGFloat = 9
-                    let delta = Int((p.x - t.lastCursorX) / step)
-                    if delta != 0 {
-                        onCursorMove?(delta)
-                        t.lastCursorX += CGFloat(delta) * step
+                    let stepX: CGFloat = 9
+                    let deltaX = Int((p.x - t.lastCursorX) / stepX)
+                    if deltaX != 0 {
+                        onCursorMove?(deltaX)
+                        t.lastCursorX += CGFloat(deltaX) * stepX
+                    }
+                    let stepY: CGFloat = 22
+                    let deltaY = Int((p.y - t.lastCursorY) / stepY)
+                    if deltaY != 0 {
+                        onCursorMoveVertical?(deltaY)
+                        t.lastCursorY += CGFloat(deltaY) * stepY
                     }
                 }
-            } else if let alt = model.alternate, abs(t.start.y - p.y) > 22 {
-                if !t.alternate {
-                    t.alternate = true
-                    showCallout(text: alt, for: t.index)
+            } else if let alt = model.alternate {
+                let dx = p.x - t.start.x
+                let dy = p.y - t.start.y
+                if abs(dy) > 24 && abs(dy) > abs(dx) * 1.2 {
+                    if !t.alternate {
+                        t.alternate = true
+                        keyViews[t.index].showsCallout = true
+                        showCallout(text: alt, for: t.index, force: true)
+                    }
+                } else if t.alternate && abs(dy) < 14 {
+                    t.alternate = false
+                    if calloutsEnabled && model.callout {
+                        showCallout(text: model.title, for: t.index)
+                    } else {
+                        keyViews[t.index].showsCallout = false
+                        hideCalloutImmediately()
+                    }
+                } else if !t.alternate && !model.repeats && model.action != .shift && !t.fired,
+                          let j = keyIndex(at: p), j != t.index, j < keyViews.count,
+                          Self.canSlide(keyViews[j].model) {
+                    release(t.index, linger: false)
+                    t.index = j
+                    t.start = p
+                    press(j)
                 }
             } else if !model.repeats, model.action != .shift, !t.fired,
-                      let j = keyIndex(at: p), j != t.index,
+                      let j = keyIndex(at: p), j != t.index, j < keyViews.count,
                       Self.canSlide(keyViews[j].model) {
-                release(t.index)
+                release(t.index, linger: false)
                 t.index = j
+                t.start = p
                 t.alternate = false
                 press(j)
             }
@@ -225,27 +298,37 @@ final class KeysView: UIView {
         for touch in touches {
             let id = ObjectIdentifier(touch)
             if id == globeTouch {
-                onGlobe?(self, event)
+                let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
+                onGlobe?(target, event)
                 globeTouch = nil
+                globeKeyIndex = nil
                 releaseAll(where: { $0.model.action == .nextKeyboard })
                 continue
             }
             guard let t = tracked.removeValue(forKey: id) else { continue }
-            if keyViews[t.index].model.repeats { stopRepeat() }
+            guard t.index < keyViews.count else { continue }
+            let model = keyViews[t.index].model
+            if model.repeats { stopRepeat() }
+            if model.action == .space { stopSpaceHold() }
+            if t.cursorMode { onCursorModeChange?(false) }
+            if model.action == .shift && t.shiftChordUsed { onShiftChordEnd?() }
             switch t.deleteSwipe {
             case .up: onAction?(.clearAll)
             case .down: onAction?(.restoreDeleted)
             case .none: break
             }
+            let shouldLinger = model.callout && !t.cursorMode && t.deleteSwipe == .none
+            release(t.index, linger: shouldLinger)
             if !t.fired, !t.cursorMode { fire(t) }
-            release(t.index)
         }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where ObjectIdentifier(touch) == globeTouch {
-            onGlobe?(self, event)
+            let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
+            onGlobe?(target, event)
             globeTouch = nil
+            globeKeyIndex = nil
         }
         cancelAllTouches()
     }
@@ -258,8 +341,10 @@ final class KeysView: UIView {
     }
 
     private func fire(_ t: Tracked) {
+        guard t.index < keyViews.count else { return }
         let model = keyViews[t.index].model
         guard model.enabled else { return }
+        if case .character = model.action { markShiftChordUsed() }
         if t.alternate, let alt = model.alternate {
             onAction?(.character(alt))
         } else {
@@ -267,45 +352,93 @@ final class KeysView: UIView {
         }
     }
 
-    private func cancelAllTouches() {
+    func cancelAllTouches() {
         stopRepeat()
-        for t in tracked.values where t.index < keyViews.count { release(t.index) }
+        stopSpaceHold()
+        let hadCursor = tracked.values.contains { $0.cursorMode }
+        for t in tracked.values where t.index < keyViews.count { release(t.index, linger: false) }
         tracked.removeAll()
         globeTouch = nil
-        callout.hide()
-        calloutOwner = nil
+        globeKeyIndex = nil
+        hideCalloutImmediately()
+        if hadCursor { onCursorModeChange?(false) }
     }
 
     // MARK: visuals
 
     private func press(_ i: Int) {
+        guard i < keyViews.count else { return }
+        calloutHideWork?.cancel()
+        calloutHideWork = nil
         let v = keyViews[i]
         if calloutsEnabled, v.model.callout {
             v.showsCallout = true
             showCallout(text: v.model.title, for: i)
+        } else {
+            hideCalloutImmediately()
         }
         v.isPressed = true
     }
 
-    private func release(_ i: Int) {
+    private func release(_ i: Int, linger: Bool = false) {
         guard i < keyViews.count else { return }
         keyViews[i].isPressed = false
         keyViews[i].showsCallout = false
         if calloutOwner == i {
-            callout.hide()
-            calloutOwner = nil
+            if linger {
+                calloutHideWork?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.calloutOwner == i else { return }
+                        self.callout.hide()
+                        self.calloutOwner = nil
+                    }
+                }
+                calloutHideWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.045, execute: work)
+            } else {
+                hideCalloutImmediately()
+            }
         }
     }
 
+    private func hideCalloutImmediately() {
+        calloutHideWork?.cancel()
+        calloutHideWork = nil
+        callout.hide()
+        calloutOwner = nil
+    }
+
     private func releaseAll(where predicate: (KeyView) -> Bool) {
-        for (i, v) in keyViews.enumerated() where predicate(v) { release(i) }
+        for (i, v) in keyViews.enumerated() where predicate(v) { release(i, linger: false) }
     }
 
     private func showCallout(text: String, for i: Int, force: Bool = false) {
-        guard calloutsEnabled || force else { return }
+        guard (calloutsEnabled || force), i < keyViews.count else { return }
+        calloutHideWork?.cancel()
+        calloutHideWork = nil
         callout.show(text: text, keyRect: keyViews[i].frame, container: bounds, style: style)
         calloutOwner = i
         bringSubviewToFront(callout)
+    }
+
+    // MARK: spacebar hold trackpad
+
+    private func startSpaceHold(touchID: ObjectIdentifier) {
+        stopSpaceHold()
+        spaceHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, var t = self.tracked[touchID], !t.cursorMode, self.cursorDragEnabled else { return }
+                t.cursorMode = true
+                self.tracked[touchID] = t
+                self.onCursorModeChange?(true)
+            }
+        }
+    }
+
+    private func stopSpaceHold() {
+        spaceHoldTimer?.invalidate()
+        spaceHoldTimer = nil
     }
 
     // MARK: key repeat

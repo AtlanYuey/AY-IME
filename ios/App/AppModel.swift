@@ -29,6 +29,7 @@ final class AppModel {
     private(set) var isUpdatingHotwords = false
     private(set) var hotwordMessage: String?
     private(set) var keyboardSeen = false
+    private(set) var keyboardAdded = false
 
     private(set) var syncState = SyncStore.load()
     private(set) var syncConnection: SyncConnection = .unknown
@@ -39,6 +40,8 @@ final class AppModel {
 
     private var deployTask: Task<Void, Never>?
     private var deployAgain = false
+    private var deployBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var suppressSettingsSave = false
 
     init() {
         AppGroup.ensureDirectories()
@@ -56,6 +59,14 @@ final class AppModel {
     }
 
     func onBecameActive() {
+        let latest = AYSettings.load()
+        if latest != settings {
+            suppressSettingsSave = true
+            settings = latest
+            suppressSettingsSave = false
+        }
+        FontRegistry.registerAll()
+        importedFonts = FontRegistry.importedFonts()
         engineState = EngineState.load()
         syncState = SyncStore.load()
         refreshKeyboardStatus()
@@ -67,6 +78,9 @@ final class AppModel {
     func refreshKeyboardStatus() {
         let seen = UserDefaults(suiteName: AppGroup.identifier)?.double(forKey: AppGroup.keyboardSeenKey) ?? 0
         keyboardSeen = seen > 0
+        let keyboards = UserDefaults.standard.stringArray(forKey: "AppleKeyboards") ?? []
+        let extensionID = (Bundle.main.bundleIdentifier ?? "com.atlanyuey.ayime") + ".keyboard"
+        keyboardAdded = keyboards.contains { $0 == extensionID || $0.hasPrefix(extensionID + ".") }
     }
 
     var needsDeploy: Bool {
@@ -78,6 +92,7 @@ final class AppModel {
     // MARK: settings
 
     private func settingsDidChange(from old: AYSettings) {
+        guard !suppressSettingsSave else { return }
         settings.save()
         if RimeConfigWriter.render(settings).hash != RimeConfigWriter.render(old).hash {
             scheduleDeploy()
@@ -95,6 +110,13 @@ final class AppModel {
 
     // MARK: deployment
 
+    private func endDeployBackgroundTask() {
+        guard deployBackgroundTask != .invalid else { return }
+        let id = deployBackgroundTask
+        deployBackgroundTask = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
     func deploy(force: Bool = false) async {
         guard deployState != .deploying else {
             deployAgain = true
@@ -103,11 +125,16 @@ final class AppModel {
         deployState = .deploying
         let snapshot = settings
         let app = UIApplication.shared
-        let background = app.beginBackgroundTask(withName: "deploy")
+        endDeployBackgroundTask()
+        deployBackgroundTask = app.beginBackgroundTask(withName: "deploy") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.endDeployBackgroundTask()
+            }
+        }
         let outcome = await Task.detached(priority: .userInitiated) {
             Deployer.run(settings: snapshot, force: force)
         }.value
-        app.endBackgroundTask(background)
+        endDeployBackgroundTask()
         engineState = EngineState.load()
         deployState = outcome.ok ? .idle : .failed(outcome.message ?? "部署失败")
         if deployAgain {
@@ -166,7 +193,7 @@ final class AppModel {
     // MARK: sync
 
     func handleOpenURL(_ url: URL) {
-        guard let link = PairingLink(url: url) else { return }
+        guard pairingPhase != .working, let link = PairingLink(url: url) else { return }
         pairingPhase = .ready
         pendingPairing = link
     }
@@ -217,6 +244,10 @@ final class AppModel {
         let text = text.trimmingCharacters(in: .newlines)
         guard !text.isEmpty else {
             clipboardMessage = "剪贴板里没有文字"
+            return
+        }
+        guard text.utf8.count <= SyncStore.maxClipboardBytes else {
+            clipboardMessage = "剪贴板文字过大（超过 1 MB）"
             return
         }
         clipboardMessage = "正在发送…"

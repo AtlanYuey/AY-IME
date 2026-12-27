@@ -104,13 +104,14 @@ final class EditPanel: UIView {
     }
 }
 
-/// A rounded key that fires on touch-down and, if `repeats`, keeps firing while held.
+/// A rounded key: repeating keys fire on touch-down and repeat while held;
+/// one-shot actions (Copy/Cut/Paste/Close) fire on touch-up inside to avoid accidents.
 private final class EditButton: UIControl {
     var onFire: (() -> Void)?
     private let repeats: Bool
     private let icon = UIImageView()
     private let label = UILabel()
-    private var timer: Timer?
+    nonisolated(unsafe) private var timer: Timer?
     private var fill = UIColor.clear
     private var pressedFill = UIColor.clear
 
@@ -137,8 +138,17 @@ private final class EditButton: UIControl {
         accessibilityTraits = .button
     }
 
+    deinit {
+        timer?.invalidate()
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { stop() }
+    }
 
     func apply(fill: UIColor, pressed: UIColor, tint: UIColor, radius: CGFloat, shadow: UIColor) {
         self.fill = fill
@@ -164,12 +174,14 @@ private final class EditButton: UIControl {
         if label.text?.isEmpty ?? true {
             icon.frame = bounds
             label.frame = .zero
-        } else if bounds.width > 120 {
-            // Wide key: icon and title side by side.
-            let w = label.intrinsicContentSize.width
-            let total = 22 + 6 + w
-            icon.frame = CGRect(x: (bounds.width - total) / 2, y: 0, width: 22, height: bounds.height)
-            label.frame = CGRect(x: icon.frame.maxX + 6, y: 0, width: w, height: bounds.height)
+        } else if bounds.width > 120 || bounds.height < 44 {
+            // Wide or landscape-height key: icon and title side by side.
+            let w = min(bounds.width - 28, label.intrinsicContentSize.width)
+            let iconW: CGFloat = 18
+            let gap: CGFloat = 4
+            let total = iconW + gap + w
+            icon.frame = CGRect(x: (bounds.width - total) / 2, y: 0, width: iconW, height: bounds.height)
+            label.frame = CGRect(x: icon.frame.maxX + gap, y: 0, width: w, height: bounds.height)
         } else {
             icon.frame = CGRect(x: 0, y: bounds.height / 2 - 19, width: bounds.width, height: 22)
             label.frame = CGRect(x: 2, y: bounds.height / 2 + 4, width: bounds.width - 4, height: 16)
@@ -177,8 +189,8 @@ private final class EditButton: UIControl {
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        onFire?()
         if repeats {
+            onFire?()
             timer?.invalidate()
             timer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -191,7 +203,13 @@ private final class EditButton: UIControl {
         return true
     }
 
-    override func endTracking(_ touch: UITouch?, with event: UIEvent?) { stop() }
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        stop()
+        if !repeats, let touch, bounds.insetBy(dx: -16, dy: -16).contains(touch.location(in: self)) {
+            onFire?()
+        }
+    }
+
     override func cancelTracking(with event: UIEvent?) { stop() }
 
     private func stop() {

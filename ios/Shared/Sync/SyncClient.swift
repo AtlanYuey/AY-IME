@@ -3,9 +3,10 @@ import Foundation
 import Network
 
 /// One encrypted connection to the paired computer (docs/SYNC.md).
-/// Requests on one connection must not overlap.
+/// Requests are serialized internally so AES-GCM counters never overlap.
 final class SyncConnection: @unchecked Sendable {
     static let maxFrame = 64 * 1024 * 1024 + 16
+    private static let readChunkSize = 65_536
 
     private let connection: NWConnection
     private let queue: DispatchQueue
@@ -15,6 +16,8 @@ final class SyncConnection: @unchecked Sendable {
     private var sendCounter: UInt64 = 0
     private var receiveCounter: UInt64 = 0
     private var deadlineToken = 0
+    private var isRequestInFlight = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     private init(connection: NWConnection, queue: DispatchQueue) {
         self.connection = connection
@@ -39,28 +42,82 @@ final class SyncConnection: @unchecked Sendable {
         return conn
     }
 
-    func close() { connection.cancel() }
+    func close() {
+        lock.lock()
+        sendKey = nil
+        receiveKey = nil
+        deadlineToken += 1
+        lock.unlock()
+        connection.cancel()
+    }
+
+    private func acquireTurn() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if !isRequestInFlight {
+                isRequestInFlight = true
+                lock.unlock()
+                cont.resume()
+            } else {
+                waiters.append(cont)
+                lock.unlock()
+            }
+        }
+    }
+
+    private func releaseTurn() {
+        lock.lock()
+        if let next = waiters.first {
+            waiters.removeFirst()
+            lock.unlock()
+            next.resume()
+        } else {
+            isRequestInFlight = false
+            lock.unlock()
+        }
+    }
 
     func request(_ request: SyncRequest, timeout: TimeInterval = 20) async throws -> SyncResponse {
-        guard let sendKey, let receiveKey else { throw SyncError.closed }
+        await acquireTurn()
+        defer { releaseTurn() }
+
+        lock.lock()
+        let sKey = sendKey
+        let rKey = receiveKey
+        let sCtr = sendCounter
+        let rCtr = receiveCounter
+        lock.unlock()
+
+        guard let sKey, let rKey, sCtr < UInt64.max, rCtr < UInt64.max else { throw SyncError.closed }
         setDeadline(timeout)
         defer { clearDeadline() }
+
         let plain = try JSONEncoder().encode(request)
-        let sealed = try SyncCrypto.seal(plain, key: sendKey, counter: sendCounter)
-        sendCounter += 1
+        guard plain.count + 16 <= Self.maxFrame else { throw SyncError.protocolError }
+        let sealed = try SyncCrypto.seal(plain, key: sKey, counter: sCtr)
+        lock.lock(); sendCounter = sCtr + 1; lock.unlock()
+
         do {
             try await send(sealed)
             let frame = try await readFrame(max: Self.maxFrame)
-            let body = try SyncCrypto.open(frame, key: receiveKey, counter: receiveCounter)
-            receiveCounter += 1
+            let body = try SyncCrypto.open(frame, key: rKey, counter: rCtr)
+            lock.lock(); receiveCounter = rCtr + 1; lock.unlock()
             let response = try JSONDecoder().decode(SyncResponse.self, from: body)
-            if response.ok == false { throw SyncError.server(response.error ?? "error") }
+            guard let ok = response.ok else {
+                close()
+                throw SyncError.protocolError
+            }
+            if !ok { throw SyncError.server(response.error ?? "error") }
             return response
         } catch let error as SyncError {
+            if case .server = error { throw error }
+            close()
             throw error
         } catch is DecodingError {
+            close()
             throw SyncError.protocolError
         } catch {
+            close()
             throw SyncError.closed
         }
     }
@@ -103,13 +160,16 @@ final class SyncConnection: @unchecked Sendable {
         guard reply.v == 1, reply.id == computerID, let text = reply.nonce,
               let serverNonce = Data(base64Encoded: text), serverNonce.count == 16 else { throw SyncError.protocolError }
         let keys = SyncCrypto.sessionKeys(deviceKey: deviceKey, clientNonce: clientNonce, serverNonce: serverNonce)
+        lock.lock()
         sendKey = keys.send
         receiveKey = keys.receive
+        lock.unlock()
     }
 
     // MARK: framing
 
     private func send(_ data: Data) async throws {
+        guard data.count <= Self.maxFrame else { throw SyncError.protocolError }
         let n = UInt32(data.count)
         var frame = Data([UInt8(n >> 24), UInt8((n >> 16) & 0xff), UInt8((n >> 8) & 0xff), UInt8(n & 0xff)])
         frame.append(data)
@@ -121,18 +181,30 @@ final class SyncConnection: @unchecked Sendable {
         }
     }
 
+    /// Reads exactly `count` bytes in bounded chunks so multi-megabyte dictionary
+    /// frames do not exceed NWConnection's single-receive buffer limit.
     private func receive(exactly count: Int) async throws -> Data {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-            connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
-                if let error {
-                    cont.resume(throwing: error)
-                } else if let data, data.count == count {
-                    cont.resume(returning: data)
-                } else {
-                    cont.resume(throwing: SyncError.closed)
+        var buffer = Data()
+        buffer.reserveCapacity(min(count, 256 * 1024))
+        while buffer.count < count {
+            let remaining = count - buffer.count
+            let chunkLimit = min(remaining, Self.readChunkSize)
+            let chunk: Data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: chunkLimit) { data, _, isComplete, error in
+                    if let error {
+                        cont.resume(throwing: error)
+                    } else if let data, !data.isEmpty {
+                        cont.resume(returning: data)
+                    } else if isComplete {
+                        cont.resume(throwing: SyncError.closed)
+                    } else {
+                        cont.resume(throwing: SyncError.closed)
+                    }
                 }
             }
+            buffer.append(chunk)
         }
+        return buffer
     }
 
     private func readFrame(max: Int) async throws -> Data {
@@ -164,52 +236,90 @@ final class SyncConnection: @unchecked Sendable {
     }
 }
 
-/// Starts a connection to every known address of the computer at once and keeps
-/// the first one that becomes ready.
+/// Connects to known IPv4 addresses first and staggers Bonjour slightly behind
+/// (Happy Eyeballs) so normal reconnects do not flood the server with cancelled sockets.
 private final class ConnectRace: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<NWConnection, Error>?
     private var connections: [NWConnection] = []
     private var lost = 0
+    private var total = 0
     private var done = false
 
     func run(endpoints: [NWEndpoint], queue: DispatchQueue, timeout: TimeInterval) async throws -> NWConnection {
         guard !endpoints.isEmpty else { throw SyncError.unreachable }
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<NWConnection, Error>) in
-            lock.lock()
-            continuation = cont
-            for endpoint in endpoints {
-                let parameters = NWParameters.tcp
-                parameters.prohibitedInterfaceTypes = [.cellular]
-                if let tcp = parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
-                    tcp.connectionTimeout = max(1, Int(timeout.rounded(.up)))
-                    tcp.noDelay = true
-                }
-                connections.append(NWConnection(to: endpoint, using: parameters))
-            }
-            let all = connections
-            lock.unlock()
+        let direct = endpoints.filter {
+            if case .service = $0 { return false }
+            return true
+        }
+        let bonjour = endpoints.filter {
+            if case .service = $0 { return true }
+            return false
+        }
+        let staggerBonjour = !direct.isEmpty && !bonjour.isEmpty
 
-            for c in all {
-                c.stateUpdateHandler = { [weak self, weak c] state in
-                    guard let self, let c else { return }
-                    switch state {
-                    case .ready: self.finish(winner: c)
-                    case .failed, .cancelled: self.connectionLost()
-                    case .waiting: c.cancel()   // no route right now: counts as lost
-                    default: break
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<NWConnection, Error>) in
+                lock.lock()
+                continuation = cont
+                total = endpoints.count
+                lock.unlock()
+
+                if staggerBonjour {
+                    startGroup(direct, queue: queue, timeout: timeout)
+                    queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                        guard let self else { return }
+                        self.lock.lock()
+                        let stillRunning = !self.done
+                        self.lock.unlock()
+                        if stillRunning { self.startGroup(bonjour, queue: queue, timeout: timeout) }
                     }
+                } else {
+                    startGroup(endpoints, queue: queue, timeout: timeout)
                 }
-                c.start(queue: queue)
+                queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(winner: nil) }
             }
-            queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(winner: nil) }
+        } onCancel: { [weak self] in
+            self?.finish(winner: nil)
+        }
+    }
+
+    private func startGroup(_ list: [NWEndpoint], queue: DispatchQueue, timeout: TimeInterval) {
+        var started: [NWConnection] = []
+        lock.lock()
+        guard !done else { lock.unlock(); return }
+        for endpoint in list {
+            let parameters = NWParameters.tcp
+            parameters.prohibitedInterfaceTypes = [.cellular]
+            if let tcp = parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+                tcp.connectionTimeout = max(1, Int(timeout.rounded(.up)))
+                tcp.noDelay = true
+            }
+            let c = NWConnection(to: endpoint, using: parameters)
+            connections.append(c)
+            started.append(c)
+        }
+        lock.unlock()
+
+        for c in started {
+            c.stateUpdateHandler = { [weak self, weak c] state in
+                guard let self, let c else { return }
+                switch state {
+                case .ready: self.finish(winner: c)
+                case .failed, .cancelled: self.connectionLost()
+                // Do not cancel on .waiting: iOS holds connections in .waiting while
+                // the Local Network permission prompt is on screen.
+                default: break
+                }
+            }
+            c.start(queue: queue)
         }
     }
 
     private func connectionLost() {
         lock.lock()
         lost += 1
-        let allLost = lost >= connections.count
+        let allLost = lost >= total
         lock.unlock()
         if allLost { finish(winner: nil) }
     }
@@ -257,6 +367,22 @@ extension PairedComputer {
 enum SyncClient {
     private static var now: Double { Date().timeIntervalSince1970 }
 
+    private static func applyMetadata(_ response: SyncResponse, to computer: inout PairedComputer) {
+        if let name = response.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            computer.name = String(name.prefix(40))
+        }
+        if let addresses = response.addresses {
+            let valid = addresses.filter(PairingLink.isIPv4)
+            if !valid.isEmpty { computer.addresses = Array(valid.prefix(4)) }
+        }
+        if let port = response.port, port > 0 {
+            computer.port = port
+        }
+        if let sn = response.serviceName, !sn.isEmpty {
+            computer.serviceName = PairingLink.truncateUTF8(sn, maxBytes: 63)
+        }
+    }
+
     /// Completes pairing with the computer that showed `link`.
     static func pair(_ link: PairingLink, deviceName: String) async throws -> PairedComputer {
         let state = SyncStore.load()
@@ -267,7 +393,7 @@ enum SyncClient {
                                                  deviceID: state.deviceID, deviceKey: key, pairing: true, timeout: 6)
         defer { conn.close() }
         let response = try await conn.request(SyncRequest(op: "pair", name: deviceName))
-        if let a = response.addresses, !a.isEmpty { computer.addresses = Array(a.prefix(4)) }
+        applyMetadata(response, to: &computer)
         if let old = state.computer?.id, old != computer.id { SyncKeychain.delete(account: old) }
         SyncStore.saveKey(key, for: computer.id)
         let paired = computer
@@ -290,14 +416,16 @@ enum SyncClient {
         return conn
     }
 
-    /// Checks the connection and refreshes the computer's addresses.
+    /// Checks the connection and refreshes the computer's metadata (name, addresses, port, serviceName).
     @discardableResult
     static func ping(on conn: SyncConnection) async throws -> SyncResponse {
         let response = try await conn.request(SyncRequest(op: "ping"))
-        let addresses = response.addresses ?? []
         SyncStore.update { s in
             s.lastContact = now
-            if !addresses.isEmpty { s.computer?.addresses = Array(addresses.prefix(4)) }
+            if var computer = s.computer {
+                applyMetadata(response, to: &computer)
+                s.computer = computer
+            }
         }
         return response
     }
@@ -309,6 +437,7 @@ enum SyncClient {
     }
 
     static func sendClipboard(_ text: String) async throws {
+        guard text.utf8.count <= SyncStore.maxClipboardBytes else { throw SyncError.server("too-large") }
         let conn = try await connect()
         defer { conn.close() }
         _ = try await conn.request(SyncRequest(op: "clip.put", text: text))

@@ -5,10 +5,12 @@ import UIKit
 /// round buttons (layout, 繁/简, clipboard overview, text editing) and a button
 /// that hides the keyboard.
 final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    enum ToolbarItem { case toggleLayout, traditional, clipboard, edit, dismiss, suggestion }
+    enum ToolbarItem { case toggleLayout, traditional, clipboard, edit, dismiss, suggestion, dismissSuggestion }
 
     var onSelect: ((Int) -> Void)?
     var onExpand: (() -> Void)?
+    var onLoadMore: (() -> Void)?
+    var onDeleteCandidate: ((Int) -> Void)?
     var onToolbar: ((ToolbarItem) -> Void)?
 
     private var style: KeyboardStyle
@@ -19,6 +21,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private(set) var candidates: [RimeCandidateItem] = []
     private var highlighted = 0
     private var composing = false
+    private var lastInput = ""
+    private var hasMoreCandidates = false
+    private var lastCollectionSize = CGSize.zero
 
     private let preeditLabel = UILabel()
     private let flow: UICollectionViewFlowLayout
@@ -34,11 +39,17 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private let dismissButton = RoundToolButton()
     private let messageLabel = UILabel()
     private let chip = UIButton(type: .system)
+    private let chipDismiss = UIButton(type: .system)
     private var hasMessage = false
     private var hasChip = false
 
-    static let preeditHeight: CGFloat = 16
+    static let preeditHeight: CGFloat = 18
     static let toolSize: CGFloat = 36
+
+    static func preferredHeight(style: KeyboardStyle, showPinyin: Bool) -> CGFloat {
+        let candidateRow = ceil(style.candidateFont.lineHeight) + 10
+        return max(52, (showPinyin ? preeditHeight : 0) + candidateRow)
+    }
 
     init(style: KeyboardStyle) {
         self.style = style
@@ -60,6 +71,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         collection.dataSource = self
         collection.delegate = self
         collection.register(CandidateCell.self, forCellWithReuseIdentifier: CandidateCell.reuseID)
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.45
+        collection.addGestureRecognizer(longPress)
         addSubview(collection)
 
         expandButton.setImage(UIImage(systemName: "chevron.down",
@@ -107,7 +121,13 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         chip.addTarget(self, action: #selector(chipTapped), for: .touchUpInside)
         chip.isHidden = true
 
-        for v in [logo, layoutButton, traditionalButton, clipboardButton, editButton, messageLabel, chip, dismissButton] as [UIView] {
+        chipDismiss.setImage(UIImage(systemName: "xmark.circle.fill",
+                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+        chipDismiss.accessibilityLabel = "忽略粘贴建议"
+        chipDismiss.addTarget(self, action: #selector(chipDismissTapped), for: .touchUpInside)
+        chipDismiss.isHidden = true
+
+        for v in [logo, layoutButton, traditionalButton, clipboardButton, editButton, messageLabel, chip, chipDismiss, dismissButton] as [UIView] {
             toolbar.addSubview(v)
         }
         addSubview(toolbar)
@@ -135,13 +155,19 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     func update(snapshot: RimeSnapshot) {
         let wasComposing = composing
         composing = snapshot.isComposing
+        hasMoreCandidates = snapshot.hasMoreCandidates
         preeditLabel.text = snapshot.preedit
+        let isAppend = snapshot.input == lastInput
+            && !candidates.isEmpty
+            && snapshot.candidates.count > candidates.count
+            && snapshot.candidates.prefix(candidates.count).elementsEqual(candidates)
+        lastInput = snapshot.input
         if snapshot.candidates != candidates || snapshot.highlighted != highlighted {
             let listChanged = snapshot.candidates != candidates
             candidates = snapshot.candidates
             highlighted = snapshot.highlighted
             collection.reloadData()
-            if listChanged { collection.setContentOffset(.zero, animated: false) }
+            if listChanged && !isAppend { collection.setContentOffset(.zero, animated: false) }
         }
         if wasComposing != composing { updateVisibility(animated: true) }
         setNeedsLayout()
@@ -168,6 +194,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         }
         messageLabel.isHidden = !hasMessage
         chip.isHidden = !hasChip
+        chipDismiss.isHidden = !hasChip
         for b in [layoutButton, traditionalButton, clipboardButton, editButton] { b.isHidden = hasMessage || hasChip }
         setNeedsLayout()
     }
@@ -184,6 +211,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         messageLabel.textColor = style.secondaryText
         chip.configuration?.baseBackgroundColor = style.highlightFill
         chip.configuration?.baseForegroundColor = style.keyText
+        chipDismiss.tintColor = style.secondaryText
     }
 
     private func updateVisibility(animated: Bool) {
@@ -209,39 +237,49 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         let b = bounds
         let expandWidth: CGFloat = 46
         let top = (showPinyin && composing) ? Self.preeditHeight : 0
-        preeditLabel.frame = CGRect(x: 14, y: 2, width: b.width - 28, height: Self.preeditHeight - 2)
-        collection.frame = CGRect(x: 0, y: top, width: b.width - expandWidth, height: b.height - top)
-        expandButton.frame = CGRect(x: b.width - expandWidth, y: top, width: expandWidth, height: b.height - top)
+        preeditLabel.frame = CGRect(x: 14, y: 1, width: max(0, b.width - 28), height: Self.preeditHeight - 1)
+        let newCollectionFrame = CGRect(x: 0, y: top, width: max(0, b.width - expandWidth), height: max(0, b.height - top))
+        collection.frame = newCollectionFrame
+        expandButton.frame = CGRect(x: b.width - expandWidth, y: top, width: expandWidth, height: max(0, b.height - top))
         let hair = 1 / max(traitCollection.displayScale, 1)
         expandSeparator.frame = CGRect(x: b.width - expandWidth, y: top + 10, width: hair, height: max(0, b.height - top - 20))
-        flow.invalidateLayout()
+        if newCollectionFrame.size != lastCollectionSize {
+            lastCollectionSize = newCollectionFrame.size
+            flow.invalidateLayout()
+        }
 
         toolbar.frame = b
-        let size = Self.toolSize
-        let y = (b.height - size) / 2
         let edge: CGFloat = 12
         logo.frame = CGRect(x: edge, y: (b.height - 26) / 2, width: 26, height: 26)
-        dismissButton.frame = CGRect(x: b.width - edge - size, y: y, width: size, height: size)
-        // Round buttons in a group, centred on the bar or packed next to the hide button.
         let buttons = [layoutButton, traditionalButton, clipboardButton, editButton]
-        let start = logo.frame.maxX + 14
-        let end = dismissButton.frame.minX - 12
-        let spacing = min(12, max(6, (end - start - CGFloat(buttons.count) * size) / CGFloat(buttons.count)))
+        let available = max(0, b.width - edge * 2 - 26 - 14 - 12 - Self.toolSize)
+        let size = min(Self.toolSize, max(28, floor((available - CGFloat(buttons.count - 1) * 4) / CGFloat(buttons.count))))
+        let y = (b.height - Self.toolSize) / 2
+        let btnY = (b.height - size) / 2
+        dismissButton.frame = CGRect(x: b.width - edge - Self.toolSize, y: y, width: Self.toolSize, height: Self.toolSize)
+
+        let start = logo.frame.maxX + 12
+        let end = dismissButton.frame.minX - 10
+        let rawSpacing = (end - start - CGFloat(buttons.count) * size) / CGFloat(max(buttons.count, 1))
+        let spacing = min(12, max(4, rawSpacing))
         let group = CGFloat(buttons.count) * size + CGFloat(buttons.count - 1) * spacing
         var x: CGFloat
         switch toolbarAlignment {
         case .center: x = (b.width - group) / 2
         case .trailing: x = end - group
         }
-        x = min(max(x, start), end - group)
+        x = max(start, min(x, end - group))
         for (i, button) in buttons.enumerated() {
-            button.frame = CGRect(x: x + CGFloat(i) * (size + spacing), y: y, width: size, height: size)
+            button.frame = CGRect(x: x + CGFloat(i) * (size + spacing), y: btnY, width: size, height: size)
         }
         let middle = CGRect(x: start, y: 0, width: max(0, end - start), height: b.height)
         messageLabel.frame = middle
-        let chipSize = chip.sizeThatFits(CGSize(width: middle.width, height: 34))
-        let chipWidth = min(middle.width, chipSize.width)
+        let dismissW: CGFloat = 28
+        let maxChipW = max(0, middle.width - dismissW - 4)
+        let chipSize = chip.sizeThatFits(CGSize(width: maxChipW, height: 34))
+        let chipWidth = min(maxChipW, chipSize.width)
         chip.frame = CGRect(x: middle.minX, y: (b.height - 34) / 2, width: chipWidth, height: 34)
+        chipDismiss.frame = CGRect(x: chip.frame.maxX + 2, y: (b.height - dismissW) / 2, width: dismissW, height: dismissW)
     }
 
     // MARK: collection
@@ -258,6 +296,12 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         return cell
     }
 
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if hasMoreCandidates && indexPath.item >= candidates.count - 8 {
+            onLoadMore?()
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let text = candidates[indexPath.item].text as NSString
         let w = ceil(text.size(withAttributes: [.font: style.candidateFont]).width)
@@ -269,6 +313,13 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         onSelect?(candidates[indexPath.item].index)
     }
 
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let p = gesture.location(in: collection)
+        guard let indexPath = collection.indexPathForItem(at: p), indexPath.item < candidates.count else { return }
+        onDeleteCandidate?(candidates[indexPath.item].index)
+    }
+
     @objc private func expandTapped() { onExpand?() }
     @objc private func layoutTapped() { onToolbar?(.toggleLayout) }
     @objc private func traditionalTapped() { onToolbar?(.traditional) }
@@ -276,6 +327,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     @objc private func clipboardTapped() { onToolbar?(.clipboard) }
     @objc private func editTapped() { onToolbar?(.edit) }
     @objc private func chipTapped() { onToolbar?(.suggestion) }
+    @objc private func chipDismissTapped() { onToolbar?(.dismissSuggestion) }
 }
 
 /// A circular toolbar button with an SF Symbol or a single character; filled
@@ -323,7 +375,7 @@ final class RoundToolButton: UIControl {
         let base = style.isDark ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.07)
         let pressed = style.isDark ? UIColor(white: 1, alpha: 0.24) : UIColor(white: 0, alpha: 0.15)
         let fill = isOn ? style.accent : (isHighlighted ? pressed : base)
-        let tint = isOn ? UIColor.white : style.keyText.withAlphaComponent(0.85)
+        let tint = isOn ? style.accentForeground : style.keyText.withAlphaComponent(0.85)
         let change = {
             self.backgroundColor = fill
             self.icon.tintColor = tint
@@ -418,7 +470,7 @@ final class CandidateCell: UICollectionViewCell {
         self.style = style
         label.text = text
         label.font = font
-        label.textColor = highlighted ? style.accent : style.keyText
+        label.textColor = highlighted ? style.accentText : style.keyText
         accessibilityLabel = text
         accessibilityTraits = highlighted ? [.button, .selected] : .button
     }

@@ -35,7 +35,7 @@ jobs:
 
       - name: Restore librime for iOS
         id: cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             ios/Vendor/CRime.xcframework
@@ -47,6 +47,16 @@ jobs:
         run: |
           command -v ninja >/dev/null || brew install ninja
           bash ios/scripts/build-librime.sh
+
+      # Right away, so a failure further down does not cost another long build.
+      - name: Save librime for iOS
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ios/Vendor/CRime.xcframework
+            ios/Vendor/CRime.version.txt
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Bundle Rime data
         run: bash ios/scripts/prepare-data.sh
@@ -62,7 +72,7 @@ jobs:
           cd ios
           xcodebuild -project AYIME.xcodeproj -scheme AYIME \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
+            -derivedDataPath build -IDEBuildingContinueBuildingAfterErrors=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             build 2>&1 | tee build.log | grep -E 'error:|warning: .*(Swift 6|concurrency)|\*\* BUILD' || true
           grep -q '\*\* BUILD SUCCEEDED \*\*' build.log

@@ -81,12 +81,7 @@ final class SyncConnection: @unchecked Sendable {
         await acquireTurn()
         defer { releaseTurn() }
 
-        lock.lock()
-        let sKey = sendKey
-        let rKey = receiveKey
-        let sCtr = sendCounter
-        let rCtr = receiveCounter
-        lock.unlock()
+        let (sKey, rKey, sCtr, rCtr) = lock.withLock { (sendKey, receiveKey, sendCounter, receiveCounter) }
 
         guard let sKey, let rKey, sCtr < UInt64.max, rCtr < UInt64.max else { throw SyncError.closed }
         setDeadline(timeout)
@@ -95,13 +90,13 @@ final class SyncConnection: @unchecked Sendable {
         let plain = try JSONEncoder().encode(request)
         guard plain.count + 16 <= Self.maxFrame else { throw SyncError.protocolError }
         let sealed = try SyncCrypto.seal(plain, key: sKey, counter: sCtr)
-        lock.lock(); sendCounter = sCtr + 1; lock.unlock()
+        lock.withLock { sendCounter = sCtr + 1 }
 
         do {
             try await send(sealed)
             let frame = try await readFrame(max: Self.maxFrame)
             let body = try SyncCrypto.open(frame, key: rKey, counter: rCtr)
-            lock.lock(); receiveCounter = rCtr + 1; lock.unlock()
+            lock.withLock { receiveCounter = rCtr + 1 }
             let response = try JSONDecoder().decode(SyncResponse.self, from: body)
             guard let ok = response.ok else {
                 close()
@@ -160,10 +155,10 @@ final class SyncConnection: @unchecked Sendable {
         guard reply.v == 1, reply.id == computerID, let text = reply.nonce,
               let serverNonce = Data(base64Encoded: text), serverNonce.count == 16 else { throw SyncError.protocolError }
         let keys = SyncCrypto.sessionKeys(deviceKey: deviceKey, clientNonce: clientNonce, serverNonce: serverNonce)
-        lock.lock()
-        sendKey = keys.send
-        receiveKey = keys.receive
-        lock.unlock()
+        lock.withLock {
+            sendKey = keys.send
+            receiveKey = keys.receive
+        }
     }
 
     // MARK: framing

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -66,11 +67,18 @@ private:
     std::string HandleControl(const std::string& request);
 
     // Engine maintenance (deploy, user dictionary sync) runs on one worker at a time.
-    void StartDeploy(bool force);
+    enum Work : int {
+        kCheck = 1,     // compile if the settings or the bundled data changed
+        kReopen = 2,    // open the engine again (the grammar model came or went)
+        kCompile = 4,   // new words: compile what changed
+        kRebuild = 8,   // compile everything from scratch
+    };
+    void StartDeploy(int work);
     void KickMaintenance();
     void MaintenanceWorker();
-    void DeployOnce(bool force);
-    void WarmUp();
+    void DeployOnce(int work);
+    bool OpenEngine(const std::filesystem::path& staging, bool keepGrammarModel);
+    bool WhileNobodyTypes(const std::function<bool()>& work);
     void SyncOnce();
 
     // SyncHost
@@ -112,6 +120,7 @@ private:
     Settings settings_;
     bool trayShown_ = false;   // UI thread
     bool ready_ = false;
+    ULONGLONG lastKeyAt_ = 0;
     std::map<uint64_t, std::shared_ptr<Client>> clients_;
     uint64_t nextClient_ = 1;
     uint64_t active_ = 0;
@@ -132,10 +141,8 @@ private:
     std::thread watchThread_;
 
     std::atomic<bool> deploying_{false};    // maintenance worker running
-    std::atomic<bool> deployPending_{false};
-    std::atomic<bool> deployForce_{false};
+    std::atomic<int> deployWork_{0};        // Work flags
     std::atomic<bool> syncPending_{false};
-    std::atomic<bool> syncingNow_{false};
     std::mutex syncWaitMutex_;
     std::condition_variable syncCv_;
     uint64_t syncRequested_ = 0, syncDone_ = 0;

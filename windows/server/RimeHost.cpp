@@ -8,15 +8,6 @@
 namespace ayime {
 namespace fs = std::filesystem;
 
-void RimeHost::OnNotification(void* context, RimeSessionId, const char* type, const char* value) {
-    auto* self = static_cast<RimeHost*>(context);
-    if (!self || !type || !value) return;
-    if (std::strcmp(type, "deploy") == 0) {
-        if (std::strcmp(value, "success") == 0) self->deployOutcome_.store(1);
-        else if (std::strcmp(value, "failure") == 0) self->deployOutcome_.store(-1);
-    }
-}
-
 bool RimeHost::Start(const Paths& paths) {
     if (started_) return true;
     paths_ = paths;
@@ -29,7 +20,7 @@ bool RimeHost::Start(const Paths& paths) {
     shared_ = WideToUtf8(paths.shared.wstring());
     user_ = WideToUtf8(paths.user.wstring());
     logs_ = WideToUtf8(paths.logs.wstring());
-    staging_ = WideToUtf8((paths.user / L"build").wstring());
+    staging_ = WideToUtf8(paths.staging.wstring());
     prebuilt_ = WideToUtf8((paths.shared / L"build").wstring());
 
     RIME_STRUCT(RimeTraits, traits);
@@ -47,8 +38,11 @@ bool RimeHost::Start(const Paths& paths) {
         api_->setup(&traits);   // once per process
         setupDone_ = true;
     }
-    api_->set_notification_handler(&RimeHost::OnNotification, this);
+    api_->set_notification_handler([](void*, RimeSessionId, const char*, const char*) {}, nullptr);
     api_->initialize(&traits);
+    // Identifies this installation, which dictionary sync needs. Nothing is compiled here.
+    api_->deployer_initialize(&traits);
+    api_->run_task("installation_update");
     started_ = true;
     return true;
 }
@@ -60,16 +54,6 @@ void RimeHost::Stop() {
     started_ = false;
 }
 
-bool RimeHost::Deploy(bool fullCheck) {
-    if (!started_) return false;
-    deployOutcome_.store(0);
-    if (api_->start_maintenance(fullCheck ? True : False)) api_->join_maintenance_thread();
-    // "failure" means at least one dictionary did not compile (a damaged hot-word file, say).
-    // Rime still types with everything else, so only a missing main schema stops the IME.
-    std::error_code ec;
-    return fs::exists(paths_.user / L"build" / L"wanxiang.schema.yaml", ec);
-}
-
 bool RimeHost::SyncUserData() {
     if (!started_) return false;
     if (!api_->sync_user_data()) return false;
@@ -77,13 +61,20 @@ bool RimeHost::SyncUserData() {
     return true;
 }
 
-void RimeHost::WarmUp() {
-    if (!started_) return;
+bool RimeHost::WarmUp() {
+    if (!started_) return false;
     const RimeSessionId s = api_->create_session();   // closed by finalize / sync_user_data
-    if (!s) return;
+    if (!s) return false;
     api_->process_key(s, 'n', 0);
     api_->process_key(s, 'i', 0);
+    bool types = false;
+    RIME_STRUCT(RimeContext, ctx);
+    if (api_->get_context(s, &ctx)) {
+        types = ctx.menu.num_candidates > 0;
+        api_->free_context(&ctx);
+    }
     api_->clear_composition(s);
+    return types;
 }
 
 RimeSessionId RimeHost::CreateSession() {

@@ -7,7 +7,7 @@
 
 namespace ayime::tsf {
 namespace {
-constexpr DWORD kCallTimeoutMs = 400;
+constexpr DWORD kCallTimeoutMs = 800;     // the engine takes new words and settings in between two keys
 constexpr DWORD kFirstCallTimeoutMs = 1000;   // the server opens a Rime session; only waited for once
 constexpr ULONGLONG kRetryAfterMs = 1000;   // don't hammer a missing server on every key
 constexpr ULONGLONG kLaunchEveryMs = 10000;

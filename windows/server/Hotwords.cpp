@@ -181,6 +181,7 @@ EngineState EngineState::Load() {
     if (!json::Parse(ReadTextFile(FilePath()), v)) return s;
     if (auto x = v.get("dataVersion")) s.dataVersion = x->asString("");
     if (auto x = v.get("deployedConfigHash")) s.deployedConfigHash = x->asString("");
+    if (auto x = v.get("build"); x && x->asString("") == "build-b") s.build = "build-b";
     if (auto x = v.get("deployStamp")) s.deployStamp = x->asNumber(0);
     if (auto x = v.get("hotwordsVersion")) s.hotwordsVersion = x->asString("");
     if (auto x = v.get("hotwordsCheckedAt")) s.hotwordsCheckedAt = x->asNumber(0);
@@ -193,7 +194,7 @@ void EngineState::Save() const {
     snprintf(numbers, sizeof numbers, "  \"deployStamp\": %.0f,\n  \"hotwordsCheckedAt\": %.0f,\n", deployStamp,
              hotwordsCheckedAt);
     std::string out = "{\n  \"dataVersion\": " + json::Quote(dataVersion) + ",\n  \"deployedConfigHash\": " +
-                      json::Quote(deployedConfigHash) + ",\n" + numbers + "  \"hotwordsVersion\": " +
+                      json::Quote(deployedConfigHash) + ",\n  \"build\": " + json::Quote(build) + ",\n" + numbers + "  \"hotwordsVersion\": " +
                       json::Quote(hotwordsVersion) + "\n}\n";
     fs::path target = FilePath();
     fs::path tmp = target;

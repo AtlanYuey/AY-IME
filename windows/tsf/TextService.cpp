@@ -820,11 +820,6 @@ void TextService::OpenSettings() {
     pipe_.Call(proto::Command::OpenSettings, r);
 }
 
-void TextService::Redeploy() {
-    proto::Response r;
-    pipe_.Call(proto::Command::Deploy, r);
-}
-
 STDMETHODIMP TextService::OnChange(REFGUID guid) {
     if (guid == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
         if (ReadCompartment(guid) == 0 && (composing_ || composition_)) {

@@ -3,7 +3,6 @@
 
 #include <rime_api.h>
 
-#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -36,14 +35,12 @@ public:
     struct Paths {
         std::filesystem::path shared;    // <install>\data
         std::filesystem::path user;      // %APPDATA%\AY-IME\Rime
+        std::filesystem::path staging;   // compiled data, see Builder.h
         std::filesystem::path logs;
     };
 
     bool Start(const Paths& paths);
     void Stop();
-    // Compiles schemas/dictionaries. Blocks; returns false when the schema did not build.
-    bool Deploy(bool fullCheck);   // true when 万象 can be used, even if an extra dictionary failed
-    bool DeployHadErrors() const { return deployOutcome_.load() < 0; }
     // librime's sync_user_data: merge snapshots in <user>/sync and export our own. Blocks.
     // Closes every session.
     bool SyncUserData();
@@ -52,7 +49,8 @@ public:
     // Opens a session that is never used and loads the dictionaries. librime unloads them with
     // the last session, and loading again on the first key of an app can take longer than the
     // text service waits, so that key would come out as English.
-    void WarmUp();
+    // False when typing gives no candidates, that is, the compiled data cannot be used.
+    bool WarmUp();
 
     RimeSessionId CreateSession();
     void DestroySession(RimeSessionId s);
@@ -73,13 +71,11 @@ public:
     CandidateState State(RimeSessionId s);
 
 private:
-    static void OnNotification(void* context, RimeSessionId session, const char* type, const char* value);
     void FillResponse(RimeSessionId s, proto::Response& r);
 
     RimeApi* api_ = nullptr;
     bool started_ = false;
     bool setupDone_ = false;
-    std::atomic<int> deployOutcome_{0};  // 0 = none, 1 = success, -1 = failure
     Paths paths_;
     std::string shared_, user_, logs_, staging_, prebuilt_;
 };

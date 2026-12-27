@@ -9,7 +9,7 @@
 
 namespace ayime::tsf {
 namespace {
-enum MenuId : UINT { kMenuToggle = 1, kMenuTraditional, kMenuSettings, kMenuDeploy };
+enum MenuId : UINT { kMenuToggle = 1, kMenuTraditional, kMenuSettings };
 
 bool TaskbarIsLight() {
     DWORD value = 0, size = sizeof(value);
@@ -147,7 +147,6 @@ STDMETHODIMP LangBarButton::InitMenu(ITfMenu* menu) {
     menu->AddMenuItem(kMenuTraditional, traditional_ ? TF_LBMENUF_CHECKED : 0, nullptr, nullptr, L"繁体输出", 4, nullptr);
     menu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
     menu->AddMenuItem(kMenuSettings, 0, nullptr, nullptr, L"设置…", 3, nullptr);
-    menu->AddMenuItem(kMenuDeploy, 0, nullptr, nullptr, L"重新部署", 4, nullptr);
     return S_OK;
 }
 
@@ -157,7 +156,6 @@ STDMETHODIMP LangBarButton::OnMenuSelect(UINT id) {
         case kMenuToggle: service_->ToggleAsciiMode(); break;
         case kMenuTraditional: service_->ToggleTraditional(); break;
         case kMenuSettings: service_->OpenSettings(); break;
-        case kMenuDeploy: service_->Redeploy(); break;
     }
     return S_OK;
 }
@@ -218,7 +216,6 @@ void LangBarButton::ShowMenu(POINT pt) {
     AppendMenuW(menu, MF_STRING | (traditional_ ? MF_CHECKED : 0), kMenuTraditional, L"繁体输出");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
-    AppendMenuW(menu, MF_STRING, kMenuDeploy, L"重新部署");
     // A menu needs an owner window that can take the foreground.
     HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, pt.x, pt.y, 0, 0, nullptr, nullptr,
                                  g_module, nullptr);

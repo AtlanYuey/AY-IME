@@ -4,15 +4,20 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <cstdlib>
 #include <string>
 
 #include "../common/Protocol.h"
+#include "Builder.h"
 #include "Log.h"
 #include "Server.h"
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmdLine, int) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     SetDllDirectoryW(L"");
+
+    // A copy of this program compiles the dictionaries (Builder.h).
+    if (ayime::builder::IsHelper(__argc, __wargv)) return ayime::builder::HelperMain(__wargv);
 
     const std::wstring args = cmdLine ? cmdLine : L"";
     auto has = [&](const wchar_t* flag) { return args.find(flag) != std::wstring::npos; };

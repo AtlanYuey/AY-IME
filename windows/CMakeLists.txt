@@ -78,6 +78,7 @@ if(AYIME_BUILD_SERVER)
     server/main.cpp
     server/Server.cpp
     server/RimeHost.cpp
+    server/Builder.cpp
     server/CandidateWindow.cpp
     server/Settings.cpp
     server/Hotwords.cpp

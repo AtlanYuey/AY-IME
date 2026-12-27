@@ -314,9 +314,42 @@ bool TestEdge(HWND stage) {
     Tap(VK_SPACE);
     expect(L"typed again", L"你好世界");
 
-    // Large, heavy and round, as an extreme of what the settings allow.
+    // A setting that needs new dictionaries: typing goes on meanwhile, then it works by itself.
     wchar_t appData[MAX_PATH]{};
     GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+    auto clear = [] {
+        Chord(VK_CONTROL, 'A');
+        Tap(VK_DELETE);
+        Sleep(200);
+    };
+    clear();
+    WriteAll(std::wstring(appData) + L"\\AY-IME\\settings.json", "{\"input\":{\"fuzzy\":{\"sh_s\":true}}}");
+    std::wstring words;
+    for (int i = 0; i < 20; ++i) {
+        Type("nihao");
+        Tap(VK_SPACE);
+        Sleep(i % 5 == 4 ? 1500 : 300);
+        words += L"你好";
+    }
+    expect(L"typed while the dictionaries were compiled", words.c_str());
+    std::wstring fuzzy;
+    const ULONGLONG began = GetTickCount64();
+    while (fuzzy != L"世界" && GetTickCount64() - began < 120'000) {
+        clear();
+        Type("sijie");
+        Tap(VK_SPACE);
+        Sleep(300);
+        fuzzy = Title(edge).substr(7);
+        if (fuzzy != L"世界") Sleep(3000);
+    }
+    std::printf("Edge, sijie with fuzzy s = sh: [%s] after another %llu s\n", Utf8(fuzzy).c_str(),
+                (GetTickCount64() - began) / 1000);
+    if (fuzzy != L"世界") {
+        std::printf("FAILED: a changed fuzzy setting did not take effect by itself\n");
+        ok = false;
+    }
+
+    // Large, heavy and round, as an extreme of what the settings allow.
     WriteAll(std::wstring(appData) + L"\\AY-IME\\settings.json",
              "{\"appearance\":{\"fontWeight\":870,\"theme\":\"dark\"},\"windows\":{\"fontSize\":26,\"cornerRadius\":24}}");
     Sleep(2500);

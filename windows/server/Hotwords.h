@@ -10,6 +10,7 @@ namespace ayime {
 struct EngineState {
     std::string dataVersion;
     std::string deployedConfigHash;
+    std::string build = "build";   // folder with the compiled data in use: build or build-b
     double deployStamp = 0;
     std::string hotwordsVersion;
     double hotwordsCheckedAt = 0;

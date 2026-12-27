@@ -70,7 +70,6 @@ public:
     void ToggleAsciiMode();
     void ToggleTraditional();
     void OpenSettings();
-    void Redeploy();
 
     // Edit-session bodies
     void ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::Response& r);

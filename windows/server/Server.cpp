@@ -1,5 +1,7 @@
 #include "Server.h"
 
+#include "Builder.h"
+
 #include <sddl.h>
 #include <shellapi.h>
 
@@ -207,7 +209,7 @@ int Server::Run() {
     sync_ = std::make_unique<SyncService>(static_cast<SyncHost&>(*this));
     ApplySync(settings_);
 
-    StartDeploy(false);
+    StartDeploy(kCheck);
     log::Write("ready for connections");
     acceptThread_ = std::thread([this] { AcceptLoop(); });
     controlThread_ = std::thread([this] { ControlLoop(); });
@@ -247,8 +249,7 @@ int Server::Run() {
     {
         std::lock_guard lock(mutex_);
         ready_ = false;
-        // A deployment still compiling owns librime; otherwise flush user dicts cleanly.
-        if (!deploying_) rime_.Stop();
+        rime_.Stop();
     }
     CloseHandle(shutdownEvent_);
     shutdownEvent_ = nullptr;
@@ -500,6 +501,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
         case proto::Command::ProcessKey: {
             if (!ensure()) break;
             if (!c.composing) syncModes();
+            lastKeyAt_ = GetTickCount64();
             const uint32_t mods = req.arg1 & ~proto::key::LockMask;
             const bool isRelease = (req.arg1 & proto::key::ReleaseMask) != 0;
             bool handledLocally = false;
@@ -687,9 +689,8 @@ void Server::PageByMouse(bool backward) {
 
 // ---------------------------------------------------------------- engine
 
-void Server::StartDeploy(bool force) {
-    if (force) deployForce_ = true;
-    deployPending_ = true;
+void Server::StartDeploy(int work) {
+    deployWork_ |= work;
     KickMaintenance();
 }
 
@@ -708,8 +709,8 @@ void Server::MaintenanceWorker() {
             deploying_ = false;
             return;
         }
-        if (deployPending_.exchange(false)) {
-            DeployOnce(deployForce_.exchange(false));
+        if (const int work = deployWork_.exchange(0)) {
+            DeployOnce(work);
             continue;
         }
         if (syncPending_.exchange(false)) {
@@ -718,55 +719,58 @@ void Server::MaintenanceWorker() {
         }
         deploying_ = false;
         // A request that arrived after the checks above still needs a worker.
-        if (running_ && (deployPending_ || syncPending_) && !deploying_.exchange(true)) continue;
+        if (running_ && (deployWork_ || syncPending_) && !deploying_.exchange(true)) continue;
         return;
     }
 }
 
-// Only while ready_ is false: no pipe worker touches librime then.
-void Server::WarmUp() {
-    const ULONGLONG started = GetTickCount64();
-    rime_.WarmUp();
-    log::Write("warm-up: " + std::to_string(GetTickCount64() - started) + " ms");
+// Runs `work` with every session closed, at a moment when nobody is typing. It keeps the engine
+// lock, so a key pressed right then waits for the engine instead of coming out as a letter.
+bool Server::WhileNobodyTypes(const std::function<bool()>& work) {
+    const ULONGLONG begin = GetTickCount64();
+    for (;;) {
+        {
+            std::lock_guard lock(mutex_);
+            if (!running_) return false;
+            bool composing = false;
+            for (auto& [id, c] : clients_) composing = composing || c->composing;
+            const ULONGLONG now = GetTickCount64(), pause = now - lastKeyAt_;
+            // Between two words, or after a word somebody left half-typed for a while.
+            if (!ready_ || pause > (composing ? 20'000u : 1'200u) || (!composing && now - begin > 60'000)) {
+                for (auto& [id, c] : clients_) {
+                    if (c->composing && c->refresh && IsWindow(c->refresh))
+                        PostMessageW(c->refresh, refreshMessage_, 0, 0);
+                    c->session = 0;
+                    c->composing = c->awaitingCaret = c->lastAscii = c->lastTraditional = false;
+                }
+                {
+                    std::lock_guard ui(uiMutex_);
+                    pendingState_ = CandidateState();
+                }
+                PostMessageW(hwnd_, WM_APP_STATE, 0, 0);
+                return work();
+            }
+        }
+        if (WaitForSingleObject(shutdownEvent_, 100) == WAIT_OBJECT_0) return false;
+    }
 }
 
-void Server::DeployOnce(bool force) {
-    // For background deploys, let the user finish the current word (up to 5 s).
-    if (!force) {
-        for (int i = 0; i < 20 && running_; ++i) {
-            bool composing = false;
-            {
-                std::lock_guard lock(mutex_);
-                for (auto& [id, c] : clients_) composing = composing || c->composing;
-            }
-            if (!composing) break;
-            if (WaitForSingleObject(shutdownEvent_, 250) == WAIT_OBJECT_0) return;
-        }
-    }
-    if (!running_) return;
+// Opens the engine on the compiled data in `staging`, closing it first if it is open.
+bool Server::OpenEngine(const fs::path& staging, bool keepGrammarModel) {
+    return WhileNobodyTypes([&] {
+        const ULONGLONG started = GetTickCount64();
+        rime_.Stop();
+        if (!keepGrammarModel) grammar::Remove(userDir_);   // not mapped now
+        ready_ = rime_.Start({dataDir_, userDir_, staging, Settings::Directory() / L"Logs"}) && rime_.WarmUp();
+        log::Write(L"engine: " + staging.filename().wstring() + (ready_ ? L" open in " : L" cannot be used, ") +
+                   std::to_wstring(GetTickCount64() - started) + L" ms");
+        return ready_;
+    });
+}
 
-    std::vector<HWND> refreshWindows;
-    {
-        std::lock_guard lock(mutex_);
-        ready_ = false;
-        for (auto& [id, c] : clients_) {
-            if (c->composing && c->refresh && IsWindow(c->refresh)) refreshWindows.push_back(c->refresh);
-            c->session = 0;
-            c->composing = c->awaitingCaret = c->lastAscii = c->lastTraditional = false;
-        }
-        std::lock_guard ui(uiMutex_);
-        pendingState_ = CandidateState();
-    }
-    PostMessageW(hwnd_, WM_APP_STATE, 0, 0);
-    for (HWND w : refreshWindows) PostMessageW(w, refreshMessage_, 0, 0);
-
-    // ready_ is false, so no pipe worker touches librime until deploy finishes.
-    rime_.Stop();
-    if (!running_) return;
-
+void Server::DeployOnce(int work) {
     const Settings s = Settings::Load();
-    // librime is stopped, so the grammar model is not mapped and can go.
-    if (!s.grammarModel) grammar::Remove(userDir_);
+    // The running engine reads none of these files: only the compiled ones.
     const std::string hash = WriteRimeConfig(s, userDir_);
     EngineState state = EngineState::Load();
     // If an installer upgrade bundled newer hot words than an older downloaded user dict,
@@ -776,38 +780,44 @@ void Server::DeployOnce(bool force) {
         std::error_code ec;
         fs::remove(userDir_ / L"ay_hotwords.dict.yaml", ec);
     }
-    const bool full = force || state.dataVersion != bundledDataVersion_ || state.deployedConfigHash != hash;
 
-    RimeHost::Paths paths{dataDir_, userDir_, Settings::Directory() / L"Logs"};
-    log::Write(std::string("deploy: ") + (full ? "full" : "quick"));
-    const auto started = std::chrono::steady_clock::now();
-    bool ok = rime_.Start(paths);
-    if (!ok) log::Write(L"deploy: librime did not start (data " + dataDir_.wstring() + L")");
-    if (ok && running_) {
-        ok = rime_.Deploy(full);
-        if (rime_.DeployHadErrors())
-            log::Write("deploy: some dictionaries did not compile (see the rime logs); typing goes on without them");
+    auto folder = [&](const std::string& name) { return userDir_ / Utf8ToWide(name); };
+    bool open = rime_.IsStarted();
+    bool usable = builder::Usable(folder(state.build));
+    // Type with what there is; changed settings and words follow from the background.
+    if (usable && (!open || (work & kReopen))) usable = open = OpenEngine(folder(state.build), s.grammarModel);
+    if (!running_) return;
+    if (usable && !(work & (kCompile | kRebuild)) && state.dataVersion == bundledDataVersion_ &&
+        state.deployedConfigHash == hash) {
+        PostMessageW(hwnd_, WM_APP_DEPLOYED, 1, 0);
+        return;
     }
-    log::Write(std::string("deploy: ") + (ok ? "ok" : "FAILED") + " in " +
-               std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
-                                   std::chrono::steady_clock::now() - started).count()) + " s");
-    if (ok && running_) {
-        WarmUp();
+
+    const std::string target = !usable ? state.build : state.build == "build" ? "build-b" : "build";
+    if (work & kRebuild || !usable) builder::Clear(folder(target));
+    else builder::Prepare(folder(state.build), folder(target));
+    log::Write("build: " + target + (work & kRebuild || !usable ? " from scratch" : ""));
+    const ULONGLONG started = GetTickCount64();
+    const builder::Result result =
+        builder::Run({dataDir_, userDir_, folder(target), Settings::Directory() / L"Logs"}, shutdownEvent_);
+    if (result == builder::Result::Cancelled || !running_) return;
+    bool ok = result != builder::Result::Failed;
+    log::Write(std::string("build: ") + (ok ? "ok" : "FAILED") + " in " + std::to_string(GetTickCount64() - started) + " ms");
+    if (result == builder::Result::Partial)
+        log::Write("build: some dictionaries did not compile (see the rime logs); typing goes on without them");
+    if (ok) ok = OpenEngine(folder(target), s.grammarModel);
+    if (!running_) return;
+    if (ok) {
         state = EngineState::Load();
         state.dataVersion = bundledDataVersion_;
         state.deployedConfigHash = hash;
         state.deployStamp = NowSeconds();
+        state.build = target;
         state.Save();
+    } else if (usable) {
+        OpenEngine(folder(state.build), s.grammarModel);   // back to the build that works
     }
-    {
-        std::lock_guard lock(mutex_);
-        if (!running_) {
-            rime_.Stop();
-            return;
-        }
-        ready_ = ok;
-    }
-    PostMessageW(hwnd_, WM_APP_DEPLOYED, ok ? 1 : 0, full ? 1 : 0);
+    PostMessageW(hwnd_, WM_APP_DEPLOYED, ok ? 1 : 0, ok && !usable ? 1 : 0);
 }
 
 // ---------------------------------------------------------------- user dictionary sync
@@ -840,44 +850,14 @@ void Server::SyncOnce() {
         std::lock_guard lock(syncWaitMutex_);
         target = syncRequested_;
     }
-    // Let the user finish the word being typed (at most 15 s).
-    for (int i = 0; i < 60 && running_; ++i) {
-        bool composing = false;
-        {
-            std::lock_guard lock(mutex_);
-            for (auto& [id, c] : clients_) composing = composing || c->composing;
-        }
-        if (!composing) break;
-        if (WaitForSingleObject(shutdownEvent_, 250) == WAIT_OBJECT_0) break;
-    }
-    bool wasReady = false;
-    std::vector<HWND> refreshWindows;
-    {
-        std::lock_guard lock(mutex_);
-        wasReady = ready_ && running_;
-        if (wasReady) {
-            // sync_user_data closes every session; the next key opens a new one.
-            ready_ = false;
-            for (auto& [id, c] : clients_) {
-                if (c->composing && c->refresh && IsWindow(c->refresh)) refreshWindows.push_back(c->refresh);
-                c->session = 0;
-                c->composing = c->awaitingCaret = c->lastAscii = c->lastTraditional = false;
-            }
-            std::lock_guard ui(uiMutex_);
-            pendingState_ = CandidateState();
-        }
-    }
-    bool ok = false;
-    if (wasReady) {
-        PostMessageW(hwnd_, WM_APP_STATE, 0, 0);
-        for (HWND w : refreshWindows) PostMessageW(w, refreshMessage_, 0, 0);
-        syncingNow_ = true;
-        ok = rime_.SyncUserData();
-        syncingNow_ = false;
-        if (running_) WarmUp();
-        std::lock_guard lock(mutex_);
-        if (running_) ready_ = true;
-    }
+    const bool ok = WhileNobodyTypes([&] {
+        if (!ready_) return false;
+        const ULONGLONG started = GetTickCount64();
+        const bool done = rime_.SyncUserData();   // closes every session; the next key opens a new one
+        rime_.WarmUp();
+        log::Write("dictionary sync: " + std::to_string(GetTickCount64() - started) + " ms");
+        return done;
+    });
     {
         std::lock_guard lock(syncWaitMutex_);
         syncDone_ = std::max(syncDone_, target);
@@ -1083,13 +1063,13 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_APP_DEPLOYED:
-            if (!wp) Notify(L"月影输入法", L"部署失败，请在托盘菜单中重新部署，或查看日志。");
+            if (!wp) Notify(L"月影输入法", L"词库没有编译成功。请在设置的「词库」里重建，或查看日志。");
             else if (lp) Notify(L"月影输入法", L"词库已就绪。");
             if (wp) StartGrammarDownload();
             return 0;
         case WM_APP_GRAMMAR:
-            // Restart the engine so new sessions load the model.
-            if (wp) StartDeploy(false);
+            // The engine loads the model when it opens.
+            if (wp) StartDeploy(kReopen);
             return 0;
         case WM_APP_FONTS:
             candidates_.ReloadFonts();
@@ -1117,21 +1097,21 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             candidates_.ApplySettings(s);
             UpdateTrayIcon();
             ApplySync(s);
-            if (RenderRimeConfig(s).hash != EngineState::Load().deployedConfigHash) StartDeploy(false);
+            if (RenderRimeConfig(s).hash != EngineState::Load().deployedConfigHash) StartDeploy(kCheck);
             if (s.grammarModel) {
                 grammarCancel_ = false;
                 StartGrammarDownload();
             } else if (!grammarCancel_.exchange(true)) {
                 grammar::WriteStatus("off");
-                // A running download stops and cleans up; an installed model goes with the next deploy.
-                if (grammar::Installed(userDir_)) StartDeploy(false);
+                // A running download stops and cleans up; an installed model goes while the engine is closed.
+                if (grammar::Installed(userDir_)) StartDeploy(kReopen);
                 else if (!grammarBusy_) grammar::Remove(userDir_);
             }
             return 0;
         }
         case WM_APP_HOTWORDS: {
             auto result = HotwordResult(wp);
-            if (result == HotwordResult::Updated) StartDeploy(true);
+            if (result == HotwordResult::Updated) StartDeploy(kCompile);
             if (notifyHotwords_.exchange(false)) {
                 if (result == HotwordResult::Updated) Notify(L"月影输入法", L"热词已更新。");
                 else if (result == HotwordResult::UpToDate) Notify(L"月影输入法", L"热词已是最新。");
@@ -1207,7 +1187,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_COMMAND:
             switch (LOWORD(wp)) {
                 case kMenuSettings: OpenSettingsApp(); break;
-                case kMenuDeploy: StartDeploy(true); break;
+                case kMenuDeploy: StartDeploy(kRebuild); break;
                 case kMenuHotwords: StartHotwordUpdate(true); break;
                 case kMenuToggleAscii: {
                     bool ascii = false;
@@ -1274,7 +1254,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 if (shutdownEvent_) SetEvent(shutdownEvent_);
                 std::lock_guard lock(mutex_);
                 ready_ = false;
-                if (!deploying_) rime_.Stop();
+                rime_.Stop();
                 DestroyWindow(hwnd_);
             }
             return 0;
@@ -1330,8 +1310,6 @@ void Server::ShowTrayMenu() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (deploying_ ? MF_GRAYED : 0), kMenuDeploy,
-                deploying_ ? (syncingNow_ ? L"正在同步词库…" : L"正在部署…") : L"重新部署");
     AppendMenuW(menu, MF_STRING | (updatingHotwords_ ? MF_GRAYED : 0), kMenuHotwords, L"检查热词更新");
     AppendMenuW(menu, MF_STRING, kMenuUserFolder, L"打开用户文件夹");
     AppendMenuW(menu, MF_STRING, kMenuLogs, L"查看日志");

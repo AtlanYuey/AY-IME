@@ -613,7 +613,7 @@ function setupChrome() {
   });
   $("#deploy").addEventListener("click", () => {
     send({ cmd: "deploy" });
-    toast("正在重新部署，期间可以照常打字");
+    toast("正在后台重建，可以照常打字");
     setTimeout(() => send({ cmd: "status" }), 8000);
   });
   $("#engine-start").addEventListener("click", () => {

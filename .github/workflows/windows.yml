@@ -298,6 +298,8 @@ jobs:
           Set-WinDefaultInputMethodOverride -InputTip $tip
           Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips | Out-String | Write-Host
           $app = Split-Path (Get-Process AYIMEServer | Select-Object -First 1).Path
+          # The ARM image opens a WSL console and the search panel by itself; they take the keys.
+          Get-Process wsl, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           & tests/AYIMETypeTest.exe (Join-Path $PWD typing) $app
           if ($LASTEXITCODE) { Write-Host '::warning::the typing test failed' }
           Remove-Item typing/edge -Recurse -Force -ErrorAction SilentlyContinue

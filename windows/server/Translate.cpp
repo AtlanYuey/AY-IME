@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "../common/Utf.h"
+#include "Log.h"
 
 namespace ayime {
 namespace key = proto::key;

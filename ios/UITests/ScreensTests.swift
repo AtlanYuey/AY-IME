@@ -464,11 +464,144 @@ final class ScreensTests: XCTestCase {
         save("own-end")
     }
 
+    // MARK: typing fast
+
+    /// Somebody who types fast holds two fingers down at once, slips, and lands a little above a key.
+    /// Pinyin in the text field and above the candidates; the text view and the text field.
+    func testFastTyping() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        var keys: [Character: CGRect] = [:]
+        for c in "qwertyuiopasdfghjklzxcvbnm" { keys[c] = element(String(c).uppercased(), in: app).frame }
+        let space = element("空格", in: app).frame
+        func middle(_ c: Character) -> CGPoint { CGPoint(x: keys[c]!.midX, y: keys[c]!.midY) }
+
+        for (mode, field) in [("拼音在候选栏", text), ("拼音在输入框", text), ("拼音在输入框", app.textFields["field"])] {
+            let name = mode + (field == text ? "" : "，单行")
+            app.buttons[mode].tap()
+            field.tap()
+            pause(2)
+            letters("nihao", in: app)
+            pause(0.8)
+            let first = element("你好", in: app).frame
+            print("VALUE: \(name): first candidate \(first), Q \(keys["q"]!)")
+            guard !first.isEmpty else { XCTFail("no candidate"); continue }
+            let word = CGPoint(x: first.midX, y: first.midY)
+            press("你好", in: app)
+            pause(0.6)
+            var wanted = (field.value as? String ?? "")
+            print("VALUE: \(name): start [\(wanted)]")
+
+            func round(_ what: String, _ add: String, times: Int = 5, _ touches: (inout Fingers) -> Void) {
+                for _ in 0..<times {
+                    var fingers = Fingers()
+                    touches(&fingers)
+                    guard fingers.play() else { return XCTFail("cannot play touches") }
+                    pause(0.7)
+                }
+                wanted += String(repeating: add, count: times)
+                expect(field, wanted, "\(name)：\(what)")
+                wanted = field.value as? String ?? ""   // one failure is not the next one's
+            }
+            func nihao(_ f: inout Fingers, last: Double = 0.09) {
+                for (i, c) in "nihao".enumerated() {
+                    f.tap(middle(c), at: Double(i) * 0.07, for: i == 4 ? last : 0.09)
+                }
+            }
+            round("the word while the last letter is still held", "你好") { f in
+                nihao(&f, last: 0.13)
+                f.tap(word, at: 0.28 + 0.08, for: 0.1)
+            }
+            round("a tap that slips", "你好") { f in
+                nihao(&f)
+                f.tap(word, at: 0.6, for: 0.08, slip: CGVector(dx: 17, dy: 4))
+            }
+            round("a tap high above the word", "你好") { f in
+                nihao(&f)
+                f.tap(CGPoint(x: 5, y: first.minY + (mode == "拼音在候选栏" ? -8 : 3)), at: 0.6, for: 0.08)
+            }
+            round("the next letter before the word is let go", "你好我") { f in
+                nihao(&f)
+                f.tap(word, at: 0.6, for: 0.14)
+                f.tap(middle("w"), at: 0.68, for: 0.14)
+                f.tap(middle("o"), at: 0.76, for: 0.09)
+                f.tap(CGPoint(x: space.midX, y: space.midY), at: 1.1, for: 0.08)
+            }
+            round("a space that slips", "你好") { f in
+                nihao(&f)
+                f.tap(CGPoint(x: space.midX, y: space.midY), at: 0.5, for: 0.09, slip: CGVector(dx: 14, dy: 14))
+            }
+            round("letters hit a little too high", "我") { f in
+                f.tap(CGPoint(x: middle("w").x, y: keys["w"]!.minY - 8), at: 0, for: 0.07)
+                f.tap(CGPoint(x: middle("o").x, y: keys["o"]!.minY - 8), at: 0.12, for: 0.07)
+                f.tap(CGPoint(x: space.midX, y: space.midY), at: 0.6, for: 0.08)
+            }
+            round("a number behind the word being typed", "你好2") { f in
+                nihao(&f)
+                f.tap(middle("w"), at: 0.8, for: 0.16, slip: CGVector(dx: 0, dy: -60))
+            }
+            round("a number right behind a word", "你好2") { f in
+                nihao(&f)
+                f.tap(CGPoint(x: space.midX, y: space.midY), at: 0.5, for: 0.07)
+                f.tap(middle("w"), at: 0.56, for: 0.2, slip: CGVector(dx: 0, dy: -60))
+            }
+            save("fast-\(name)")
+        }
+    }
+
     private func type(_ text: String, in app: XCUIApplication) {
         for ch in text {
             let key = app.keys[String(ch).uppercased()].exists ? app.keys[String(ch).uppercased()] : app.keys[String(ch)]
             guard key.exists else { print("NO KEY", ch); return }
             key.tap()
         }
+    }
+}
+
+/// Several fingers at once, each at its own time. XCTest can do this, but offers no public call for it.
+private struct Fingers {
+    private var paths: [NSObject] = []
+    private var end: TimeInterval = 0
+
+    mutating func tap(_ p: CGPoint, at start: TimeInterval, for length: TimeInterval, slip: CGVector = .zero) {
+        guard let made = objc_lookUpClass("XCPointerEventPath")?.alloc() as? NSObject else { return }
+        typealias Begin = @convention(c) (NSObject, Selector, CGPoint, TimeInterval) -> NSObject
+        typealias Move = @convention(c) (NSObject, Selector, CGPoint, TimeInterval) -> Void
+        typealias Lift = @convention(c) (NSObject, Selector, TimeInterval) -> Void
+        let begin = NSSelectorFromString("initForTouchAtPoint:offset:")
+        let move = NSSelectorFromString("moveToPoint:atOffset:")
+        let lift = NSSelectorFromString("liftUpAtOffset:")
+        let path = unsafeBitCast(made.method(for: begin), to: Begin.self)(made, begin, p, start)
+        if slip != .zero {
+            for step in 1...4 {
+                let part = CGFloat(step) / 4
+                unsafeBitCast(path.method(for: move), to: Move.self)(
+                    path, move, CGPoint(x: p.x + slip.dx * part, y: p.y + slip.dy * part), start + length * 0.8 * Double(part))
+            }
+        }
+        unsafeBitCast(path.method(for: lift), to: Lift.self)(path, lift, start + length)
+        paths.append(path)
+        end = max(end, start + length)
+    }
+
+    /// False if this Xcode cannot do it.
+    func play() -> Bool {
+        guard !paths.isEmpty, let made = objc_lookUpClass("XCSynthesizedEventRecord")?.alloc() as? NSObject,
+              let sessions = NSClassFromString("XCTRunnerDaemonSession") as? NSObject.Type,
+              let session = sessions.perform(NSSelectorFromString("sharedSession"))?.takeUnretainedValue() as? NSObject,
+              let daemon = session.perform(NSSelectorFromString("daemonProxy"))?.takeUnretainedValue() as? NSObject else { return false }
+        typealias Make = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
+        typealias Send = @convention(c) (NSObject, Selector, NSObject, @escaping @convention(block) (NSError?) -> Void) -> Void
+        let make = NSSelectorFromString("initWithName:interfaceOrientation:")
+        let record = unsafeBitCast(made.method(for: make), to: Make.self)(made, make, "Multi-Finger Touch Action", UIInterfaceOrientation.portrait.rawValue)
+        for path in paths { _ = record.perform(NSSelectorFromString("addPointerEventPath:"), with: path) }
+        let send = NSSelectorFromString("_XCT_synthesizeEvent:completion:")
+        let done = XCTestExpectation(description: "touches")
+        unsafeBitCast(daemon.method(for: send), to: Send.self)(daemon, send, record) { error in
+            if let error { print("VALUE: touches: \(error)") }
+            done.fulfill()
+        }
+        return XCTWaiter().wait(for: [done], timeout: end + 20) == .completed
     }
 }

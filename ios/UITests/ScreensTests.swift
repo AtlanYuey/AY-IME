@@ -287,12 +287,15 @@ final class ScreensTests: XCTestCase {
         pass.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "gutes pass")
         app.buttons["连接"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["输入同步密码"].waitForExistence(timeout: 10), "the password of the words is not asked for")
-        // iOS offers to save the password of the storage, in front of everything.
+        // iOS offers to save the password of the storage, in front of everything. The offer belongs to
+        // a process that cannot be asked by name, so its "Not Now" is tapped where it is.
         pause(2)
-        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for name in ["Not Now", "以后"] {
-            if let button = [app, home].map({ $0.buttons[name].firstMatch }).first(where: { $0.exists }) { button.tap(); break }
+        let covered = app.descendants(matching: .any)["cloudPassword"].firstMatch
+        for y in [0.626, 0.60, 0.65] where !covered.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.315, dy: y)).tap()
+            pause(1.5)
         }
+        print("VALUE: the offer to save the password is gone: \(covered.isHittable)")
         pause(1)
         fill("cloudPassword", parts[1].lowercased())
         pause(0.5)

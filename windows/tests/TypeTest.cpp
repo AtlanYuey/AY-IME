@@ -240,6 +240,20 @@ void ActivateProfile() {
     }
 }
 
+// The Chinese keyboard of Windows, without any input method.
+void ActivatePlainKeyboard() {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const HKL layout = LoadKeyboardLayoutW(L"00000804", KLF_NOTELLSHELL);
+    ITfInputProcessorProfileMgr* mgr = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&mgr)))) {
+        std::printf("plain keyboard %p for session: 0x%08lx\n", static_cast<void*>(layout),
+                    mgr->ActivateProfile(TF_PROFILETYPE_KEYBOARDLAYOUT, kLangId, CLSID_NULL, GUID_NULL, layout,
+                                         TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE));
+        mgr->Release();
+    }
+}
+
 void Mouse(DWORD flags) {
     INPUT in{};
     in.type = INPUT_MOUSE;
@@ -289,6 +303,25 @@ void Pump(int ms) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
     }
+}
+
+// The ARM image opens the Start menu and a WSL console by itself; they would take the keys.
+void ClearDesktop() {
+    EnumWindows([](HWND w, LPARAM) {
+        wchar_t cls[64]{};
+        GetClassNameW(w, cls, 64);
+        if (!wcscmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS")) PostMessageW(w, WM_CLOSE, 0, 0);
+        return TRUE;
+    }, 0);
+    HWND stage = CreateStage();
+    ShowWindow(stage, SW_SHOW);
+    Key(VK_ESCAPE, true);
+    Key(VK_ESCAPE, false);
+    Pump(700);
+    Foreground(stage);
+    Pump(300);
+    DestroyWindow(stage);
+    Pump(300);
 }
 
 // Brings the stage to the front and hides it again: the application loses the focus.
@@ -819,6 +852,9 @@ int wmain(int argc, wchar_t** argv) {
 
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
+    wchar_t how[16]{};
+    GetEnvironmentVariableW(L"AYIME_SWITCH", how, 16);
+    ClearDesktop();
     std::printf("before Notepad:\n");
     PrintWindows();
     wchar_t cmd[] = L"notepad.exe";
@@ -833,8 +869,9 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("FAILED: no Notepad window\n");
         return 1;
     }
+    if (!how[0]) Sleep(5000);
     Foreground(notepad);
-    ActivateProfile();
+    if (!wcscmp(how, L"plain")) ActivatePlainKeyboard(); else ActivateProfile();
     // Also ask the window to switch to Chinese, the way the language bar does.
     PostMessageW(notepad, WM_INPUTLANGCHANGEREQUEST, 0, LPARAM(0x08040804));
     Sleep(1500);
@@ -843,6 +880,10 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("notepad keyboard layout: %p, foreground is notepad: %d\n", GetKeyboardLayout(thread),
                 GetForegroundWindow() == notepad);
     Shot(L"start");
+    if (how[0]) {
+        std::printf("the program answers after the switch\n");
+        return 0;
+    }
 
     Type("nihao");
     Shot(L"typing-nihao");

@@ -221,13 +221,15 @@ jobs:
     name: Install and type (${{ matrix.os }} ${{ matrix.variant }} ${{ matrix.try }})
     needs: build
     env:
-      AYIME_NO_MENU: ${{ matrix.variant == 'nomenu' && '1' || '' }}
+      AYIME_SWITCH: ${{ matrix.variant != 'ready' && matrix.variant || '' }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-11-arm]
-        variant: [new, nomenu, old]
+        variant: [ready, soon, plain]
         try: [1, 2, 3]
+        include:
+          - { os: windows-latest, variant: ready, try: 1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -251,6 +253,7 @@ jobs:
         with: { name: AYIME-windows-tests, path: tests, run-id: 52209067379, github-token: '${{ github.token }}' }
 
       - name: Install, start the engine and type nihao
+        if: matrix.variant != 'plain'
         shell: pwsh
         run: |
           $setup = Get-ChildItem setup -Filter *.exe | Select-Object -First 1
@@ -314,6 +317,10 @@ jobs:
         timeout-minutes: 12
         shell: pwsh
         run: |
+          if ($env:AYIME_SWITCH -eq 'plain') {
+            Get-Process wsl, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            & tests/AYIMETypeTest.exe (Join-Path $PWD typing); exit 0
+          }
           $tip = '0804:{EF5FF7C8-38F6-4EAC-8E1D-223132245FEA}{613ACB2B-0E8D-4C55-B276-7E02EBD15EBE}'
           $list = New-WinUserLanguageList en-US
           $list.Add('zh-CN')

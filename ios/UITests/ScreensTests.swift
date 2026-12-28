@@ -756,6 +756,8 @@ final class ScreensTests: XCTestCase {
         guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
         letters("nihao", in: app)
         press("空格", in: app)
+        pause(0.5)
+        press("关闭联想", in: app)   // the words that may follow hide the toolbar
         press("文字编辑", in: app)
         pause(1)
         save("edit-light")

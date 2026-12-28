@@ -128,6 +128,27 @@ void DllRelease() { --g_refs; }
 long DllRefCount() { return g_refs; }
 const wchar_t* ModuleDirectory() { return g_moduleDir; }
 
+std::wstring NewerModule() {
+    const std::wstring key = L"Software\\Classes\\CLSID\\" + GuidString(kClsid) + L"\\InprocServer32";
+    wchar_t path[MAX_PATH * 2]{};
+    DWORD size = sizeof(path);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, path, &size) || !*path) return {};
+    if (_wcsicmp(path, ModulePath().c_str()) == 0) return {};
+    return path;
+}
+
+ComPtr<ITfTextInputProcessorEx> LoadTextService(const std::wstring& path) {
+    ComPtr<ITfTextInputProcessorEx> service;
+    const HMODULE module = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!module || module == g_module) return service;
+    using GetClassObject = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, void**);
+    auto get = reinterpret_cast<GetClassObject>(reinterpret_cast<void*>(GetProcAddress(module, "DllGetClassObject")));
+    ComPtr<IClassFactory> factory;
+    if (get && SUCCEEDED(get(kClsid, IID_PPV_ARGS(&factory))) && factory)
+        factory->CreateInstance(nullptr, IID_PPV_ARGS(&service));
+    return service;
+}
+
 }  // namespace ayime::tsf
 
 using namespace ayime::tsf;

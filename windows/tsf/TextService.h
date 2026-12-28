@@ -140,6 +140,10 @@ private:
     DWORD ReadCompartment(const GUID& guid);
     void WriteCompartment(const GUID& guid, DWORD value);
 
+    // After an update: the DLL registered now takes over in programs that are already open.
+    void LookForNewer();
+    void HandOver();
+
     void CreateRefreshWindow();
     static LRESULT CALLBACK RefreshProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
@@ -151,6 +155,9 @@ private:
     DWORD conversionCookie_ = TF_INVALID_COOKIE;
     bool keySinkAdvised_ = false;
     bool secureMode_ = false;
+    DWORD activateFlags_ = 0;
+    ComPtr<ITfTextInputProcessorEx> newer_;   // does everything here since it took over
+    std::wstring refused_;                    // the DLL that could not
 
     ComPtr<ITfComposition> composition_;
     ComPtr<ITfContext> compositionContext_;

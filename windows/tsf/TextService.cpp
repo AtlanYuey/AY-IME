@@ -17,6 +17,7 @@ namespace k = proto::key;
 namespace {
 constexpr wchar_t kRefreshClass[] = L"AYIME.TextService.Refresh";
 constexpr UINT kCheckCaret = WM_APP + 1;
+constexpr UINT kHandOver = WM_APP + 2;
 constexpr LONG kAround = 200;   // characters read before and after the caret
 
 class EditSession final : public ITfEditSession {
@@ -178,8 +179,17 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr* tm, TfClientId id) { return Act
 
 STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* tm, TfClientId id, DWORD flags) {
     if (!tm) return E_INVALIDARG;
+    // Another window of a program that was open during an update.
+    if (const std::wstring path = NewerModule(); !path.empty() && path != refused_ && !(flags & TF_TMAE_SECUREMODE)) {
+        if (auto newer = LoadTextService(path); newer && SUCCEEDED(newer->ActivateEx(tm, id, flags))) {
+            newer_ = newer;
+            return S_OK;
+        }
+        refused_ = path;
+    }
     threadMgr_ = tm;
     clientId_ = id;
+    activateFlags_ = flags;
     secureMode_ = (flags & TF_TMAE_SECUREMODE) != 0;
     if (secureMode_) return S_OK;   // stay strictly pass-through on UAC / lock screen / secure desktop
 
@@ -210,6 +220,11 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* tm, TfClientId id, DWORD flag
 }
 
 STDMETHODIMP TextService::Deactivate() {
+    if (newer_) {
+        ComPtr<ITfTextInputProcessorEx> newer;
+        newer.Swap(newer_);
+        return newer->Deactivate();
+    }
     if (composition_ && compositionContext_) {
         ComPtr<ITfTextInputProcessorEx> self(this);
         ComPtr<ITfContext> ctx = compositionContext_;
@@ -257,6 +272,39 @@ STDMETHODIMP TextService::Deactivate() {
     return S_OK;
 }
 
+// ---------------------------------------------------------------- updates
+
+// Every version has its own DLL. A program that is open during an update keeps the old one, so the
+// old service starts the new one in its place, on the same thread and with the same client id, and
+// from then on only passes the end of it on. Not while a word is half typed, and not inside a call
+// from Windows about the focus: the sinks change.
+void TextService::LookForNewer() {
+    if (newer_ || !threadMgr_ || !refreshWindow_ || composition_ || composing_) return;
+    const std::wstring path = NewerModule();
+    if (!path.empty() && path != refused_) PostMessageW(refreshWindow_, kHandOver, 0, 0);
+}
+
+void TextService::HandOver() {
+    if (newer_ || !threadMgr_ || composition_ || composing_) return;
+    const std::wstring path = NewerModule();
+    if (path.empty() || path == refused_) return;
+    ComPtr<ITfTextInputProcessorEx> self(this), newer = LoadTextService(path);
+    if (!newer) {
+        refused_ = path;
+        return;
+    }
+    ComPtr<ITfThreadMgr> tm = threadMgr_;
+    const TfClientId id = clientId_;
+    const DWORD flags = activateFlags_;
+    Deactivate();
+    if (SUCCEEDED(newer->ActivateEx(tm.Get(), id, flags))) {
+        newer_ = newer;
+    } else {
+        refused_ = path;
+        ActivateEx(tm.Get(), id, flags);
+    }
+}
+
 // ---------------------------------------------------------------- focus
 
 STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) {
@@ -273,12 +321,14 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) {
     }
     if (focus) FocusIn();
     else FocusOut();
+    LookForNewer();
     return S_OK;
 }
 
 STDMETHODIMP TextService::OnSetThreadFocus() {
     ComPtr<ITfDocumentMgr> focus;
     if (threadMgr_ && SUCCEEDED(threadMgr_->GetFocus(&focus)) && focus) FocusIn();
+    LookForNewer();
     return S_OK;
 }
 
@@ -290,7 +340,7 @@ STDMETHODIMP TextService::OnKillThreadFocus() {
 STDMETHODIMP TextService::OnSetFocus(BOOL) { return S_OK; }
 
 void TextService::FocusIn() {
-    if (secureMode_) return;
+    if (secureMode_ || !threadMgr_) return;
     ForgetPairs();
     focused_ = true;
     pending_ = PendingKey();
@@ -1169,6 +1219,10 @@ LRESULT CALLBACK TextService::RefreshProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     }
     if (self && msg == kCheckCaret) {
         self->CheckCaret();
+        return 0;
+    }
+    if (self && msg == kHandOver) {
+        self->HandOver();   // destroys this window
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);

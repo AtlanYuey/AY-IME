@@ -6,8 +6,10 @@
 #include <windows.h>
 #include <msctf.h>
 #include <ctfutb.h>
+#include <wrl/client.h>
 
 #include <atomic>
+#include <string>
 
 namespace ayime::tsf {
 
@@ -33,6 +35,10 @@ constexpr int kIconResource = 101;  // IDI_AYIME in AYIME.rc
 
 // Directory holding AYIME.<arch>.dll and AYIMEServer.exe.
 const wchar_t* ModuleDirectory();
+// The text service DLL registered now, if it is not this one: the program runs since before an update.
+std::wstring NewerModule();
+// The text service of that DLL, which stays loaded; null if it cannot be used here.
+Microsoft::WRL::ComPtr<ITfTextInputProcessorEx> LoadTextService(const std::wstring& path);
 // Window classes outlive a DLL unless removed explicitly.
 void UnregisterRefreshClass();
 

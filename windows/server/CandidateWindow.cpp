@@ -417,9 +417,9 @@ void CandidateWindow::Layout() {
     // the card's (radius = card radius - inset, a capsule once the card is one).
     // settings/ui/app.js draws its preview by the same rules: change both.
     const float inset = std::max(3.f, std::round(size * 0.16f));
-    // Between two words there is room for about a character, or they read as one sentence.
+    // Between two words there is room for the padding of both and a little more.
     const bool vertical = settings_.candidateLayout == "vertical";
-    const float gap = vertical ? 2.f : std::round(size * 0.5f), labelGap = std::round(size * 0.26f);
+    const float gap = vertical ? 2.f : std::round(size * 0.22f), labelGap = std::round(size * 0.24f);
     // The row is sized by the characters, not by the font's line height, which differs a lot
     // between fonts (AtlanYuey Sans: 1.5 em) and made the window tall.
     const float itemHeight = std::round(size * 1.5f);
@@ -946,7 +946,7 @@ int CandidateWindow::HitTest(POINT p) const {
     const float s = Scale();
     const float x = p.x / s - margin_, y = p.y / s - margin_;
     if (cardText_) return state_.card.state != TranslationCard::State::Waiting && InCard(p) ? 0 : kHitNone;
-    const float half = settings_.candidateLayout == "vertical" ? 0.f : std::round(float(settings_.fontSize) * 0.25f);
+    const float half = settings_.candidateLayout == "vertical" ? 0.f : std::round(float(settings_.fontSize) * 0.22f) / 2;
     for (size_t i = 0; i < items_.size(); ++i) {
         D2D1_RECT_F r = items_[i].rect;   // the space between two words belongs to them
         r.left -= half;

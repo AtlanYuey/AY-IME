@@ -281,8 +281,8 @@ function renderPreview() {
   box.style.padding = `${inset}px`;
   box.style.setProperty("--c-pill", `${pill}px`);
   box.style.setProperty("--c-row", `${itemH}px`);
-  box.style.setProperty("--c-gap", `${Math.round(size * 0.26)}px`);
-  box.style.setProperty("--c-between", `${Math.round(size * 0.5)}px`);
+  box.style.setProperty("--c-gap", `${Math.round(size * 0.24)}px`);
+  box.style.setProperty("--c-between", `${Math.round(size * 0.22)}px`);
   box.style.setProperty("--c-pad-x", `${padX}px`);
 
   const rawAccent = String(get("appearance.accent") || "system");

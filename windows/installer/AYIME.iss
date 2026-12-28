@@ -5,8 +5,10 @@
 ;
 ; The text-service DLLs are loaded into every running application and cannot
 ; be overwritten in place. Each version therefore lives in its own folder
-; (tsf\<version>\); registration switches to the new folder immediately and
-; old folders are removed once nothing uses them, so updates need no reboot.
+; (tsf\<version>\); registration switches to the new folder immediately, open
+; programs go on with the new one (TextService::HandOver) and old folders are
+; removed once nothing uses them, so updates need no reboot. Only versions up to
+; 0.1.42 cannot hand over: programs that have them loaded must be opened again.
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
@@ -105,7 +107,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Type: filesandordirs; Name: "{app}\tsf"
 
 [Messages]
-zh.FinishedLabel=月影输入法已安装。%n%n在任务栏右下角的输入法列表中选择「月影输入法」即可使用（Win + 空格 切换）。已打开的程序在重新打开后即可使用新版本。
+zh.FinishedLabel=月影输入法已安装。%n%n在任务栏右下角的输入法列表中选择「月影输入法」即可使用（Win + 空格 切换）。已打开的程序会自动换用新版本。
+zh.FinishedRestartLabel=月影输入法已安装。%n%n现在打开的一些程序还在使用旧版输入法，要让它们也用上新版本，请重新启动电脑（或逐个重新打开这些程序）。只有这一次需要，以后更新会自动换用新版本。%n%n现在重新启动吗？
 
 [Code]
 function HasSettingsApp: Boolean;
@@ -142,6 +145,15 @@ end;
 
 { Remove text-service folders of older versions. A folder still loaded by a
   running application stays until a later update removes it. }
+var
+  OldServiceInUse: Boolean;
+
+{ Versions up to 0.1.42 stay at work in open programs; later ones hand over. }
+function CannotHandOver(Version: String): Boolean;
+begin
+  Result := (Pos('0.1.', Version) = 1) and (StrToIntDef(Copy(Version, 5, 10), 0) <= 42);
+end;
+
 procedure CleanOldTextServices;
 var
   Find: TFindRec;
@@ -157,12 +169,21 @@ begin
       begin
         Path := Root + '\' + Find.Name;
         if not DelTree(Path, True, True, True) then
+        begin
           Log('Old text service still in use: ' + Path);
+          if CannotHandOver(Find.Name) then
+            OldServiceInUse := True;
+        end;
       end;
     until not FindNext(Find);
   finally
     FindClose(Find);
   end;
+end;
+
+function NeedRestart: Boolean;
+begin
+  Result := OldServiceInUse;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

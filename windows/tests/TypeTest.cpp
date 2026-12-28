@@ -10,6 +10,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <msctf.h>
+#include <tlhelp32.h>
 #include <shellapi.h>
 
 #include <atomic>
@@ -655,6 +656,92 @@ bool TestSettings(HWND stage, const std::wstring& installDir) {
     return ok;
 }
 
+// An update registers a new DLL while programs are open: Notepad has to go on with it without being
+// opened again. Then back to the first one.
+struct Module { std::wstring path; const void* base; };
+
+std::vector<Module> TextServices(DWORD pid) {
+    std::vector<Module> found;
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    if (snap == INVALID_HANDLE_VALUE) return found;
+    MODULEENTRY32W m{sizeof(m)};
+    for (BOOL more = Module32FirstW(snap, &m); more; more = Module32NextW(snap, &m))
+        if (_wcsnicmp(m.szModule, L"AYIME.", 6) == 0) found.push_back({m.szExePath, m.modBaseAddr});
+    CloseHandle(snap);
+    return found;
+}
+
+// The DLL whose text service is at work in the thread: the owner of its message window.
+std::wstring Working(DWORD pid, DWORD thread) {
+    std::wstring path;
+    for (HWND w = nullptr; (w = FindWindowExW(HWND_MESSAGE, w, L"AYIME.TextService.Refresh", nullptr));) {
+        if (GetWindowThreadProcessId(w, nullptr) != thread) continue;
+        const auto base = reinterpret_cast<const void*>(GetWindowLongPtrW(w, GWLP_HINSTANCE));
+        for (const Module& m : TextServices(pid))
+            if (m.base == base) path += (path.empty() ? L"" : L" + ") + m.path;
+    }
+    return path;
+}
+
+bool Register(const std::wstring& dll) {
+    std::wstring cmd = L"regsvr32.exe /s \"" + dll + L"\"";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    DWORD code = 1;
+    WaitForSingleObject(pi.hProcess, 30000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
+}
+
+bool TestUpdate(HWND notepad, HWND stage) {
+    DWORD pid = 0;
+    const DWORD thread = GetWindowThreadProcessId(notepad, &pid);
+    const std::wstring first = Working(pid, thread);
+    std::printf("text service at work: %s\n", Utf8(first).c_str());
+    const size_t name = first.rfind(L'\\'), folder = name == std::wstring::npos ? name : first.rfind(L'\\', name - 1);
+    if (folder == std::wstring::npos) {
+        std::printf("FAILED: no text service in Notepad\n");
+        return false;
+    }
+    const std::wstring dir = first.substr(0, folder) + L"\\update-test", second = dir + first.substr(name);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    if (!CopyFileW(first.c_str(), second.c_str(), FALSE)) {
+        std::printf("FAILED: the DLL cannot be copied (%lu)\n", GetLastError());
+        return false;
+    }
+    bool ok = true;
+    for (const std::wstring& dll : {second, first}) {
+        if (!Register(dll)) std::printf("FAILED: not registered\n"), ok = false;
+        SwitchAway(stage);
+        Foreground(notepad);
+        Sleep(800);
+        const std::wstring now = Working(pid, thread);
+        std::printf("after the update: %s\n", Utf8(now).c_str());
+        if (_wcsicmp(now.c_str(), dll.c_str()) != 0) std::printf("FAILED: the new text service did not take over\n"), ok = false;
+        Chord(VK_CONTROL, 'A');
+        Tap(VK_BACK);
+        Type("nihao");
+        Tap(VK_SPACE);
+        Chord(VK_SHIFT, VK_OEM_COMMA);
+        Type("shijie");
+        Tap(VK_SPACE);
+        Chord(VK_SHIFT, VK_OEM_PERIOD);
+        Type("nihao");
+        Shot(L"after-update");
+        Tap(VK_SPACE);
+        Chord(VK_CONTROL, 'A');
+        Chord(VK_CONTROL, 'C');
+        Sleep(500);
+        const std::wstring text = ClipboardText();
+        std::printf("document: [%s]\n", Utf8(text).c_str());
+        if (text.find(L"你好《世界》你好") != 0) std::printf("FAILED: typing after the update\n"), ok = false;
+    }
+    return ok;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -796,6 +883,11 @@ int wmain(int argc, wchar_t** argv) {
         ok = false;
     }
     if (ok) std::printf("OK: typed in Notepad\n");
+    if (argc > 2) {
+        const bool update = TestUpdate(notepad, stage);
+        std::printf("Update while Notepad is open: %s\n", update ? "OK" : "FAILED");
+        ok = ok && update;
+    }
     if (argc > 2) {
         const bool edge = TestEdge(stage);
         const bool settings = TestSettings(stage, argv[2]);

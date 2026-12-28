@@ -139,7 +139,7 @@ jobs:
           $lang = Join-Path (Split-Path $iscc) 'Languages/ChineseSimplified.isl'
           if (Test-Path $lang) { Copy-Item $lang windows/installer/ }
           else {
-            Invoke-WebRequest https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl `
+            Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl `
               -OutFile windows/installer/ChineseSimplified.isl
           }
           & $iscc /Qp "/DAppVersion=$env:AYIME_VERSION" "/DStage=$PWD/stage" windows/installer/AYIME.iss

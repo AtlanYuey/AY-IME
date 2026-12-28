@@ -138,6 +138,7 @@ final class KeyView: UIView {
             titleLabel.text = model.symbol == nil ? model.title : nil
         }
         accessibilityLabel = accessibilityName()
+        accessibilityValue = model.role == .language ? model.title : nil
         accessibilityTraits = model.enabled ? .keyboardKey : [.keyboardKey, .notEnabled]
     }
 

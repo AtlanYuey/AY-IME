@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -218,19 +217,12 @@ jobs:
   # Installs the real setup program and types "nihao" into the running engine,
   # on x64 and on Windows on ARM (where the x64 server runs emulated).
   smoke-test:
-    name: Install and type (${{ matrix.os }} ${{ matrix.variant }} ${{ matrix.try }})
+    name: Install and type (${{ matrix.os }})
     needs: build
-    env:
-      AYIME_SWITCH: ${{ matrix.variant != 'ready' && matrix.variant || '' }}
-      AYIME_NO_MENU: ${{ matrix.variant == 'old' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
-        variant: [old, plain]
-        try: [1, 2, 3]
-        include:
-          - { os: windows-latest, variant: ready, try: 1 }
+        os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -243,18 +235,7 @@ jobs:
           name: AYIME-windows-tests
           path: tests
 
-      - if: matrix.variant == 'old'
-        shell: pwsh
-        run: Remove-Item setup -Recurse -Force; Copy-Item tests newtests -Recurse
-      - if: matrix.variant == 'old'
-        uses: actions/download-artifact@v7
-        with: { name: AYIME-windows-setup, path: setup, run-id: 52209067379, github-token: '${{ github.token }}' }
-      - if: matrix.variant == 'old'
-        uses: actions/download-artifact@v7
-        with: { name: AYIME-windows-tests, path: tests, run-id: 52209067379, github-token: '${{ github.token }}' }
-
       - name: Install, start the engine and type nihao
-        if: matrix.variant != 'plain'
         shell: pwsh
         run: |
           $setup = Get-ChildItem setup -Filter *.exe | Select-Object -First 1
@@ -318,12 +299,6 @@ jobs:
         timeout-minutes: 12
         shell: pwsh
         run: |
-          if ($env:AYIME_SWITCH -eq 'plain') {
-            Get-Process wsl, SearchHost, WWAHost, UserOOBEBroker, StartMenuExperienceHost -ErrorAction SilentlyContinue |
-              Stop-Process -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 5
-            & tests/AYIMETypeTest.exe (Join-Path $PWD typing); exit 0
-          }
           $tip = '0804:{EF5FF7C8-38F6-4EAC-8E1D-223132245FEA}{613ACB2B-0E8D-4C55-B276-7E02EBD15EBE}'
           $list = New-WinUserLanguageList en-US
           $list.Add('zh-CN')
@@ -335,7 +310,6 @@ jobs:
           $app = Split-Path (Get-Process AYIMEServer | Select-Object -First 1).Path
           # The ARM image opens a WSL console and the search panel by itself; they take the keys.
           Get-Process wsl, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          if (Test-Path newtests) { Copy-Item newtests/AYIMETypeTest.exe tests/ -Force }
           & tests/AYIMETypeTest.exe (Join-Path $PWD typing) $app
           if ($LASTEXITCODE) { Write-Host '::warning::the typing test failed' }
           Remove-Item typing/edge -Recurse -Force -ErrorAction SilentlyContinue
@@ -365,6 +339,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: AYIME-smoke-logs-${{ matrix.os }}-${{ matrix.variant }}-${{ matrix.try }}
+          name: AYIME-smoke-logs-${{ matrix.os }}
           path: collected/
           retention-days: 7

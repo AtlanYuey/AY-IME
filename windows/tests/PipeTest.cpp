@@ -203,7 +203,6 @@ int wmain(int argc, wchar_t** argv) {
         Sleep(1500);
         ShotWindow(dark);
         // The menu of the input indicator, then the one of the notification icon.
-        if (GetEnvironmentVariableW(L"AYIME_NO_MENU", nullptr, 0) < 2) {
         const RECT at{260, 420, 260, 420};
         if (!pipe.Send(proto::Command::ShowMenu, 0, 0, r, &at)) return 1;
         std::printf("menu %s\n", r.eaten() ? "shown" : "not shown");
@@ -225,7 +224,6 @@ int wmain(int argc, wchar_t** argv) {
         ShotWindow(variant(L"-menu-icon"), L"AYIME.Menu");
         pipe.Send(proto::Command::ShowMenu, 0, 0, r, &at);
         Sleep(300);
-        } else SetDarkTheme(false);
     }
     if (!pipe.Send(proto::Command::ProcessKey, proto::key::Space, 0, r)) return 1;
     const std::wstring commit = r.commit;

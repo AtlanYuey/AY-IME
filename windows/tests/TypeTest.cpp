@@ -240,20 +240,6 @@ void ActivateProfile() {
     }
 }
 
-// The Chinese keyboard of Windows, without any input method.
-void ActivatePlainKeyboard() {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const HKL layout = LoadKeyboardLayoutW(L"00000804", KLF_NOTELLSHELL);
-    ITfInputProcessorProfileMgr* mgr = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                   IID_ITfInputProcessorProfileMgr, reinterpret_cast<void**>(&mgr)))) {
-        std::printf("plain keyboard %p for session: 0x%08lx\n", static_cast<void*>(layout),
-                    mgr->ActivateProfile(TF_PROFILETYPE_KEYBOARDLAYOUT, kLangId, CLSID_NULL, GUID_NULL, layout,
-                                         TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE));
-        mgr->Release();
-    }
-}
-
 void Mouse(DWORD flags) {
     INPUT in{};
     in.type = INPUT_MOUSE;
@@ -854,8 +840,6 @@ int wmain(int argc, wchar_t** argv) {
 
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
-    wchar_t how[16]{};
-    GetEnvironmentVariableW(L"AYIME_SWITCH", how, 16);
     ClearDesktop();
     std::printf("before Notepad:\n");
     PrintWindows();
@@ -871,9 +855,11 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("FAILED: no Notepad window\n");
         return 1;
     }
-    if (!how[0]) Sleep(5000);
+    // Notepad of Windows 11 on ARM stops answering, inside ActivateKeyboardLayout of Windows,
+    // when the input method changes in its first second or two; none of our code is in its stacks.
+    Sleep(5000);
     Foreground(notepad);
-    if (!wcscmp(how, L"plain")) ActivatePlainKeyboard(); else ActivateProfile();
+    ActivateProfile();
     // Also ask the window to switch to Chinese, the way the language bar does.
     PostMessageW(notepad, WM_INPUTLANGCHANGEREQUEST, 0, LPARAM(0x08040804));
     Sleep(1500);
@@ -882,10 +868,6 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("notepad keyboard layout: %p, foreground is notepad: %d\n", GetKeyboardLayout(thread),
                 GetForegroundWindow() == notepad);
     Shot(L"start");
-    if (how[0]) {
-        std::printf("the program answers after the switch\n");
-        return 0;
-    }
 
     Type("nihao");
     Shot(L"typing-nihao");

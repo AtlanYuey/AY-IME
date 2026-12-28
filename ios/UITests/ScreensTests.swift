@@ -68,6 +68,8 @@ final class ScreensTests: XCTestCase {
         let row = app.staticTexts["AI 翻译"].firstMatch
         for _ in 0..<3 where !row.isHittable { app.swipeUp() }
         row.tap()
+        // Right after the launch the list may still move under the finger.
+        if !app.navigationBars["AI 翻译"].waitForExistence(timeout: 5), row.isHittable { row.tap() }
         pause(2)
         save("ai")
         app.swipeUp()

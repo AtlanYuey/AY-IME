@@ -222,11 +222,12 @@ jobs:
     needs: build
     env:
       AYIME_SWITCH: ${{ matrix.variant != 'ready' && matrix.variant || '' }}
+      AYIME_NO_MENU: ${{ matrix.variant == 'old' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-11-arm]
-        variant: [ready, soon, plain]
+        variant: [old, plain]
         try: [1, 2, 3]
         include:
           - { os: windows-latest, variant: ready, try: 1 }
@@ -318,7 +319,9 @@ jobs:
         shell: pwsh
         run: |
           if ($env:AYIME_SWITCH -eq 'plain') {
-            Get-Process wsl, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-Process wsl, SearchHost, WWAHost, UserOOBEBroker, StartMenuExperienceHost -ErrorAction SilentlyContinue |
+              Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 5
             & tests/AYIMETypeTest.exe (Join-Path $PWD typing); exit 0
           }
           $tip = '0804:{EF5FF7C8-38F6-4EAC-8E1D-223132245FEA}{613ACB2B-0E8D-4C55-B276-7E02EBD15EBE}'

@@ -310,7 +310,9 @@ void ClearDesktop() {
     EnumWindows([](HWND w, LPARAM) {
         wchar_t cls[64]{};
         GetClassNameW(w, cls, 64);
-        if (!wcscmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS")) PostMessageW(w, WM_CLOSE, 0, 0);
+        wchar_t title[128]{};
+        GetWindowTextW(w, title, 128);   // the console of the test machine itself stays
+        if (!wcscmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS") && wcsstr(title, L"wsl")) PostMessageW(w, WM_CLOSE, 0, 0);
         return TRUE;
     }, 0);
     HWND stage = CreateStage();

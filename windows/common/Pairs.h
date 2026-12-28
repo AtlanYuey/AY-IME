@@ -125,6 +125,22 @@ inline Edit Plan(const std::wstring& commit, const Context& context, bool pair) 
     return edit;
 }
 
+// Spanish: ? and ! at the beginning of a word open the question, ¿ ¡; behind one, or when it is
+// open already, they close it.
+inline wchar_t SpanishMark(std::wstring_view before, bool known, wchar_t mark) {
+    if (!known || (mark != L'?' && mark != L'!')) return mark;
+    const wchar_t open = mark == L'?' ? L'\x00BF' : L'\x00A1';
+    const std::wstring_view line = detail::LastLine(before);
+    if (!line.empty() && std::wstring_view(L" \x00A0(\"'\x00AB\x201C\x00BF\x00A1").find(line.back()) == std::wstring_view::npos)
+        return mark;
+    bool isOpen = false;
+    for (wchar_t c : line) {
+        if (c == open) isOpen = true;
+        else if (c == mark) isOpen = false;
+    }
+    return isOpen ? mark : open;
+}
+
 // The caret is between the two halves of an empty pair.
 inline bool Empty(std::wstring_view before, std::wstring_view after) {
     if (before.empty() || after.empty()) return false;

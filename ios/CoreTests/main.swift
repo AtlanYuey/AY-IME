@@ -379,6 +379,16 @@ check("nothing follows", spanish.follow("uno, ").isEmpty && spanish.follow("hol"
 let lettersES = LetterModel(data: try! Data(contentsOf: folder.appendingPathComponent("es_letters.bin")))!
 check("letters", lettersES.costs(after: "q", .words)![20] + 2 < lettersES.costs(after: "q", .words)![23])
 
+// What the Windows side offers for the same text (windows/tests/LatinTest.cpp).
+let cases = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../tools/latin/cases.txt")
+for line in (try! String(contentsOf: cases, encoding: .utf8)).split(separator: "\n") {
+    let parts = line.split(separator: "\t").map(String.init), asked = parts[0].split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+    let offer = spanish.offer(for: asked[1], after: asked[0])
+    let mark = asked[1].isEmpty ? "→" : offer.replaces ? "!" : " "
+    let got = ([mark] + (asked[1].isEmpty ? spanish.follow(asked[0]) : offer.items)).joined(separator: " ")
+    check("both sides: \(asked[0])|\(asked[1])", got == parts[1], got)
+}
+
 var typing = LatinTyping()
 typing.told("Hola ", now: 0)
 for (i, c) in "tambin".enumerated() { typing.typed(String(c), now: 1 + Double(i) / 10) }

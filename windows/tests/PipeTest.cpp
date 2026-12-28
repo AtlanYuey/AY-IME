@@ -159,6 +159,11 @@ int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const DWORD timeoutMs = (argc > 1 ? _wtoi(argv[1]) : 300) * 1000;
     const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    auto variant = [&](const wchar_t* suffix) {
+        std::wstring name = argv[2];
+        const size_t dot = name.rfind(L'.');
+        return name.insert(dot == std::wstring::npos ? name.size() : dot, suffix);
+    };
 
     // The pipe opens as soon as the server is up (before the schema is deployed).
     Connection pipe;
@@ -193,11 +198,6 @@ int wmain(int argc, wchar_t** argv) {
         ShotWindow(argv[2]);
 
         std::wstring dark = argv[2];
-        auto variant = [&](const wchar_t* suffix) {
-            std::wstring name = argv[2];
-            const size_t dot = name.rfind(L'.');
-            return name.insert(dot == std::wstring::npos ? name.size() : dot, suffix);
-        };
         dark = variant(L"-dark");
         SetDarkTheme(true);
         Sleep(1500);
@@ -276,6 +276,39 @@ int wmain(int argc, wchar_t** argv) {
     press('n');
     check("and pinyin goes on", r.composing() && !r.asciiMode());
     press(k::Escape);
+
+    // Spanish, chosen in the menu (kMenuSpanish).
+    const HWND server = FindWindowW(L"AYIME.Server", nullptr);
+    SendMessageTimeoutW(server, WM_COMMAND, 11, 0, SMTO_NORMAL, 5000, nullptr);
+    pipe.Send(proto::Command::Fetch, 0, 0, r);
+    check("Spanish", r.spanish() && r.asciiMode() && !r.composing());
+    type("tambien");
+    check("a Spanish word", r.eaten() && r.composing() && r.preedit == L"tambien");
+    if (argc > 2) {
+        Sleep(700);
+        ShotWindow(variant(L"-spanish"));
+    }
+    press(k::Space);
+    check("with its accent", r.eaten() && r.commit == L"tambi\x00E9n " && !r.composing());
+    press(k::Space);
+    check("a space is the application's", typed() || (!r.eaten() && r.spanish()));
+    press('?');
+    check("a question mark", r.commit == L"?" && (r.flags & proto::kSymbol));
+    type("espana");
+    press(k::Return);
+    check("Enter leaves it as typed", r.eaten() && r.commit == L"espana");
+    press(k::Space);
+    type("buenos");
+    press('2');
+    check("two words at once", r.commit == L"buenos d\x00EDas");
+    type("a");
+    check("then a space by itself", r.commit == L" " && r.preedit == L"a");
+    press(k::Shift_L);
+    press(k::Shift_L, k::ShiftMask | k::ReleaseMask);
+    check("Shift goes back to Chinese", r.commit == L"a" && !r.spanish() && !r.asciiMode() && !r.composing());
+    type("nihao");
+    press(k::Space);
+    check("你好 after Spanish", r.commit == L"你好");
     pipe.Send(proto::Command::EndSession, 0, 0, r);
     return failed ? 1 : 0;
 }

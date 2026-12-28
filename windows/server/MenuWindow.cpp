@@ -84,7 +84,8 @@ bool MenuWindow::Show(std::vector<MenuItem> items, POINT at, bool activate) {
     for (auto& item : items) {
         Row row;
         row.knob = item.on ? 1.f : 0.f;
-        if (item.kind == MenuItem::Kind::Choice) choice_ = row.knob;
+        if (item.options.size() > 3) item.options.resize(3);
+        if (item.kind == MenuItem::Kind::Choice) choice_ = choiceFrom_ = float(item.chosen);
         row.item = std::move(item);
         rows_.push_back(std::move(row));
     }
@@ -181,7 +182,12 @@ void MenuWindow::Layout() {
         const bool isSymbol = !item.icon.empty() && item.icon[0] >= 0xE000 && item.icon[0] < 0xF900;
         row.icon = Text(item.icon, isSymbol ? symbol.Get() : character.Get(), z[0].w, z[0].h);
         row.text = Text(item.text, text.Get(), z[1].w, z[1].h);
-        row.second = Text(item.second, text.Get(), z[2].w, z[2].h);
+        float choices = 0;
+        for (size_t j = 0; j < item.options.size(); ++j) {
+            row.options[j] = Text(item.options[j].text, text.Get(), z[2].w, z[2].h);
+            choices = std::max(choices, z[2].w + 2 * kInset);
+        }
+        width = std::max(width, 2 * kPadding + 6 + choices * float(item.options.size()));
         row.hint = Text(item.hint, hint.Get(), z[3].w, z[3].h);
         float right = z[3].w > 0 ? 24 + z[3].w : 0;
         if (item.kind == MenuItem::Kind::Switch) right += 24 + kSwitchWidth;
@@ -194,9 +200,12 @@ void MenuWindow::Layout() {
                                                                         : kRow;
         row.rect = D2D1::RectF(kPadding, y, width - kPadding, y + height);
         if (row.item.kind == MenuItem::Kind::Choice) {
-            const float middle = width / 2;
-            row.half[0] = D2D1::RectF(row.rect.left + 3, y + 3, middle, y + height - 3);
-            row.half[1] = D2D1::RectF(middle, y + 3, row.rect.right - 3, y + height - 3);
+            const size_t count = std::max<size_t>(1, row.item.options.size());
+            const float part = (row.rect.right - row.rect.left - 6) / float(count);
+            for (size_t j = 0; j < count; ++j) {
+                const float left = row.rect.left + 3 + part * float(j);
+                row.part[j] = D2D1::RectF(left, y + 3, left + part, y + height - 3);
+            }
             y += 4;
         }
         y += height;
@@ -230,15 +239,16 @@ void MenuWindow::Render() {
             }
             const bool hot = hover_.row == int(i) && row.item.enabled;
             if (row.item.kind == MenuItem::Kind::Choice) {
-                // Both modes, the current one raised, as in the segmented controls of the settings.
+                // All of them, the current one raised, as in the segmented controls of the settings.
                 fill(r, kRowRadius + 2, Alpha(text_, dark_ ? 0.09f : 0.06f));
-                const D2D1_RECT_F a = Move(row.half[0], ox, oy), b = Move(row.half[1], ox, oy);
-                if (hot && hover_.half != (row.item.on ? 1 : 0)) fill(hover_.half ? b : a, kRowRadius, Alpha(text_, 0.06f));
-                const float t = choice_;
-                fill(D2D1::RectF(a.left + (b.left - a.left) * t, a.top, a.right + (b.right - a.right) * t, a.bottom),
-                     kRowRadius, accent_);
-                draw(row.text.Get(), a, 0.5f, Mix(selectedText_, text_, t));
-                draw(row.second.Get(), b, 0.5f, Mix(text_, selectedText_, t));
+                if (hot && hover_.part != row.item.chosen) fill(Move(row.part[hover_.part], ox, oy), kRowRadius, Alpha(text_, 0.06f));
+                const D2D1_RECT_F first = Move(row.part[0], ox, oy);
+                const float moved = (first.right - first.left) * choice_;
+                fill(D2D1::RectF(first.left + moved, first.top, first.right + moved, first.bottom), kRowRadius, accent_);
+                for (size_t j = 0; j < row.item.options.size(); ++j) {
+                    const float closeness = std::max(0.f, 1 - std::abs(choice_ - float(j)));
+                    draw(row.options[j].Get(), Move(row.part[j], ox, oy), 0.5f, Mix(text_, selectedText_, closeness));
+                }
                 continue;
             }
             const bool down = hot && pressed_.row == int(i);
@@ -275,7 +285,10 @@ MenuWindow::Hit MenuWindow::HitTest(POINT client) const {
     const float x = client.x / Scale() - margin_, y = client.y / Scale() - margin_;
     for (size_t i = 0; i < rows_.size(); ++i) {
         if (rows_[i].item.kind == MenuItem::Kind::Separator || !Inside(rows_[i].rect, x, y)) continue;
-        return {int(i), rows_[i].item.kind == MenuItem::Kind::Choice && x >= rows_[i].half[1].left ? 1 : 0};
+        Hit hit{int(i), 0};
+        for (size_t j = 1; j < rows_[i].item.options.size(); ++j)
+            if (x >= rows_[i].part[j].left) hit.part = int(j);
+        return hit;
     }
     return {};
 }
@@ -290,7 +303,7 @@ void MenuWindow::Step(int direction) {
     int row = hover_.row >= 0 ? hover_.row : direction > 0 ? -1 : count;
     for (int i = 0; i < count; ++i) {
         row = (row + direction + count) % count;
-        const Hit next{row, rows_[size_t(row)].item.kind == MenuItem::Kind::Choice && rows_[size_t(row)].item.on ? 1 : 0};
+        const Hit next{row, rows_[size_t(row)].item.chosen};
         if (!Selectable(next)) continue;
         hover_ = next;
         break;
@@ -304,13 +317,13 @@ void MenuWindow::Choose(Hit hit) {
     MenuItem& item = rows_[size_t(hit.row)].item;
     int command = item.command;
     if (item.kind == MenuItem::Kind::Choice) {
-        const bool second = hit.half == 1;
-        if (second == item.on) {   // that is how it is already
+        if (hit.part == item.chosen || hit.part >= int(item.options.size())) {   // that is how it is already
             Hide();
             return;
         }
-        command = second ? item.secondCommand : item.command;
-        item.on = second;
+        command = item.options[size_t(hit.part)].command;
+        choiceFrom_ = float(item.chosen);
+        item.chosen = hit.part;
     } else if (item.kind == MenuItem::Kind::Switch) {
         item.on = !item.on;
     } else {
@@ -420,7 +433,8 @@ LRESULT MenuWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case VK_LEFT:
                 case VK_RIGHT:
                     if (hover_.row >= 0 && rows_[size_t(hover_.row)].item.kind == MenuItem::Kind::Choice) {
-                        hover_.half = wp == VK_RIGHT;
+                        const int last = int(rows_[size_t(hover_.row)].item.options.size()) - 1;
+                        hover_.part = std::clamp(hover_.part + (wp == VK_RIGHT ? 1 : -1), 0, last);
                         Render();
                     }
                     break;
@@ -436,9 +450,11 @@ LRESULT MenuWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 const float t = Ease(float(passed) / kSwitchMs);
                 bool moved = false;
                 for (Row& row : rows_) {
-                    const float target = row.item.on ? 1.f : 0.f;
-                    float& value = row.item.kind == MenuItem::Kind::Choice ? choice_ : row.knob;
-                    const float next = target > 0 ? std::max(value, t) : std::min(value, 1 - t);
+                    const bool choice = row.item.kind == MenuItem::Kind::Choice;
+                    float& value = choice ? choice_ : row.knob;
+                    const float next = choice        ? choiceFrom_ + (float(row.item.chosen) - choiceFrom_) * t
+                                       : row.item.on ? std::max(value, t)
+                                                     : std::min(value, 1 - t);
                     moved = moved || next != value;
                     value = next;
                 }

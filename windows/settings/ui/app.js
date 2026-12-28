@@ -19,7 +19,7 @@ const DEFAULTS = {
   },
   hotwords: { autoUpdate: true },
   sync: { enabled: false, clipboard: true, dictionary: true, ai: true },
-  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, translateShortcut: true, pairSymbols: true, candidateCount: 9, showPinyin: false },
+  windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, translateShortcut: true, spanishShortcut: true, pairSymbols: true, candidateCount: 9, showPinyin: false },
 };
 
 const ACCENTS = ["system", "#0A84FF", "#3FA9F5", "#30B0C7", "#34C759", "#FF9500", "#FF3B30", "#8E8E93"];

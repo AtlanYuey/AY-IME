@@ -1,0 +1,4 @@
+# The tables and scripts are read byte by byte: the same line ends on every system.
+data/** -text
+tools/latin/cases.txt text eol=lf
+*.sh text eol=lf

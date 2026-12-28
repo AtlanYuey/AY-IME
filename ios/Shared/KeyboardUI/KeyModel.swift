@@ -195,7 +195,8 @@ enum KeyboardLayouts {
         }
 
         for (i, ch) in "qwertyuiop".enumerated() { keys.append(letter(ch, x: CGFloat(i), y: 0)) }
-        for (i, ch) in (spanish ? "asdfghjklñ" : "asdfghjkl").enumerated() {
+        let middle = spanish ? "asdfghjklñ" : "asdfghjkl"
+        for (i, ch) in middle.enumerated() {
             keys.append(letter(ch, x: (spanish ? 0 : 0.5) + CGFloat(i), y: 1))
         }
 

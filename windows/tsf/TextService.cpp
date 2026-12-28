@@ -602,6 +602,10 @@ void TextService::ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::R
     kept_.clear();
     if ((r.flags & proto::kSymbol) && pairs::EndsWithSymbol(commit))
         CommitSymbol(ec, ctx, commit, (r.flags & proto::kPairSymbol) != 0);
+    else if ((r.flags & proto::kSymbol) && r.spanish() && commit.size() == 1) {   // ¿ or ?
+        const Around around = ReadAround(ec, ctx);
+        CommitText(ec, ctx, std::wstring(1, pairs::SpanishMark(around.before, around.known, commit[0])));
+    }
     else if (!commit.empty()) CommitText(ec, ctx, commit);
     if (r.composing() && !r.preedit.empty()) ShowPreedit(ec, ctx, r.preedit, r.caret);
     else if (composition_) EndComposition(ec);
@@ -1085,6 +1089,7 @@ void TextService::SetModes(const proto::Response& r) {
     SetAscii(r.asciiMode());
     SetTraditional(r.traditional());
     if (langBar_) langBar_->SetTranslate(r.translate());
+    if (langBar_) langBar_->SetSpanish(r.spanish());
     // Candidates belong to the pinyin; the finished text in front of it can be lines long.
     anchor_ = r.draftLength();
     if (anchor_ && anchor_ >= r.preedit.size()) {
@@ -1142,6 +1147,7 @@ STDMETHODIMP TextService::OnChange(REFGUID guid) {
             if (pipe_.Call(proto::Command::SetAsciiMode, r, ascii ? 1 : 0)) {
                 ascii_ = r.asciiMode();
                 if (langBar_) langBar_->SetAscii(ascii_);
+                if (langBar_) langBar_->SetSpanish(r.spanish());
                 if (!r.commit.empty() || r.composing() != composing_) {
                     composing_ = r.composing();
                     ComPtr<ITfContext> ctx = compositionContext_ ? compositionContext_ : FocusContext();

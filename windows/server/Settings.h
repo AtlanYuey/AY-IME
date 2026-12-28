@@ -43,6 +43,7 @@ struct Settings {
     bool pageMinusEqual = true;
     bool pageCommaPeriod = true;
     std::string selectKeys = "none";             // none | semicolon_quote
+    bool spanishShortcut = true;                 // Ctrl+Alt+E: Spanish, and back to Chinese
     bool translateShortcut = true;               // Ctrl+Alt+T turns AI translation on and off
     bool grammarModel = true;                    // download the 万象 grammar model (~390 MB)
 

@@ -38,6 +38,7 @@ public:
     void SetAscii(bool ascii);
     void SetTraditional(bool traditional);
     void SetTranslate(bool translate);
+    void SetSpanish(bool spanish);
     void Detach() { service_ = nullptr; }
 
 private:
@@ -50,6 +51,7 @@ private:
     std::vector<std::pair<DWORD, Microsoft::WRL::ComPtr<ITfLangBarItemSink>>> sinks_;
     DWORD nextCookie_ = 1;
     bool ascii_ = false;
+    bool spanish_ = false;   // ascii_ is set as well
     bool traditional_ = false;
     bool translate_ = false;
 };

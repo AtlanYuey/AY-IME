@@ -18,9 +18,13 @@ struct MenuItem {
     std::wstring text;
     std::wstring icon;       // a character of the Windows icon font, or a Chinese one
     std::wstring hint;       // the shortcut, at the right
-    std::wstring second;     // Choice: `text` and `second` side by side
-    int secondCommand = 0;
-    bool on = false;         // Switch: its state. Choice: the second one is chosen
+    struct Option {
+        std::wstring text;
+        int command = 0;
+    };
+    std::vector<Option> options;   // Choice: side by side, at most three
+    int chosen = 0;                // … the current one
+    bool on = false;               // Switch: its state
     bool enabled = true;
 };
 
@@ -41,13 +45,13 @@ public:
 private:
     struct Row {
         MenuItem item;
-        D2D1_RECT_F rect{}, half[2]{};   // DIPs, relative to the card
-        ComPtr<IDWriteTextLayout> icon, text, second, hint;
+        D2D1_RECT_F rect{}, part[3]{};   // DIPs, relative to the card
+        ComPtr<IDWriteTextLayout> icon, text, hint, options[3];
         float knob = 0;                  // Switch: 0 off … 1 on
     };
     struct Hit {
         int row = -1;
-        int half = 0;
+        int part = 0;
         bool operator==(const Hit&) const = default;
     };
 
@@ -64,7 +68,8 @@ private:
 
     std::vector<Row> rows_;
     D2D1_SIZE_F card_{};
-    float choice_ = 0;          // where the highlight of the Choice is, 0 … 1
+    float choice_ = 0;          // where the highlight of the Choice is, 0 … 2
+    float choiceFrom_ = 0;
     Hit hover_, pressed_;
     bool keyboard_ = false;     // the highlight follows the arrow keys
     bool chosen_ = false;       // something was chosen: it closes in a moment

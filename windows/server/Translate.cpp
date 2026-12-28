@@ -34,7 +34,8 @@ bool IsFunctionKey(uint32_t keysym) { return keysym >= key::F1 && keysym < key::
 void Server::TypeIntoDraft(Client& c, proto::Response& r, uint32_t keysym, uint32_t mask) {
     if (!translate_ && c.draft.empty()) return;
     if (!r.commit.empty()) {
-        // “ or ”: by what the draft holds, like in a document.
+        // “ or ”, ¿ or ?: by what the draft holds, like in a document.
+        if (spanish_ && r.commit.size() == 1) r.commit[0] = pairs::SpanishMark(c.draft, true, r.commit[0]);
         c.draft += pairs::Plan(r.commit, {c.draft, L"", true, {}}, false).text;
         r.commit.clear();
         DraftChanged(c);
@@ -159,6 +160,13 @@ void Server::StartTranslation(Client& c) {
 // Puts the draft in front of the pinyin, for the text service.
 void Server::Decorate(Client& c, proto::Response& r, bool withReady) {
     if (translate_) r.flags |= proto::kTranslate;
+    if (spanish_) {   // the engine rests
+        r.flags = (r.flags & ~proto::kComposing) | proto::kAsciiMode | proto::kSpanish;
+        r.preedit = c.latin.Word();
+        r.caret = uint32_t(r.preedit.size());
+        c.composing = !r.preedit.empty();
+        if (c.composing) r.flags |= proto::kComposing;
+    }
     if (withReady && !c.readyCommit.empty()) {
         r.commit = std::move(c.readyCommit) + r.commit;
         c.readyCommit.clear();
@@ -201,23 +209,27 @@ void Server::SetTranslate(bool on, Client* c, proto::Response* r) {
             if (other->refresh && IsWindow(other->refresh)) PostMessageW(other->refresh, refreshMessage_, 0, 0);
         }
     }
-    PostMessageW(hwnd_, WM_APP_MODETIP, on ? 2 : globalAscii_ ? 1 : 0, 0);
+    PostMessageW(hwnd_, WM_APP_MODETIP, on ? 2 : spanish_ ? 3 : globalAscii_ ? 1 : 0, 0);
 }
 
 // Windows keeps combinations with Alt from the input method in many applications (Chromium
 // among them), so the shortcut is registered with the system, but only while somebody types
 // with this input method. Where another program owns it, the text service may still see it.
 void Server::UpdateShortcut() {
-    bool wanted;
+    bool wanted[2];
     {
         std::lock_guard lock(mutex_);
-        wanted = active_ != 0 && settings_.translateShortcut;
+        wanted[0] = active_ != 0 && settings_.translateShortcut;
+        wanted[1] = active_ != 0 && settings_.spanishShortcut;
     }
-    if (wanted == shortcutWanted_) return;
-    shortcutWanted_ = wanted;
-    if (!wanted) UnregisterHotKey(hwnd_, kTranslateHotkey);
-    else if (!RegisterHotKey(hwnd_, kTranslateHotkey, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'T'))
-        log::Write("Ctrl+Alt+T belongs to another program");
+    for (int i = 0; i < 2; ++i) {
+        if (wanted[i] == shortcutWanted_[i]) continue;
+        shortcutWanted_[i] = wanted[i];
+        const int id = i ? kSpanishHotkey : kTranslateHotkey;
+        if (!wanted[i]) UnregisterHotKey(hwnd_, id);
+        else if (!RegisterHotKey(hwnd_, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, i ? 'E' : 'T'))
+            log::Write(std::string("Ctrl+Alt+") + (i ? "E" : "T") + " belongs to another program");
+    }
 }
 
 // ---------------------------------------------------------------- paired devices

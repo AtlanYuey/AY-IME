@@ -63,6 +63,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "toggleKey": "shift",       // shift | ctrl | none：中英切换
     "pageKeys": ["minus_equal", "comma_period"], // 翻页键
     "selectKeys": "none",       // 二三候选：semicolon_quote（; '）或 none
+    "spanishShortcut": true,    // Ctrl+Alt+E 切到西班牙文，再按一次（或按中英切换键）回到中文
     "translateShortcut": true,  // Ctrl+Alt+T 打开 / 关闭 AI 翻译
     "grammarModel": true,       // 后台下载万象语法模型（约 390 MB），关闭后删除
     "candidateCount": 9,        // 3…9，每页候选数。选 7 个以上时，候选窗打开期间 7/8/9 用来选词（不再是万象的声调键）

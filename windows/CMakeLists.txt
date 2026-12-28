@@ -82,6 +82,7 @@ if(AYIME_BUILD_SERVER)
     server/ChatGpt.cpp
     server/Http.cpp
     server/RimeHost.cpp
+    server/Latin.cpp
     server/Builder.cpp
     server/Panel.cpp
     server/CandidateWindow.cpp
@@ -110,6 +111,7 @@ if(AYIME_BUILD_SERVER)
   add_executable(AYIMETypeTest tests/TypeTest.cpp)
   target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32 shell32 advapi32 ws2_32 dbghelp)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
+  add_executable(AYIMELatinTest tests/LatinTest.cpp server/Latin.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)
 endif()
 

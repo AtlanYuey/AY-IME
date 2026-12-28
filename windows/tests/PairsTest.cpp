@@ -88,6 +88,18 @@ int main() {
         ++g_failed;
         std::printf("FAILED: EndsWithPair\n");
     }
+    // ¿ and ?
+    const struct { const wchar_t *before; wchar_t mark, expected; bool known; } marks[] = {
+        {L"", L'?', L'\x00BF', true},          {L"Hola, ", L'?', L'\x00BF', true},    {L"Hola", L'?', L'?', true},
+        {L"\x00BFQu\x00E9 tal", L'?', L'?', true}, {L"\x00BFQu\x00E9 ", L'?', L'?', true}, {L"S\x00ED? ", L'!', L'\x00A1', true},
+        {L"uno\r\n", L'!', L'\x00A1', true},   {L"", L'?', L'?', false},              {L"\x00BF", L'!', L'\x00A1', true},
+    };
+    for (const auto& m : marks) {
+        const wchar_t got = pairs::SpanishMark(m.before, m.known, m.mark);
+        if (got == m.expected) continue;
+        ++g_failed;
+        std::printf("FAILED: %s + %s = %s\n", Narrow(m.before).c_str(), Narrow({m.mark}).c_str(), Narrow({got}).c_str());
+    }
     std::printf(g_failed ? "%d failed\n" : "OK: paired symbols\n", g_failed);
     return g_failed ? 1 : 0;
 }

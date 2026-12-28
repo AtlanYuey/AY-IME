@@ -43,7 +43,9 @@ enum MenuId : UINT {
     kMenuHotwords = 3,
     kMenuUserFolder = 4,
     kMenuLogs = 5,
-    kMenuToggleAscii = 6,
+    kMenuChinese = 6,
+    kMenuEnglish = 10,
+    kMenuSpanish = 11,
     kMenuTraditional = 7,
     kMenuTranslate = 8,
     kMenuQuit = 9,
@@ -502,8 +504,87 @@ std::string Server::HandleControl(const std::string& text) {
 }
 
 void Server::MarkSymbol(proto::Response& r) const {
+    if (r.spanish() && r.eaten() && (r.commit == L"?" || r.commit == L"!")) r.flags |= proto::kSymbol;
     if (r.composing() || r.asciiMode() || !pairs::EndsWithSymbol(r.commit)) return;
     r.flags |= proto::kSymbol | (settings_.pairSymbols ? proto::kPairSymbol : 0u);
+}
+
+// ---------------------------------------------------------------- Spanish
+
+// From the menu or the shortcut; what is being typed is finished first.
+void Server::SetLanguage(Language to) {
+    if (to == CurrentLanguage()) return;
+    if (to == Language::Spanish && !latinWords_.Loaded() && !latinWords_.Load(dataDir_)) {
+        log::Write("the Spanish words are missing");
+        return;
+    }
+    HWND refresh = nullptr;
+    for (auto& [id, client] : clients_) {
+        Client& c = *client;
+        std::wstring rest;
+        if (spanish_) {
+            rest = c.latin.Finish();
+            c.latin.Forget();
+        } else if (c.composing && ready_ && c.session) {
+            rest = Utf8ToWide(rime_.Input(c.session));
+            rime_.Clear(c.session);
+        }
+        c.composing = false;
+        if (!rest.empty() && translate_) {
+            c.draft += rest;
+            DraftChanged(c);
+        } else {
+            c.readyCommit += rest;
+        }
+        if (id == active_ && c.refresh && IsWindow(c.refresh)) refresh = c.refresh;
+    }
+    spanish_ = to == Language::Spanish;
+    globalAscii_ = to == Language::English;
+    if (auto it = clients_.find(active_); it != clients_.end()) {
+        Client& c = *it->second;
+        if (ready_ && c.session && c.lastAscii != globalAscii_) {
+            rime_.SetAsciiMode(c.session, globalAscii_);
+            c.lastAscii = globalAscii_;
+        }
+        Publish(c);
+    }
+    if (refresh) PostMessageW(refresh, refreshMessage_, 0, 0);
+    PostMessageW(hwnd_, WM_APP_MODETIP, spanish_ ? 3 : globalAscii_ ? 1 : 0, 0);
+}
+
+// The key that switches 中/英 was tapped: back to Chinese.
+bool Server::LeavesSpanish(Client& c, uint32_t keysym, uint32_t mask) {
+    namespace k = proto::key;
+    const bool isKey = settings_.toggleKey == "shift"  ? keysym == k::Shift_L || keysym == k::Shift_R
+                       : settings_.toggleKey == "ctrl" ? keysym == k::Control_L || keysym == k::Control_R
+                                                       : false;
+    if (!(mask & k::ReleaseMask)) {
+        if (isKey && c.toggling == keysym) return false;   // held down: it repeats
+        c.toggling = isKey ? keysym : 0;
+        c.toggledAt = GetTickCount64();
+        return false;
+    }
+    const bool tapped = isKey && c.toggling == keysym && GetTickCount64() - c.toggledAt < 500;
+    if (isKey) c.toggling = 0;
+    return tapped;
+}
+
+CandidateState Server::LatinState(const Client& c) const {
+    CandidateState st;
+    st.asciiMode = true;
+    if (c.latin.Word().empty()) return st;
+    st.composing = true;
+    st.preedit = c.latin.Word();
+    st.caret = st.preedit.size();
+    // Words are longer than Chinese ones: no more than fit in a row of a reasonable length.
+    size_t letters = 0;
+    for (const auto& item : c.latin.Items()) {
+        letters += item.size() + 3;
+        if (st.candidates.size() >= 4 && settings_.candidateLayout != "vertical" && letters > 72) break;
+        st.candidates.push_back({std::to_wstring(st.candidates.size() + 1), item, L""});
+    }
+    st.highlighted = std::min(c.latin.Highlighted(), int(st.candidates.size()) - 1);
+    return st;
 }
 
 proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client>& client) {
@@ -545,6 +626,35 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             Decorate(c, r);
             break;
         case proto::Command::ProcessKey: {
+            if (spanish_) {
+                lastKeyAt_ = GetTickCount64();
+                active_ = c.id;
+                const bool wasShown = c.composing || !c.draft.empty();
+                if (LeavesSpanish(c, req.arg0, req.arg1)) {
+                    r.commit = c.latin.Finish();
+                    c.latin.Forget();
+                    c.composing = false;
+                    spanish_ = globalAscii_ = false;
+                    if (ensure()) syncModes();
+                    if (globalTraditional_) r.flags |= proto::kTraditional;
+                    PostMessageW(hwnd_, WM_APP_MODETIP, 0, LPARAM(c.id));
+                } else {
+                    auto answer = c.latin.Key(latinWords_, req.arg0, req.arg1);
+                    if (answer.eaten) r.flags |= proto::kEaten;
+                    r.commit = std::move(answer.commit);
+                    r.flags |= proto::kAsciiMode | (c.latin.Word().empty() ? 0u : proto::kComposing);
+                }
+                TypeIntoDraft(c, r, req.arg0, req.arg1 & ~proto::key::LockMask);
+                Decorate(c, r, r.eaten());
+                MarkSymbol(r);
+                if (r.composing() && !wasShown) {
+                    c.awaitingCaret = true;
+                    PostMessageW(hwnd_, WM_APP_AWAIT, 0, LPARAM(c.id));
+                } else {
+                    Publish(c);
+                }
+                break;
+            }
             if (!ensure()) break;
             if (!c.composing) syncModes();
             lastKeyAt_ = GetTickCount64();
@@ -648,6 +758,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
         case proto::Command::FocusIn: {
             active_ = c.id;
             c.awaitingCaret = false;
+            c.latin.Forget();
             HWND candidateHwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(req.arg0));
             if (candidateHwnd && IsWindow(candidateHwnd)) {
                 DWORD hwndPid = 0;
@@ -693,10 +804,23 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             }
             // The half-typed pinyin goes; finished text is the user's and stays.
             if (!c.draft.empty()) r.commit = TakeDraft(c, c.translation != TranslationCard::State::Ready);
+            if (spanish_) r.commit += c.latin.Finish();   // letters are finished text as well
+            c.latin.Forget();
             Decorate(c, r);
             Publish(c);
             break;
         case proto::Command::SetAsciiMode:
+            if (spanish_) {
+                const std::wstring word = c.latin.Finish();
+                if (translate_ && !word.empty()) {
+                    c.draft += word;
+                    DraftChanged(c);
+                } else {
+                    c.readyCommit += word;   // goes out with this answer
+                }
+                c.latin.Forget();
+                spanish_ = false;
+            }
             if (ensure()) {
                 const bool ascii = req.arg0 != 0;
                 rime_.SetAsciiMode(c.session, ascii);
@@ -746,6 +870,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             c.session = 0;
             c.composing = false;
             c.awaitingCaret = false;
+            c.latin = LatinInput();
             TakeDraft(c, true);
             break;
         case proto::Command::OpenSettings:
@@ -770,7 +895,8 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
 void Server::Publish(const Client& c) {
     if (c.id != active_ || c.awaitingCaret) return;
     CandidateState st;
-    if (ready_ && c.session) st = rime_.State(c.session);
+    if (spanish_) st = LatinState(c);
+    else if (ready_ && c.session) st = rime_.State(c.session);
     if (!st.composing && st.candidates.empty()) st.card = Card(c);
     {
         std::lock_guard ui(uiMutex_);
@@ -783,8 +909,21 @@ void Server::Publish(const Client& c) {
 void Server::SelectByMouse(int index) {
     std::lock_guard lock(mutex_);
     auto it = clients_.find(active_);
-    if (it == clients_.end() || !ready_ || !it->second->session) return;
+    if (it == clients_.end() || (!spanish_ && (!ready_ || !it->second->session))) return;
     Client& c = *it->second;
+    if (spanish_ && c.composing) {
+        const std::wstring word = c.latin.Choose(size_t(std::max(index, 0))).commit;
+        c.composing = false;
+        if (translate_) {
+            c.draft += word;
+            DraftChanged(c);
+        } else {
+            c.readyCommit += word;
+        }
+        Publish(c);
+        if (c.refresh && IsWindow(c.refresh)) PostMessageW(c.refresh, refreshMessage_, 0, 0);
+        return;
+    }
     if (!c.composing && !c.draft.empty()) {   // a click on the translation
         if (c.translation == TranslationCard::State::Waiting) return;
         c.readyCommit = TakeDraft(c, c.translation != TranslationCard::State::Ready);
@@ -801,7 +940,7 @@ void Server::SelectByMouse(int index) {
 void Server::PageByMouse(bool backward) {
     std::lock_guard lock(mutex_);
     auto it = clients_.find(active_);
-    if (it == clients_.end() || !ready_ || !it->second->session) return;
+    if (it == clients_.end() || spanish_ || !ready_ || !it->second->session) return;
     rime_.ChangePage(it->second->session, backward);
     Publish(*it->second);
 }
@@ -1200,7 +1339,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 std::lock_guard ui(uiMutex_);
                 caret = pendingCaret_;
             }
-            candidates_.ShowModeTip(wp == 2 ? L"译" : wp ? L"英" : L"中", wp == 1, caret);
+            candidates_.ShowModeTip(wp == 3 ? L"西" : wp == 2 ? L"译" : wp ? L"英" : L"中", wp == 1, caret);
             return 0;
         }
         case WM_APP_MENU: {
@@ -1355,6 +1494,10 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_HOTKEY:
             if (wp == kTranslateHotkey) SendMessageW(hwnd_, WM_COMMAND, kMenuTranslate, 0);
+            if (wp == kSpanishHotkey) {
+                std::lock_guard lock(mutex_);
+                SetLanguage(spanish_ ? Language::Chinese : Language::Spanish);
+            }
             return 0;
         case WM_APP_TRAY:
             if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) {
@@ -1368,23 +1511,13 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case kMenuSettings: OpenSettingsApp(lp == 1 ? L"ai" : nullptr); break;
                 case kMenuDeploy: StartDeploy(kRebuild); break;
                 case kMenuHotwords: StartHotwordUpdate(true); break;
-                case kMenuToggleAscii: {
-                    bool ascii = false;
-                    HWND refresh = nullptr;
-                    {
-                        std::lock_guard lock(mutex_);
-                        globalAscii_ = !globalAscii_;
-                        ascii = globalAscii_;
-                        auto it = clients_.find(active_);
-                        if (it != clients_.end() && ready_ && it->second->session) {
-                            rime_.SetAsciiMode(it->second->session, ascii);
-                            it->second->lastAscii = ascii;
-                            if (it->second->refresh && IsWindow(it->second->refresh)) refresh = it->second->refresh;
-                            Publish(*it->second);
-                        }
-                    }
-                    if (refresh) PostMessageW(refresh, refreshMessage_, 0, 0);
-                    PostMessageW(hwnd_, WM_APP_MODETIP, ascii ? 1 : 0, 0);
+                case kMenuChinese:
+                case kMenuEnglish:
+                case kMenuSpanish: {
+                    std::lock_guard lock(mutex_);
+                    SetLanguage(LOWORD(wp) == kMenuSpanish   ? Language::Spanish
+                                : LOWORD(wp) == kMenuEnglish ? Language::English
+                                                             : Language::Chinese);
                     break;
                 }
                 case kMenuTranslate: {
@@ -1520,10 +1653,11 @@ void Server::ShowMenu(POINT at, bool fromIcon) {
         menu_.Hide();
         return;
     }
-    bool ascii = false, trad = false, translate = false, shortcut = false;
+    bool trad = false, translate = false, shortcut = false;
+    Language language = Language::Chinese;
     {
         std::lock_guard lock(mutex_);
-        ascii = globalAscii_;
+        language = CurrentLanguage();
         trad = globalTraditional_;
         translate = translate_;
         shortcut = settings_.translateShortcut;
@@ -1531,8 +1665,8 @@ void Server::ShowMenu(POINT at, bool fromIcon) {
     using Kind = MenuItem::Kind;
     // The icons of Windows (Segoe Fluent Icons): settings, sync, folder, page, power.
     std::vector<MenuItem> items;
-    items.push_back({.kind = Kind::Choice, .command = kMenuToggleAscii, .text = L"中文", .second = L"英文",
-                     .secondCommand = kMenuToggleAscii, .on = ascii});
+    items.push_back({.kind = Kind::Choice, .options = {{L"中文", kMenuChinese}, {L"英文", kMenuEnglish}, {L"西班牙文", kMenuSpanish}},
+                     .chosen = int(language)});
     items.push_back({.kind = Kind::Switch, .command = kMenuTraditional, .text = L"繁体输出", .icon = L"繁", .on = trad});
     items.push_back({.kind = Kind::Switch, .command = kMenuTranslate, .text = L"AI 翻译", .icon = L"译",
                      .hint = shortcut ? L"Ctrl+Alt+T" : L"", .on = translate});
@@ -1553,7 +1687,9 @@ void Server::ShowMenu(POINT at, bool fromIcon) {
     for (const MenuItem& item : items) {
         if (item.kind == Kind::Separator) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         else if (item.kind == Kind::Choice)
-            AppendMenuW(menu, MF_STRING, UINT_PTR(item.command), ascii ? L"切换到中文" : L"切换到英文");
+            for (size_t i = 0; i < item.options.size(); ++i)
+                AppendMenuW(menu, MF_STRING | (int(i) == item.chosen ? MF_CHECKED : 0), UINT_PTR(item.options[i].command),
+                            item.options[i].text.c_str());
         else
             AppendMenuW(menu, MF_STRING | (item.kind == Kind::Switch && item.on ? MF_CHECKED : 0) | (item.enabled ? 0 : MF_GRAYED),
                         UINT_PTR(item.command), item.text.c_str());

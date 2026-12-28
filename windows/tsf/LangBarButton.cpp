@@ -19,7 +19,7 @@ bool TaskbarIsLight() {
     return value != 0;
 }
 
-// Draws 中 / 繁 / 英 / 译 as an anti-aliased glyph in the taskbar's text colour.
+// Draws 中 / 繁 / 英 / 西 / 译 as an anti-aliased glyph in the taskbar's text colour.
 HICON MakeModeIcon(const wchar_t* glyph) {
     const int size = std::max(16, GetSystemMetrics(SM_CXSMICON));
     BITMAPINFO bmi{};
@@ -126,7 +126,8 @@ STDMETHODIMP LangBarButton::Show(BOOL) { return E_NOTIMPL; }
 
 STDMETHODIMP LangBarButton::GetTooltipString(BSTR* tip) {
     if (!tip) return E_INVALIDARG;
-    const wchar_t* text = ascii_         ? L"英文模式（左键切换，右键菜单）"
+    const wchar_t* text = spanish_       ? L"西班牙文模式（左键切回中文，右键菜单）"
+                          : ascii_       ? L"英文模式（左键切换，右键菜单）"
                           : translate_   ? L"中文模式，AI 翻译已打开（左键切换，右键菜单）"
                           : traditional_ ? L"中文繁体模式（左键切换，右键菜单）"
                                          : L"中文模式（左键切换，右键菜单）";
@@ -219,8 +220,14 @@ void LangBarButton::SetTranslate(bool translate) {
     NotifySinks(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
 }
 
+void LangBarButton::SetSpanish(bool spanish) {
+    if (spanish == spanish_) return;
+    spanish_ = spanish;
+    NotifySinks(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+}
+
 const wchar_t* LangBarButton::Glyph() const {
-    return ascii_ ? L"英" : translate_ ? L"译" : traditional_ ? L"繁" : L"中";
+    return spanish_ ? L"西" : ascii_ ? L"英" : translate_ ? L"译" : traditional_ ? L"繁" : L"中";
 }
 
 void LangBarButton::ShowMenu(POINT pt) {

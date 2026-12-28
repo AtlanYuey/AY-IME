@@ -57,6 +57,7 @@ enum ResponseFlags : uint32_t {
     kTranslate = 1u << 5,   // AI translation is on
     kSymbol = 1u << 6,      // the commit ends with a quote or bracket: look at the text around it
     kPairSymbol = 1u << 7,  // and type its partner as well (common/Pairs.h)
+    kSpanish = 1u << 24,    // Spanish; comes with kAsciiMode, for text services that do not know it
     // Bits 8–23: how much of the preedit is finished text waiting for its translation (UTF-16
     // units). In the flags because text services of an older version stay loaded after an update.
     kDraftShift = 8,
@@ -84,6 +85,7 @@ struct Response {
     bool eaten() const { return (flags & kEaten) != 0; }
     bool composing() const { return (flags & kComposing) != 0; }
     bool asciiMode() const { return (flags & kAsciiMode) != 0; }
+    bool spanish() const { return (flags & kSpanish) != 0; }
     bool traditional() const { return (flags & kTraditional) != 0; }
     bool translate() const { return (flags & kTranslate) != 0; }
     uint32_t draftLength() const { return (flags & kDraftMask) >> kDraftShift; }

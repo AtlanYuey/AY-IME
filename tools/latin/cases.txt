@@ -1,0 +1,38 @@
+|tambien	! también tambien
+|h	  h ha hay hasta había hacer hace han hoy
+|ho	  ho hoy hombre hombres hora horas hojas hospital hotel
+|espana	! España espana
+|Espana	! España Espana
+|ano	! año ano años anoche anochecer anotó anormal anotador anotar
+Este |ano	! año ano años anoche anochecer anotó anormal anotador anotar
+|numero	! número numero numeró números numerosos numerosas numerosa numeroso numerosísimos
+|esta	  esta está ésta estaba están estado estar estas estaban
+cómo |estas	  estas estás éstas
+|si	  si sí sin siempre sido sino siendo situación siglo
+|que	  que qué quería queda quedó quedan quedado quedar quedaron
+|graicas	  graicas gracias gráficas
+|grcias	  grcias gracias
+|haver	  haver hacer haber
+|verguenza	! vergüenza verguenza vergüenzas
+|TAMBIEN	! TAMBIÉN TAMBIEN
+|Atlan	  Atlan Atan Atlántico Atlántica Atlánticas Atlantes Atlánticos Atlante
+me gusta |m	  m más mucho muy me mi mismo mejor mundo
+|canción	  canción
+|cancion	! canción cancion canciones cancioneros cancionero cancionista cancionistas cancionera cancioneras
+|cané	  cané carne cabe caen cae acné
+|madrid	! Madrid madrid
+|x	  x xenón xilografía xerófilo xilografías xerófila xenofobia xenófobos xerófilas
+|	→ No El La Me Él Es Por Ella
+Hola. |	→ No El La Me Él Es Por Ella
+hola |	→ a y
+Buenos |	→ días aires amigos para y resultados libros en
+buenos |d	  d de días del dos desde día después donde
+me gusta |	→ el la mucho tu más comer jugar que
+¿|	→ No El La Me Él Es Por Ella
+uno, |	→
+te quiero |	→ más mucho ver a que ser ir saber hablar
+no me gusta |	→ el la mucho tu más comer jugar que
+|perdon	! perdón perdon perdona perdonar perdone perdonado perdonó perdonados perdonada
+|niño	  niño niños
+|nino	! niño nino niños
+|zzz	  zzz

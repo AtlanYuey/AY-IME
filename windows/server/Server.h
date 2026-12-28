@@ -19,6 +19,7 @@
 #include "Firewall.h"
 #include "Grammar.h"
 #include "Hotwords.h"
+#include "Latin.h"
 #include "MenuWindow.h"
 #include "RimeHost.h"
 #include "Settings.h"
@@ -34,7 +35,7 @@ public:
     // Message posted to the UI window.
     enum : UINT {
         WM_APP_STATE = WM_APP + 1,   // candidate state changed
-        WM_APP_MODETIP,              // wParam: ascii
+        WM_APP_MODETIP,              // wParam: 0 中, 1 英, 2 译, 3 西
         WM_APP_DEPLOYED,             // wParam: success
         WM_APP_SETTINGS,             // settings.json changed on disk
         WM_APP_HOTWORDS,             // wParam: HotwordResult
@@ -60,6 +61,10 @@ private:
         bool composing = false;
         bool awaitingCaret = false;  // composition just started; publish once the caret arrives
 
+        LatinInput latin;            // Spanish: the word that is being typed
+        uint32_t toggling = 0;       // … Shift went down and nothing else since
+        ULONGLONG toggledAt = 0;
+
         // AI translation: finished text stays in the composition until it is translated.
         std::wstring draft;
         TranslationCard::State translation = TranslationCard::State::None;   // of `source`
@@ -74,6 +79,13 @@ private:
     proto::Response Handle(const proto::Request& req, std::shared_ptr<Client>& client);
     void Publish(const Client& c);  // requires mutex_
 
+    // Spanish (Server.cpp); all require mutex_.
+    enum class Language { Chinese, English, Spanish };
+    Language CurrentLanguage() const { return spanish_ ? Language::Spanish : globalAscii_ ? Language::English : Language::Chinese; }
+    void SetLanguage(Language to);
+    bool LeavesSpanish(Client& c, uint32_t keysym, uint32_t mask);
+    CandidateState LatinState(const Client& c) const;
+
     // AI translation while typing (Translate.cpp); all require mutex_.
     void TypeIntoDraft(Client& c, proto::Response& r, uint32_t keysym, uint32_t mask);
     void DraftChanged(Client& c);
@@ -84,7 +96,7 @@ private:
     void MarkSymbol(proto::Response& r) const;
     TranslationCard Card(const Client& c);
     void SetTranslate(bool on, Client* c, proto::Response* r);
-    static constexpr int kTranslateHotkey = 1;
+    static constexpr int kTranslateHotkey = 1, kSpanishHotkey = 2;
     void UpdateShortcut();     // UI thread; takes mutex_
     void OnTranslateTimer();   // UI thread; takes mutex_
 
@@ -155,9 +167,11 @@ private:
     uint64_t nextClient_ = 1;
     uint64_t active_ = 0;
     bool globalAscii_ = false;         // 中/英 is shared by all applications
+    bool spanish_ = false;             // Spanish instead of both; shared, too
+    LatinWords latinWords_;            // read when Spanish is first used
     bool globalTraditional_ = false;   // 简/繁 is shared by all applications
     bool translate_ = false;           // AI translation while typing, too
-    bool shortcutWanted_ = false;   // UI thread: Ctrl+Alt+T is ours while somebody types with us
+    bool shortcutWanted_[2]{};      // UI thread: Ctrl+Alt+T and E are ours while somebody types with us
 
     std::mutex uiMutex_;  // pending state for the UI thread
     CandidateState pendingState_;

@@ -537,7 +537,7 @@ final class CandidatePress {
 /// one has a grey one.
 final class CandidateCell: UICollectionViewCell {
     static let reuseID = "CandidateCell"
-    private let label = UILabel()
+    private let label = InkLabel()
     private let box = UIView()
     private let fill = UIView()
     private var style: KeyboardStyle?

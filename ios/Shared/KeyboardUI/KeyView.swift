@@ -5,8 +5,8 @@ final class KeyView: UIView {
     private(set) var model: KeyModel
     private var style: KeyboardStyle
     private let cap = UIView()
-    private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
+    private let titleLabel = InkLabel()
+    private let subtitleLabel = InkLabel()
     private let imageView = UIImageView()
 
     var isPressed = false {
@@ -151,8 +151,6 @@ final class KeyView: UIView {
         }
     }
 
-    private static let bottomLeftCJKPunctuation: Set<String> = ["，", "。", "、"]
-
     override func layoutSubviews() {
         super.layoutSubviews()
         cap.frame = bounds
@@ -177,15 +175,13 @@ final class KeyView: UIView {
             subtitleLabel.font = .systemFont(ofSize: compact ? 9.5 : 10.5, weight: .regular)
             subtitleLabel.frame = CGRect(x: 2, y: subY, width: b.width - 4, height: subH)
             let titleY = max(subY + subH - 1, b.height * (compact ? 0.27 : 0.25))
-            let opticalDX: CGFloat = Self.bottomLeftCJKPunctuation.contains(model.title) ? 2.5 : 0
-            titleLabel.frame = CGRect(x: 2 + opticalDX, y: titleY, width: b.width - 4, height: max(14, b.height - titleY - 1))
+            titleLabel.frame = CGRect(x: 2, y: titleY, width: b.width - 4, height: max(14, b.height - titleY - 1))
         case .character where model.alternate != nil:
             subtitleLabel.frame = CGRect(x: b.width - 14, y: 3, width: 12, height: 12)
             titleLabel.frame = b.insetBy(dx: 2, dy: 0)
         case .character:
             // Letters sit slightly above centre, like the system keyboard.
-            let opticalDX: CGFloat = Self.bottomLeftCJKPunctuation.contains(model.title) ? 2.5 : 0
-            titleLabel.frame = b.insetBy(dx: 2, dy: 0).offsetBy(dx: opticalDX, dy: -1)
+            titleLabel.frame = b.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: -1)
         case .language:
             let spread: CGFloat = compact ? 13 : 16
             titleLabel.frame = CGRect(x: b.midX - spread, y: b.midY - spread, width: 20, height: 20)
@@ -199,7 +195,7 @@ final class KeyView: UIView {
 /// The balloon that shows an enlarged character above the pressed key.
 final class KeyCalloutView: UIView {
     private let shape = CAShapeLayer()
-    private let label = UILabel()
+    private let label = InkLabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)

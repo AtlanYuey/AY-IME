@@ -529,7 +529,7 @@ final class T9SideList: UIView {
         labels.forEach { $0.removeFromSuperview() }
         separators.forEach { $0.removeFromSuperview() }
         labels = new.map { text in
-            let l = UILabel()
+            let l = InkLabel()
             l.text = text
             l.textAlignment = .center
             l.adjustsFontSizeToFitWidth = true

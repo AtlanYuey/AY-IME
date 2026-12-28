@@ -1397,8 +1397,15 @@ final class KeyboardViewController: UIInputViewController {
         return SymbolGuess.row(before: before, chinese: chinese, pairs: settings.input.pairSymbols && !isTranslating)
     }
 
+    /// v and a calculation: digits and signs go on with it, from whichever page.
+    private var isCalculating: Bool { chinese && !isSecureField && !isT9 && isComposing && ModeKeys.isOpen(snapshot.input) }
+
     private func typeCharacter(_ s: String) {
         let useChinese = chinese && !isSecureField
+        if isCalculating, let key = ModeKeys.key(for: s, after: snapshot.input), let code = RimeKey.code(for: key) {
+            sendToRime(code, fallbackInsert: false)
+            return
+        }
         if useChinese, page == .letters, s.count == 1, let ch = s.first, ch.isASCII, ch.isLetter {
             if shift != .off {   // capitals are text: after the word that is being typed, no candidates
                 if waits(for: .text(s.uppercased())) { consumeShift(); return }
@@ -1483,7 +1490,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func typeReturn() {
         if isComposing {
-            if isT9 {
+            if isT9 || (isCalculating && snapshot.input.count > 1) {
                 commitHighlighted()
             } else {
                 insertRawInput()
@@ -1556,7 +1563,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func switchPage(_ p: KeyboardPage) {
-        if p != .letters && chinese && isComposing { commitHighlighted() }
+        if p != .letters && chinese && isComposing && !isCalculating { commitHighlighted() }
         if p == .symbols && page != .symbols { symbolsReturn = page }
         if p != page { symbolRowClosed = false }
         page = p
@@ -1719,6 +1726,8 @@ final class KeyboardViewController: UIInputViewController {
                 engine.setInput(input)
                 refreshSnapshot()
             }
+        } else if isCalculating {
+            typeCharacter(item)
         } else {
             endRun()
             typeSymbol(item)

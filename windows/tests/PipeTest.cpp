@@ -277,6 +277,31 @@ int wmain(int argc, wchar_t** argv) {
     check("and pinyin goes on", r.composing() && !r.asciiMode());
     press(k::Escape);
 
+    // v and a calculation, u and the parts of a character.
+    type("v123*456");
+    check("a calculation", r.eaten() && r.composing());
+    if (argc > 2) {
+        Sleep(700);
+        ShotWindow(variant(L"-v"));
+    }
+    press(k::Space);
+    check("its result", r.commit == L"56088");
+    type("v123b");
+    check("a letter chooses", r.commit == L"壹佰贰拾叁" && !r.composing());
+    type("v2^10");
+    press(k::Return);
+    check("Enter as well", r.commit == L"1024");
+    type("umumu");
+    if (argc > 2) {
+        Sleep(700);
+        ShotWindow(variant(L"-u"));
+    }
+    press(k::Space);
+    check("two trees", r.commit == L"林");
+    type("video");
+    press(k::Space);
+    check("v also begins English words", r.commit.find(L"video") != std::wstring::npos);
+
     // Spanish, chosen in the menu (kMenuSpanish).
     const HWND server = FindWindowW(L"AYIME.Server", nullptr);
     SendMessageTimeoutW(server, WM_COMMAND, 11, 0, SMTO_NORMAL, 5000, nullptr);

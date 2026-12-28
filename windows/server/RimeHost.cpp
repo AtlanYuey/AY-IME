@@ -192,9 +192,14 @@ CandidateState RimeHost::State(RimeSessionId s) {
         const int count = ctx.menu.candidates ? std::max(0, ctx.menu.num_candidates) : 0;
         const bool hasLabels = RIME_STRUCT_HAS_MEMBER(ctx, ctx.select_labels) && ctx.select_labels != nullptr;
         const std::string_view selectKeys = ctx.menu.select_keys ? std::string_view(ctx.menu.select_keys) : std::string_view();
+        // v123*456: the digits belong to the number, letters choose (data/rime/lua/ay_modes.lua).
+        const char* input = api_->get_input(s);
+        const bool letters = input && input[0] == 'v' && input[1] && !(input[1] >= 'a' && input[1] <= 'z');
         for (int i = 0; i < count; ++i) {
             Candidate c;
-            if (hasLabels && ctx.select_labels[i] && ctx.select_labels[i][0]) {
+            if (letters && i < 9) {
+                c.label.assign(1, wchar_t(L'a' + i));
+            } else if (hasLabels && ctx.select_labels[i] && ctx.select_labels[i][0]) {
                 c.label = Utf8ToWide(ctx.select_labels[i]);
             } else if (size_t(i) < selectKeys.size()) {
                 c.label.assign(1, static_cast<wchar_t>(static_cast<unsigned char>(selectKeys[size_t(i)])));

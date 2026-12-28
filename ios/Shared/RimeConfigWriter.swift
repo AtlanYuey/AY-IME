@@ -28,16 +28,17 @@ enum RimeConfigWriter {
         """
 
         files["wanxiang.custom.yaml"] = header + "patch:\n"
-            + hotwordPatch(prism: "ay_hotwords")
+            + hotwordPatch(prism: "ay_hotwords", modes: true)
             + backspacePatch
             + contextPatch
-            + symbolPatch(faces: settings.input.faces)
+            + modePatch
+            + symbolPatch(faces: settings.input.faces, modes: true)
             + fuzzyPatch(settings.input.fuzzy)
         files["wanxiang_t9.custom.yaml"] = header + "patch:\n"
-            + hotwordPatch(prism: "ay_hotwords_t9")
+            + hotwordPatch(prism: "ay_hotwords_t9", modes: false)
             + backspacePatch
             + contextPatch
-            + symbolPatch(faces: settings.input.faces)
+            + symbolPatch(faces: settings.input.faces, modes: false)
         files["ay_hotwords.schema.yaml"] = hotwordSchema(id: "ay_hotwords", t9: false, fuzzy: fuzzyRules(settings.input.fuzzy))
         files["ay_hotwords_t9.schema.yaml"] = hotwordSchema(id: "ay_hotwords_t9", t9: true, fuzzy: [])
 
@@ -64,23 +65,30 @@ enum RimeConfigWriter {
 
     """
 
+    /// v123*456 and umumu, 26 keys only: data/rime/lua/ay_modes.lua.
+    static let modePatch = """
+      engine/processors/@before 1: lua_processor@*ay_modes*P
+      recognizer/patterns/ay_v: "^v([-+(.0-9].*|[a-z]+[(].*|u[+]?[0-9a-f]*[0-9][0-9a-f]*|u[+])$"
+
+    """
+
     /// ℃ behind 度 when a number is in front of it, faces behind 哈哈: data/rime/lua/ay_symbols.lua.
-    static func symbolPatch(faces: Bool) -> String {
+    static func symbolPatch(faces: Bool, modes: Bool) -> String {
         """
           engine/filters/+:
-            - lua_filter@*ay_symbols
+            - lua_filter@*ay_symbols\(modes ? "\n    - lua_filter@*ay_modes*F" : "")
           ay_symbols/faces: \(faces)
           ay_symbols/face_at: 4
 
         """
     }
 
-    static func hotwordPatch(prism: String) -> String {
+    static func hotwordPatch(prism: String, modes: Bool) -> String {
         """
           schema/dependencies/+:
             - \(prism)
           engine/translators/+:
-            - script_translator@ay_hotwords
+            - script_translator@ay_hotwords\(modes ? "\n    - lua_translator@*ay_modes*T" : "")
           ay_hotwords:
             dictionary: ay_hotwords
             prism: \(prism)

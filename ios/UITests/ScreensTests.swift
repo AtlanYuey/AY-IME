@@ -799,6 +799,34 @@ final class ScreensTests: XCTestCase {
         save("signs-number-page")
     }
 
+    /// v and a calculation from the number page and by swipes, u and the parts of a character.
+    func testModes() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        letters("v", in: app)
+        press("123", in: app)
+        pause(0.5)
+        for key in ["1", "2", "3", "*", "4", "5", "6"] { press(key, in: app) }
+        pause(0.8)
+        save("mode-v")
+        press("56088", in: app)
+        expect(text, "56088", "the result")
+        press("返回", in: app)
+        pause(0.5)
+        letters("v", in: app)
+        for key in ["Q", "W", "E"] { push(key, CGVector(dx: 0, dy: -60), in: app) }
+        pause(0.8)
+        save("mode-v-number")
+        press("壹佰贰拾叁", in: app)
+        expect(text, "56088壹佰贰拾叁", "a number in words")
+        letters("umumu", in: app)
+        pause(0.8)
+        save("mode-u")
+        press("空格", in: app)
+        expect(text, "56088壹佰贰拾叁林", "two trees")
+    }
+
     private func type(_ text: String, in app: XCUIApplication) {
         for ch in text {
             let key = app.keys[String(ch).uppercased()].exists ? app.keys[String(ch).uppercased()] : app.keys[String(ch)]

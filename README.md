@@ -21,6 +21,10 @@
 - 手感：按键音、震动、键盘高度（iOS）
 - 智能触控范围（iOS）：按已输入的字母放大可能的键、缩小不可能的键，按键中间永远是它自己。做法来自论文 [Usability Guided Key-Target Resizing for Soft Keyboards](https://www.microsoft.com/en-us/research/publication/usability-guided-key-target-resizing-for-soft-keyboards)（IUI 2010）
 - 上屏后联想下一个词（iOS），会记住你常连着打的词，只存在本机
+- 按前文推荐：打了「30」再打「度」给出 ℃，「这个酒精是30」则是 ° 和 %vol；打「哈哈」「生日快乐」时推荐表情和颜表情
+- v 模式：`v123*456` 得到 56088（末尾加 `=` 得到整个算式），`v123` 得到一百二十三、壹佰贰拾叁和金额大写，`v2026.1.1`、`v18:30` 转成日期和时间的各种写法，`vu4e00` 输入 Unicode 字符。电脑上用字母 a～i 选
+- u 模式（拆字）：把不认识的字拆成认识的部件来打，`umumu` → 林，`uniuniuniu` → 犇，旁边标出读音
+- 西班牙文：iPhone 在语言键上滑、电脑右键点任务栏的「中」或按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> 选择，再点一次语言键回到中文。22 万词，自动补重音（tambien → también），改正打错的字母，推荐下一个词
 - 快捷键：中英切换键、翻页键、第二/三候选键（Windows）
 - AI 翻译：打中文，停一下就给出译文，回车上屏。电脑按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> 打开，iPhone 点键盘上方的「译」。支持 DeepSeek、通义、智谱、Kimi、豆包、OpenAI、Claude、Gemini 等 45 家在线服务、本机模型与任何兼容 OpenAI 的接口，也可以在电脑上用 ChatGPT 账号登录，配对的 iPhone 直接共用
 - 设备互联：同一局域网里的电脑、iPhone、iPad 两两直连，在任意一台上复制，其他设备直接粘贴；自造词、常用词和 AI 翻译的配置也互相同步。端到端加密，不经过任何服务器（之后加入云端模式）

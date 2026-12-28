@@ -379,6 +379,13 @@ check("nothing follows", spanish.follow("uno, ").isEmpty && spanish.follow("hol"
 let lettersES = LetterModel(data: try! Data(contentsOf: folder.appendingPathComponent("es_letters.bin")))!
 check("letters", lettersES.costs(after: "q", .words)![20] + 2 < lettersES.costs(after: "q", .words)![23])
 
+// v and a calculation, from any page of the keyboard
+for (input, text, key) in [("v", "1", "1"), ("v", "-", "-"), ("v", "，", nil), ("v123", "×", "*"), ("v123", "÷", "/"), ("v12", "：", ":"), ("v12", "=", "="),
+                           ("v12", "，", nil), ("video", "1", nil), ("nihao", "1", nil), ("vu", "4", "4"), ("vu4", "e", "e"), ("vue", "1", nil),
+                           ("vsqrt(", "2", "2"), ("v12", "12", nil)] as [(String, String, Character?)] {
+    check("v mode: \(input) + \(text)", ModeKeys.key(for: text, after: input) == key, "\(String(describing: ModeKeys.key(for: text, after: input)))")
+}
+
 // What the Windows side offers for the same text (windows/tests/LatinTest.cpp).
 let cases = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../tools/latin/cases.txt")
 for line in (try! String(contentsOf: cases, encoding: .utf8)).split(separator: "\n") {

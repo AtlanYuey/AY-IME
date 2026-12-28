@@ -288,6 +288,7 @@ static std::string HotwordPatch(const char* prism) {
         "    - ") + prism + "\n"
         "  engine/translators/+:\n"
         "    - script_translator@ay_hotwords\n"
+        "    - lua_translator@*ay_modes*T\n"
         "  ay_hotwords:\n"
         "    dictionary: ay_hotwords\n"
         "    prism: " + prism + "\n"
@@ -412,6 +413,10 @@ RimeConfig RenderRimeConfig(const Settings& in) {
                                       // Signs behind numbers, faces behind 哈哈 (data/rime/lua/ay_symbols.lua).
                                       "  engine/filters/+:\n"
                                       "    - lua_filter@*ay_symbols\n"
+                                      "    - lua_filter@*ay_modes*F\n"
+                                      // v123*456, umumu (data/rime/lua/ay_modes.lua).
+                                      "  engine/processors/@before 0: lua_processor@*ay_modes*P\n"
+                                      "  recognizer/patterns/ay_v: \"^v([-+(.0-9].*|[a-z]+[(].*|u[+]?[0-9a-f]*[0-9][0-9a-f]*|u[+])$\"\n"
                                       "  ay_symbols/faces: " + (s.faces ? "true" : "false") + "\n"
                                       "  ay_symbols/face_at: 5\n" + FuzzyPatch(s) + KeyPatch(s);
     c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);

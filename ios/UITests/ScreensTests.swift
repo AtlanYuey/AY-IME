@@ -70,23 +70,19 @@ final class ScreensTests: XCTestCase {
         for _ in 0..<4 where !row.isHittable { app.swipeUp() }
         row.tap()
         pause(1)
+        // The workflow switches the simulator to dark and runs this once more.
+        let look = ProcessInfo.processInfo.environment["LOOK"] ?? "light"
+        save("about-\(look)")
+        XCUIDevice.shared.press(.home)
+        pause(2)
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for (name, appearance) in [("light", XCUIDevice.Appearance.light), ("dark", .dark)] {
-            XCUIDevice.shared.appearance = appearance
-            app.activate()
-            pause(2)
-            save("about-\(name)")
-            XCUIDevice.shared.press(.home)
-            pause(2)
-            let icon = home.icons["月影输入法"].firstMatch
-            for _ in 0..<3 where !icon.isHittable {
-                home.swipeLeft()
-                pause(1)
-            }
-            pause(2)
-            save("icon-\(name)")
+        let icon = home.icons["月影输入法"].firstMatch
+        for _ in 0..<3 where !icon.isHittable {
+            home.swipeLeft()
+            pause(1)
         }
-        XCUIDevice.shared.appearance = .light
+        pause(2)
+        save("icon-\(look)")
     }
 
     func testAiPages() throws {

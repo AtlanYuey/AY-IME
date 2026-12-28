@@ -19,6 +19,9 @@ on:
         description: Only the pictures, no IPA
         type: boolean
         default: false
+      only_test:
+        description: Only one of the walks (for example testIcon)
+        default: ''
 
 permissions:
   contents: read
@@ -184,6 +187,8 @@ jobs:
             VALUES ('kTCCServiceKeyboardNetwork', 'com.atlanyuey.ayime.keyboard', 0, 2, 2, 1, 0);" || true
 
       - name: Walk through the app
+        env:
+          ONLY: ${{ inputs.only_test }}
         run: |
           mkdir -p shots
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install cryptography
@@ -193,7 +198,16 @@ jobs:
           TEST_RUNNER_PAIR_URL="$(cat "$RUNNER_TEMP/link")" \
             TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
+            ${ONLY:+-only-testing:AYIMEUITests/ScreensTests/$ONLY} \
             test-without-building 2>&1 | grep -E 'error:|KEYS:|VALUE:|NO KEY|Test Case|\*\* ' || true
+          # The icon once more, in dark.
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 5
+          TEST_RUNNER_LOOK=dark TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
+            -only-testing:AYIMEUITests/ScreensTests/testIcon \
+            test-without-building 2>&1 | grep -E 'error:|Test Case|\*\* ' || true
+          xcrun simctl ui "$UDID" appearance light
           xcrun simctl spawn "$UDID" log show --last 15m --style compact \
             --predicate 'process == "AYIMEKeyboard" OR process == "AYIME"' > ../shots/log.txt 2>&1 || true
 

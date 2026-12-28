@@ -382,7 +382,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
 final class RoundToolButton: UIControl {
     private let icon = UIImageView()
     private let label = UILabel()
-    private var mark: MoonMark?
+    private var mark: AppMark?
     private var style: KeyboardStyle?
 
     var isOn = false { didSet { if isOn != oldValue { refresh(animated: true) } } }
@@ -414,7 +414,7 @@ final class RoundToolButton: UIControl {
     }
 
     func setMark() {
-        let mark = MoonMark()
+        let mark = AppMark()
         self.mark = mark
         addSubview(mark)
     }
@@ -463,44 +463,62 @@ final class RoundToolButton: UIControl {
     }
 }
 
-/// The 月影 mark at the leading edge of the toolbar: a crescent over two ripples.
-final class MoonMark: UIView {
+/// The app's mark, an A with a ring that passes behind its top and in front of its legs, as in
+/// the app icon (tools/icon/mark.py); at the leading edge of the toolbar in one colour, bolder.
+final class AppMark: UIView {
+    /// In a square of 1024.
+    struct Shape {
+        var top: CGFloat, foot: CGFloat, half: CGFloat, stroke: CGFloat
+        var cy: CGFloat, rx: CGFloat, ry: CGFloat, ring: CGFloat, gap: CGFloat
+        static let large = Shape(top: 286, foot: 752, half: 206, stroke: 96, cy: 580, rx: 318, ry: 104, ring: 54, gap: 20)
+        static let small = Shape(top: 214, foot: 822, half: 268, stroke: 132, cy: 596, rx: 404, ry: 134, ring: 78, gap: 34)
+    }
+
+    var shape = Shape.small { didSet { setNeedsDisplay() } }
     var tint: UIColor = .label { didSet { setNeedsDisplay() } }
+    var ringTint: UIColor? { didSet { setNeedsDisplay() } }   // nil: like the A
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
         isUserInteractionEnabled = false
         isAccessibilityElement = false
+        contentMode = .redraw
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ rect: CGRect) {
-        let s = min(bounds.width, bounds.height)
-        let ox = (bounds.width - s) / 2, oy = (bounds.height - s) / 2
-        let r = s * 0.34
-        let center = CGPoint(x: ox + s * 0.5, y: oy + s * 0.42)
-        let moon = UIBezierPath(arcCenter: center, radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true)
-        let cut = UIBezierPath(arcCenter: CGPoint(x: center.x + r * 0.5, y: center.y - r * 0.36), radius: r * 0.86,
-                               startAngle: 0, endAngle: .pi * 2, clockwise: true)
-        moon.append(cut)
-        moon.usesEvenOddFillRule = true
-        tint.setFill()
-        // Even-odd fill of disc + cut, clipped to the disc, leaves the crescent.
-        let ctx = UIGraphicsGetCurrentContext()
-        ctx?.saveGState()
-        UIBezierPath(arcCenter: center, radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true).addClip()
-        moon.fill()
-        ctx?.restoreGState()
-        let h = s * 0.055
-        for (i, w) in [CGFloat(0.42), 0.24].enumerated() {
-            let y = oy + s * (0.84 + CGFloat(i) * 0.1)
-            tint.withAlphaComponent(i == 0 ? 0.7 : 0.45).setFill()
-            UIBezierPath(roundedRect: CGRect(x: ox + s * (0.5 - w / 2), y: y, width: s * w, height: h),
-                         cornerRadius: h / 2).fill()
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let side = min(bounds.width, bounds.height), s = shape
+        ctx.translateBy(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2)
+        ctx.scaleBy(x: side / 1024, y: side / 1024)
+        let a = CGMutablePath()
+        a.addLines(between: [CGPoint(x: 512 - s.half, y: s.foot), CGPoint(x: 512, y: s.top), CGPoint(x: 512 + s.half, y: s.foot)])
+        let ring = CGPath(ellipseIn: CGRect(x: 512 - s.rx, y: s.cy - s.ry, width: 2 * s.rx, height: 2 * s.ry), transform: nil)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        // Each in its own layer, with a gap where the other one is in front.
+        func paint(_ path: CGPath, _ width: CGFloat, _ color: UIColor, front: CGPath, _ frontWidth: CGFloat, in part: CGRect, fill: Bool) {
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(width)
+            ctx.addPath(path)
+            ctx.strokePath()
+            ctx.clip(to: part)
+            ctx.setBlendMode(.clear)
+            ctx.setLineWidth(frontWidth + 2 * s.gap)
+            ctx.addPath(front)
+            ctx.drawPath(using: fill ? .fillStroke : .stroke)
+            ctx.endTransparencyLayer()
         }
+        ctx.saveGState()
+        paint(ring, s.ring, ringTint ?? tint, front: a, s.stroke, in: CGRect(x: 0, y: 0, width: 1024, height: s.cy), fill: true)
+        ctx.restoreGState()
+        ctx.saveGState()
+        paint(a, s.stroke, tint, front: ring, s.ring, in: CGRect(x: 0, y: s.cy, width: 1024, height: 1024 - s.cy), fill: false)
+        ctx.restoreGState()
     }
 }
 

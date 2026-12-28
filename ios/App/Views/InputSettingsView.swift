@@ -212,9 +212,8 @@ struct AboutView: View {
         List {
             Section {
                 VStack(spacing: 12) {
-                    MoonBrandBadge()
-                        .frame(width: 68, height: 68)
-                        .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+                    AppIconBadge()
+                        .frame(width: 76, height: 76)
                     Text("月影输入法").font(.title2.weight(.semibold))
                     Text("AY-IME \(version)").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -239,32 +238,32 @@ struct AboutView: View {
     }
 }
 
-private struct MoonBrandBadge: View {
+/// The app icon, light or dark like the one on the Home Screen.
+private struct AppIconBadge: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(LinearGradient(
-                    colors: [Color(red: 0.055, green: 0.082, blue: 0.145),
-                             Color(red: 0.141, green: 0.231, blue: 0.369)],
-                    startPoint: .top, endPoint: .bottom))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color(red: 0.59, green: 0.75, blue: 1.0).opacity(0.22), lineWidth: 1)
-                )
-            MoonMarkRepresentable()
-                .frame(width: 44, height: 44)
-        }
-        .accessibilityHidden(true)
+        RoundedRectangle(cornerRadius: 17, style: .continuous)
+            .fill(scheme == .dark ? Color(red: 0.063, green: 0.106, blue: 0.18) : .white)
+            .overlay(AppMarkView(dark: scheme == .dark))
+            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+            .accessibilityHidden(true)
     }
 }
 
-private struct MoonMarkRepresentable: UIViewRepresentable {
-    func makeUIView(context: Context) -> MoonMark {
-        let v = MoonMark()
-        v.tint = UIColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 1)
-        return v
+private struct AppMarkView: UIViewRepresentable {
+    var dark: Bool
+
+    func makeUIView(context: Context) -> AppMark {
+        let view = AppMark()
+        view.shape = .large
+        return view
     }
-    func updateUIView(_ uiView: MoonMark, context: Context) {}
+
+    func updateUIView(_ view: AppMark, context: Context) {
+        view.tint = dark ? UIColor(red: 0.231, green: 0.608, blue: 1, alpha: 1) : UIColor(red: 0.09, green: 0.47, blue: 1, alpha: 1)
+        view.ringTint = dark ? UIColor(red: 0.91, green: 0.949, blue: 1, alpha: 1) : UIColor(red: 0.059, green: 0.165, blue: 0.322, alpha: 1)
+    }
 }
 
 struct LegalTextView: View {

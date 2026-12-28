@@ -2,6 +2,8 @@
 #include "resource.h"
 
 IDI_AYIME ICON "..\\resources\\ayime.ico"
+IDI_TRAY_DARK ICON "..\\resources\\tray-dark.ico"
+IDI_TRAY_LIGHT ICON "..\\resources\\tray-light.ico"
 1 RT_MANIFEST "AYIMEServer.manifest"
 
 VS_VERSION_INFO VERSIONINFO

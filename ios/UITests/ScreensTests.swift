@@ -60,6 +60,35 @@ final class ScreensTests: XCTestCase {
         save("deployed")
     }
 
+    /// The app icon on the Home Screen and the mark in the app, light and dark.
+    func testIcon() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launch()
+        pause(2)
+        let row = app.staticTexts["关于"].firstMatch
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        pause(1)
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for (name, appearance) in [("light", XCUIDevice.Appearance.light), ("dark", .dark)] {
+            XCUIDevice.shared.appearance = appearance
+            app.activate()
+            pause(2)
+            save("about-\(name)")
+            XCUIDevice.shared.press(.home)
+            pause(2)
+            let icon = home.icons["月影输入法"].firstMatch
+            for _ in 0..<3 where !icon.isHittable {
+                home.swipeLeft()
+                pause(1)
+            }
+            pause(2)
+            save("icon-\(name)")
+        }
+        XCUIDevice.shared.appearance = .light
+    }
+
     func testAiPages() throws {
         continueAfterFailure = true
         let app = XCUIApplication()

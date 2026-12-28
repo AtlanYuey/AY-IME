@@ -1455,6 +1455,16 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 DestroyWindow(hwnd_);
             }
             return 0;
+        case WM_SETTINGCHANGE:
+            if (trayShown_ && lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
+                NOTIFYICONDATAW nid{sizeof(nid)};
+                nid.hWnd = hwnd_;
+                nid.uID = kTrayId;
+                nid.uFlags = NIF_ICON;
+                nid.hIcon = TrayIcon();
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+            }
+            break;
         case WM_CLOSE:
             DestroyWindow(hwnd_);
             return 0;
@@ -1479,6 +1489,16 @@ void Server::UpdateTrayIcon() {
     }
 }
 
+// For the colour of the taskbar.
+HICON Server::TrayIcon() const {
+    DWORD light = 0, size = sizeof(light);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS)
+        light = 0;
+    return static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(light ? IDI_TRAY_LIGHT : IDI_TRAY_DARK), IMAGE_ICON,
+                                         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+}
+
 void Server::AddTrayIcon() {
     trayShown_ = true;
     NOTIFYICONDATAW nid{sizeof(nid)};
@@ -1486,8 +1506,7 @@ void Server::AddTrayIcon() {
     nid.uID = kTrayId;
     nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_APP_TRAY;
-    nid.hIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_AYIME), IMAGE_ICON,
-                                              GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+    nid.hIcon = TrayIcon();
     wcscpy_s(nid.szTip, L"月影输入法");
     Shell_NotifyIconW(NIM_ADD, &nid);
     nid.uVersion = NOTIFYICON_VERSION_4;

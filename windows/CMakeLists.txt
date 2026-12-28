@@ -108,7 +108,7 @@ if(AYIME_BUILD_SERVER)
   target_link_libraries(AYIMEPipeTest PRIVATE advapi32 user32 gdi32)
   # Types into Notepad through TSF with real key events and takes screenshots (CI).
   add_executable(AYIMETypeTest tests/TypeTest.cpp)
-  target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32 shell32 advapi32 ws2_32)
+  target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32 shell32 advapi32 ws2_32 dbghelp)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)
 endif()

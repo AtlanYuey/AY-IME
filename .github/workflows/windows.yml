@@ -296,6 +296,7 @@ jobs:
       - name: Type in Notepad
         # Exploratory: real key events through TSF, with a screenshot after every step.
         continue-on-error: true
+        timeout-minutes: 12
         shell: pwsh
         run: |
           $tip = '0804:{EF5FF7C8-38F6-4EAC-8E1D-223132245FEA}{613ACB2B-0E8D-4C55-B276-7E02EBD15EBE}'

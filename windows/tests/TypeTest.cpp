@@ -12,6 +12,7 @@
 #include <msctf.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
+#include <dbghelp.h>
 
 #include <atomic>
 #include <cstdint>
@@ -140,9 +141,26 @@ HWND FindNotepad() {
     return nullptr;
 }
 
+// A program that no longer answers would block this one for good: says so, and keeps its stacks.
+bool Answers(HWND w) {
+    DWORD_PTR result = 0;
+    if (SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_NORMAL, 20000, &result)) return true;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    std::printf("FAILED: the program (process %lu) does not answer\n", pid);
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, FALSE, pid);
+    HANDLE file = CreateFileW((g_out + L"\\not-answering.dmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (process && file != INVALID_HANDLE_VALUE)
+        std::printf("dump: %d\n", MiniDumpWriteDump(process, pid, file, MiniDumpWithThreadInfo, nullptr, nullptr, nullptr));
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (process) CloseHandle(process);
+    return false;
+}
+
 bool Foreground(HWND w) {
-    ShowWindow(w, SW_SHOWNORMAL);
-    SetWindowPos(w, HWND_TOP, 120, 80, 900, 560, 0);
+    if (!Answers(w)) ExitProcess(3);
+    ShowWindowAsync(w, SW_SHOWNORMAL);
+    SetWindowPos(w, HWND_TOP, 120, 80, 900, 560, SWP_ASYNCWINDOWPOS);
     for (int i = 0; i < 20 && GetForegroundWindow() != w; ++i) {
         // The foreground lock lets the thread that owns the foreground, or one that just
         // sent input, hand it over: join that thread's input queue and tap Alt.

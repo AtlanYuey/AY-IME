@@ -125,6 +125,7 @@ private:
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
     void AddTrayIcon();
+    HICON TrayIcon() const;
     void UpdateTrayIcon();
     void ShowMenu(POINT at, bool fromIcon);
     void Notify(const std::wstring& title, const std::wstring& text);

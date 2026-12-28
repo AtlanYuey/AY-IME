@@ -401,7 +401,9 @@ RimeConfig RenderRimeConfig(const Settings& in) {
     // other IME instead. Same in ios/Shared/RimeConfigWriter.swift.
     c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + HotwordPatch("ay_hotwords") +
                                       "  super_processor/enable_backspace_limit: false\n"
-                                      // Words are chosen by the one written before them, too.
+                                      // Words are chosen by the one written before them, too, and one that fits
+                                      // goes ahead of one that was once chosen (data/rime/lua/ay_rank.lua).
+                                      "  engine/filters/@before 0: lua_filter@*ay_rank\n"
                                       "  translator/contextual_suggestions: true\n" + FuzzyPatch(s) + KeyPatch(s);
     c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;

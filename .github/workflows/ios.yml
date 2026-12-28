@@ -6,6 +6,7 @@ on:
       - 'ios/**'
       - 'data/**'
       - 'tools/predict/**'
+      - 'tools/grammar/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
     inputs:

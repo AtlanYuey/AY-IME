@@ -34,6 +34,7 @@ cp -R "$SRC/." "$DATA/"
 # Other front ends' configs, docs and samples are not used.
 rm -f "$DATA"/weasel*.yaml "$DATA"/squirrel*.yaml "$DATA"/*.trime.yaml "$DATA"/*.md "$DATA"/*.png
 rm -rf "$DATA"/.github "$DATA"/custom 2>/dev/null || true
+cp "$ROOT/data/rime/lua/ay_rank.lua" "$DATA/lua/"
 
 echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"

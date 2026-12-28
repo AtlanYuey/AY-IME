@@ -53,9 +53,11 @@ enum RimeConfigWriter {
     static let backspacePatch = "  super_processor/enable_backspace_limit: false\n"
 
     /// Words are chosen by what they follow on: the language model (*.gram) also looks at the text
-    /// in front of the caret, which data/rime/lua/ay_context.lua takes from the keyboard.
+    /// in front of the caret, which data/rime/lua/ay_context.lua takes from the keyboard, and
+    /// ay_rank.lua lets a word that fits go ahead of one that was once chosen.
     static let contextPatch = """
       engine/processors/@before 0: lua_processor@*ay_context
+      engine/filters/@before 0: lua_filter@*ay_rank
       translator/contextual_suggestions: true
 
     """

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-// LAN sync with the Windows edition. Protocol: docs/SYNC.md.
+// Sync between the devices of one person in the local network. Protocol: docs/SYNC.md.
 
 enum SyncError: LocalizedError, Equatable {
     case notPaired
@@ -10,20 +10,20 @@ enum SyncError: LocalizedError, Equatable {
     case permission            // the Local Network switch of this app is off
     case rejected(String)
     case server(String)
-    case message(String)       // in words, from the computer
+    case message(String)       // in words, from the other device
     case protocolError
     case closed
 
     var errorDescription: String? {
         switch self {
-        case .notPaired: return "还没有与电脑配对"
-        case .unreachable: return "找不到电脑。请确认电脑已开机、打开了局域网同步，并与这台设备在同一个网络里。"
+        case .notPaired: return "还没有添加其他设备"
+        case .unreachable: return "找不到。请确认它开着，并与这台设备在同一个网络里。"
         case .permission: return "没有「本地网络」权限。请在系统设置里为月影输入法打开它。"
-        case .rejected("unpaired"): return "电脑已移除这台设备，请重新配对"
-        case .rejected("no-pairing"): return "二维码已失效，请在电脑上重新生成"
-        case .rejected("busy"): return "电脑暂时拒绝连接，请稍后再试"
-        case .rejected(let code): return "电脑拒绝了连接（\(code)）"
-        case .server("disabled"): return "电脑上关闭了这项同步"
+        case .rejected("unpaired"): return "它已经移除了这台设备，请重新配对"
+        case .rejected("no-pairing"): return "二维码已失效，请重新生成"
+        case .rejected("busy"): return "它暂时拒绝连接，请稍后再试"
+        case .rejected(let code): return "它拒绝了连接（\(code)）"
+        case .server("disabled"): return "它关闭了这项同步"
         case .server(let code): return "同步失败（\(code)）"
         case .message(let text): return text
         case .protocolError: return "数据校验失败，请重新配对"
@@ -37,6 +37,7 @@ enum SyncError: LocalizedError, Equatable {
 enum SyncCrypto {
     static let pairSalt = Data("AY-IME pair v1".utf8)
     static let sessionInfo = Data("AY-IME session v1".utf8)
+    static let memberSalt = Data("AY-IME member v1".utf8)
 
     static func random(_ count: Int) -> Data {
         var data = Data(count: count)
@@ -50,6 +51,22 @@ enum SyncCrypto {
         let key = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: secret), salt: pairSalt,
                                          info: Data("\(computerID)|\(deviceID)".utf8), outputByteCount: 32)
         return key.withUnsafeBytes { Data($0) }
+    }
+
+    /// Key shared by two devices of the group that know each other's public key.
+    static func memberKey(_ mine: P256.KeyAgreement.PrivateKey, me: String, peer: Member) -> Data? {
+        guard let point = Data(base64Encoded: peer.key), let theirs = try? P256.KeyAgreement.PublicKey(x963Representation: point),
+              let secret = try? mine.sharedSecretFromKeyAgreement(with: theirs) else { return nil }
+        let digest = secret.withUnsafeBytes { SHA256.hash(data: $0) }
+        let ids = [me, peer.id].sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }.joined(separator: "|")
+        let key = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(digest)), salt: memberSalt,
+                                         info: Data(ids.utf8), outputByteCount: 32)
+        return key.withUnsafeBytes { Data($0) }
+    }
+
+    /// The same text has the same id on every device.
+    static func clipID(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Per-connection keys: client→server and server→client.
@@ -90,7 +107,7 @@ enum SyncCrypto {
 
 // MARK: - messages
 
-struct SyncRequest: Encodable, Sendable {
+struct SyncRequest: Codable, Sendable {
     var op: String
     var name: String?
     var after: Double?
@@ -101,9 +118,17 @@ struct SyncRequest: Encodable, Sendable {
     var prefs: AiPrefs?
     var service: String?
     var target: String?
+    var member: Member?             // pair: the device that asks
+    var members: [Member]?
+    var have: [String: Double]?     // clip.sync: id → time
+    var seen: [String: Double]?
+    var items: [ClipItem]?
+    var wait: Double?
+    var mv: Double?                 // the members and AI settings of the other side as last heard
+    var av: Double?
 }
 
-struct SyncResponse: Decodable, Sendable {
+struct SyncResponse: Codable, Sendable {
     var ok: Bool?
     var error: String?
     var message: String?
@@ -122,10 +147,17 @@ struct SyncResponse: Decodable, Sendable {
     var items: [ClipItem]?
     var installation: String?
     var files: [DictFile]?
+    var members: [Member]?          // missing: a version that only knew computers and their phones
+    var want: [String]?
+    var mv: Double?
+    var av: Double?
+
+    static func error(_ code: String) -> SyncResponse { SyncResponse(ok: false, error: code) }
 }
 
+/// A copied text as it is sent. `time`: ms, or seconds in protocol 1.
 struct ClipItem: Codable, Hashable, Sendable {
-    var seq: Double
+    var seq: Double?
     var text: String
     var time: Double
     var from: String
@@ -154,9 +186,10 @@ struct DictFile: Codable, Sendable {
 
 // MARK: - pairing link
 
-/// `ayime://pair?v=1&id=…&n=…&sn=…&a=…&p=…&s=…` from the QR code on the computer.
+/// `ayime://pair?v=1&id=…&n=…&sn=…&a=…&p=…&s=…` from the QR code on another device.
 struct PairingLink: Equatable, Sendable {
-    let computerID: String
+    let peerID: String
+    let kind: String
     let name: String
     let serviceName: String
     let addresses: [String]
@@ -170,35 +203,36 @@ struct PairingLink: Equatable, Sendable {
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         var q: [String: String] = [:]
         for item in items { q[item.name] = item.value ?? "" }
-        guard q["v"] == "1", let id = q["id"], SyncStore.isValidID(id),
+        guard q["v"] == "1", let id = q["id"], Member.isValidID(id),
               let portText = q["p"], let port = UInt16(portText), port > 0,
               let secretText = q["s"], let secret = SyncCrypto.base64URLDecode(secretText), secret.count == 32
         else { return nil }
-        computerID = id
+        peerID = id
+        kind = ["phone", "pad"].contains(q["k"]) ? q["k"]! : "pc"
         let rawName = (q["n"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        name = rawName.isEmpty ? "电脑" : String(rawName.prefix(40))
-        serviceName = Self.truncateUTF8(q["sn"] ?? "", maxBytes: 63)
+        name = rawName.isEmpty ? (kind == "pc" ? "电脑" : "手机") : String(rawName.prefix(40))
+        serviceName = Member.cut(q["sn"] ?? "", bytes: 63)
         addresses = (q["a"] ?? "").split(separator: ",").map(String.init).filter(LocalNetwork.isIPv4).prefix(Self.maxAddresses).map { $0 }
         self.port = port
         self.secret = secret
     }
 
-    static func truncateUTF8(_ s: String, maxBytes: Int) -> String {
-        guard s.utf8.count > maxBytes else { return s }
-        var out = ""
-        var bytes = 0
-        for ch in s {
-            let n = ch.utf8.count
-            if bytes + n > maxBytes { break }
-            out.append(ch)
-            bytes += n
-        }
-        return out
+    /// What this device shows for another one to scan.
+    static func url(id: String, name: String, kind: String, addresses: [String], port: UInt16, secret: Data) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = "ayime"
+        parts.host = "pair"
+        let s = secret.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        parts.queryItems = [("v", "1"), ("id", id), ("k", kind), ("n", name), ("sn", id), ("a", addresses.joined(separator: ",")),
+                            ("p", String(port)), ("s", s)].map { URLQueryItem(name: $0.0, value: $0.1) }
+        return parts.url
     }
 }
 
 // MARK: - stored state
 
+/// The one computer that earlier versions were paired with.
 struct PairedComputer: Codable, Equatable, Sendable {
     var id: String
     var name: String
@@ -211,43 +245,105 @@ struct PairedComputer: Codable, Equatable, Sendable {
 /// Sync bookkeeping shared by the app and the keyboard (`sync.json` in the App Group).
 struct SyncState: Codable, Equatable, Sendable {
     var deviceID = ""
-    var computer: PairedComputer?
-    var lastContact: Double = 0
-    var lastClipSeq: Double = 0        // newest computer clipboard item already offered
-    var lastDictSync: Double = 0
+    var group = DeviceGroup(me: Member(id: ""))
+    var customName: String?            // of this device; nil: its model
     var lastDictError: String?
-    var ownWords: Int?                 // personal words at the last merge: here …
-    var computerWords: Int?            // … and on the computer
+    var ownWords: Int?                 // personal words at the last merge
     var dictSyncRequested = false      // the app asked the keyboard to sync on its next appearance
     /// Only used when the keychain is not available (e.g. a build without the keychain entitlement).
-    var fallbackKey: Data?
+    var fallbackKeys: [String: Data] = [:]
+
+    var deviceName: String { customName ?? DeviceModel.name }
+    var lastDictSync: Double { group.peers.map(\.lastDict).max() ?? 0 }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case deviceID, group, customName, lastDictError, ownWords, dictSyncRequested, fallbackKeys
+        case computer, fallbackKey      // earlier versions
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = (try? c.decode(String.self, forKey: .deviceID)) ?? ""
+        group = (try? c.decode(DeviceGroup.self, forKey: .group)) ?? DeviceGroup(me: Member(id: deviceID))
+        customName = try? c.decode(String.self, forKey: .customName)
+        lastDictError = try? c.decode(String.self, forKey: .lastDictError)
+        ownWords = try? c.decode(Int.self, forKey: .ownWords)
+        dictSyncRequested = (try? c.decode(Bool.self, forKey: .dictSyncRequested)) ?? false
+        fallbackKeys = (try? c.decode([String: Data].self, forKey: .fallbackKeys)) ?? [:]
+        guard !c.contains(.group), let computer = try? c.decode(PairedComputer.self, forKey: .computer) else { return }
+        var member = Member(id: computer.id)
+        (member.name, member.kind, member.sn) = (computer.name, "pc", computer.serviceName)
+        (member.a, member.p, member.joined) = (computer.addresses, computer.port, 1)
+        group.all = [Peer(member: member)]
+        group.me.joined = 1
+        if let key = try? c.decode(Data.self, forKey: .fallbackKey) { fallbackKeys[computer.id] = key }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(deviceID, forKey: .deviceID)
+        try c.encode(group, forKey: .group)
+        try c.encodeIfPresent(customName, forKey: .customName)
+        try c.encodeIfPresent(lastDictError, forKey: .lastDictError)
+        try c.encodeIfPresent(ownWords, forKey: .ownWords)
+        try c.encode(dictSyncRequested, forKey: .dictSyncRequested)
+        try c.encode(fallbackKeys, forKey: .fallbackKeys)
+    }
+
+    /// A new device for everybody else.
+    fileprivate mutating func renew() {
+        deviceID = UUID().uuidString.lowercased()
+        group = DeviceGroup(me: Member(id: deviceID))
+        lastDictError = nil
+        ownWords = nil
+        dictSyncRequested = false
+        fallbackKeys = [:]
+    }
+
+    /// What the others are told about this device. No address: the network knows where it is.
+    fileprivate mutating func describe() {
+        let (name, kind) = (deviceName, DeviceModel.kind)
+        guard group.me.name != name || group.me.kind != kind || group.me.sn != deviceID else { return }
+        (group.me.name, group.me.kind, group.me.sn) = (name, kind, deviceID)
+        group.me.updated = max((Date().timeIntervalSince1970 * 1000).rounded(), group.me.updated + 1)
+    }
 }
 
 enum SyncStore {
     static let maxClipboardBytes = 1024 * 1024
+    private static let identityAccount = "identity"
 
     // The app and the keyboard are separate processes; every write replaces the
     // file atomically and is preceded by a fresh read.
     static var url: URL { AppGroup.root.appendingPathComponent("sync.json") }
 
-    static func isValidID(_ s: String) -> Bool {
-        !s.isEmpty && s.count <= 64 && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    private static func read() -> (state: SyncState, isNew: Bool) {
+        var state = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(SyncState.self, from: $0) } ?? SyncState()
+        guard Member.isValidID(state.deviceID) else {
+            state.renew()
+            return (state, true)
+        }
+        return (state, false)
     }
 
     static func load() -> SyncState {
-        var state = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(SyncState.self, from: $0) } ?? SyncState()
-        if !isValidID(state.deviceID) {
-            state.deviceID = UUID().uuidString.lowercased()
-            write(state)
-        }
+        let (state, isNew) = read()
+        if isNew { write(state) }
         return state
     }
 
-    static func update(_ change: (inout SyncState) -> Void) {
-        var state = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(SyncState.self, from: $0) } ?? SyncState()
-        if !isValidID(state.deviceID) { state.deviceID = UUID().uuidString.lowercased() }
+    /// Reads, changes and writes back; the other process is told when the devices changed.
+    @discardableResult
+    static func update(_ change: (inout SyncState) -> Void) -> SyncState {
+        let (before, isNew) = read()
+        var state = before
         change(&state)
+        guard isNew || state != before else { return state }
         write(state)
+        if state.group.members != before.group.members { CrossProcessNotification.devicesChanged.post() }
+        return state
     }
 
     private static func write(_ state: SyncState) {
@@ -255,33 +351,67 @@ enum SyncStore {
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    // MARK: key
+    // MARK: keys
 
-    static func saveKey(_ key: Data, for computerID: String) {
-        if SyncKeychain.save(key, account: computerID) {
-            update { $0.fallbackKey = nil }
-        } else {
-            update { $0.fallbackKey = key }
-        }
-    }
-
-    static func key(for computerID: String) -> Data? {
-        SyncKeychain.load(account: computerID) ?? load().fallbackKey
-    }
-
-    static func forget() {
+    /// The key pair of this device, made when it is first needed. nil: the keychain is locked.
+    static func identity() -> P256.KeyAgreement.PrivateKey? {
         let state = load()
-        if let id = state.computer?.id { SyncKeychain.delete(account: id) }
-        update {
-            $0.computer = nil
-            $0.fallbackKey = nil
-            $0.lastClipSeq = 0
-            $0.lastDictSync = 0
-            $0.lastDictError = nil
-            $0.ownWords = nil
-            $0.computerWords = nil
-            $0.dictSyncRequested = false
+        var stored: Data?
+        switch SyncKeychain.load(account: identityAccount) {
+        case .success(let data): stored = data
+        case .failure(let status) where status.code == errSecInteractionNotAllowed: return nil
+        case .failure: stored = state.fallbackKeys[identityAccount]
         }
+        if let stored, let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: stored) {
+            introduce(key)
+            return key
+        }
+        // A backup restored on another device brings the file but not the key: that is another device.
+        if !state.group.me.key.isEmpty { update { $0.renew() } }
+        let key = P256.KeyAgreement.PrivateKey()
+        if !SyncKeychain.add(key.rawRepresentation, account: identityAccount) {
+            if case .success(let data) = SyncKeychain.load(account: identityAccount),   // the other process was faster
+               let theirs = try? P256.KeyAgreement.PrivateKey(rawRepresentation: data) {
+                introduce(theirs)
+                return theirs
+            }
+            update { $0.fallbackKeys[identityAccount] = key.rawRepresentation }
+        }
+        introduce(key)
+        return key
+    }
+
+    private static func introduce(_ key: P256.KeyAgreement.PrivateKey) {
+        let point = key.publicKey.x963Representation.base64EncodedString()
+        update {
+            $0.group.me.key = point
+            $0.describe()
+        }
+    }
+
+    static func rename(_ name: String) {
+        let name = Member.cut(name.trimmingCharacters(in: .whitespacesAndNewlines), bytes: 120)
+        update {
+            $0.customName = name.isEmpty ? nil : name
+            $0.describe()
+        }
+    }
+
+    static func savePairKey(_ key: Data, for id: String) {
+        SyncKeychain.delete(account: id)
+        if !SyncKeychain.add(key, account: id) { update { $0.fallbackKeys[id] = key } }
+    }
+
+    static func pairKey(for id: String) -> Data? {
+        if case .success(let key) = SyncKeychain.load(account: id) { return key }
+        return load().fallbackKeys[id]
+    }
+
+    /// This device leaves the group: new id, new key.
+    static func leaveGroup() {
+        for peer in load().group.all { SyncKeychain.delete(account: peer.id) }
+        SyncKeychain.delete(account: identityAccount)
+        update { $0.renew() }
     }
 }
 
@@ -301,30 +431,37 @@ enum SyncKeychain {
         return q
     }
 
-    static func save(_ key: Data, account: String) -> Bool {
-        delete(account: account)
+    struct Failure: Error { var code: OSStatus }
+
+    /// Fails if there is one already.
+    static func add(_ key: Data, account: String) -> Bool {
         // Default group first (uses the first entry of keychain-access-groups, shared
         // by both the app and the keyboard); fall back to the App Group ID if needed.
         for group in [nil, AppGroup.identifier] as [String?] {
             var query = base(account, accessGroup: group)
             query[kSecValueData as String] = key
             query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            if SecItemAdd(query as CFDictionary, nil) == errSecSuccess { return true }
+            switch SecItemAdd(query as CFDictionary, nil) {
+            case errSecSuccess: return true
+            case errSecDuplicateItem: return false
+            default: continue
+            }
         }
         return false
     }
 
-    static func load(account: String) -> Data? {
+    static func load(account: String) -> Result<Data, Failure> {
+        var failure = errSecItemNotFound
         for group in [nil, AppGroup.identifier] as [String?] {
             var query = base(account, accessGroup: group)
             query[kSecReturnData as String] = true
             query[kSecMatchLimit as String] = kSecMatchLimitOne
             var result: CFTypeRef?
-            if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data {
-                return data
-            }
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecSuccess, let data = result as? Data { return .success(data) }
+            if status == errSecInteractionNotAllowed { failure = status }
         }
-        return nil
+        return .failure(Failure(code: failure))
     }
 
     static func delete(account: String) {
@@ -352,7 +489,7 @@ enum RimeSyncFiles {
             var value = String(trimmed.dropFirst("installation_id:".count))
             if let comment = value.firstIndex(of: "#") { value = String(value[..<comment]) }
             value = value.trimmingCharacters(in: CharacterSet(charactersIn: " \"'\t"))
-            return SyncStore.isValidID(value) ? value : nil
+            return Member.isValidID(value) ? value : nil
         }
         return nil
     }
@@ -374,9 +511,9 @@ enum RimeSyncFiles {
         return out
     }
 
-    /// Stores the computer's snapshots where librime merges them from.
+    /// Stores the snapshots of another device where librime merges them from.
     static func store(_ files: [DictFile], installation: String) throws {
-        guard SyncStore.isValidID(installation), installation != installationID() else { throw SyncError.protocolError }
+        guard Member.isValidID(installation), installation != installationID() else { throw SyncError.protocolError }
         guard files.count <= maxSnapshotCount else { throw SyncError.protocolError }
         let dir = syncDir.appendingPathComponent(installation, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

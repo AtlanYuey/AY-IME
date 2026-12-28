@@ -1,50 +1,39 @@
 import UIKit
 
-/// Clipboard overview covering the keys: text copied on this device and, once
-/// paired, the computer's recent clipboard (LAN sync). Tapping an item types it.
+/// Clipboard overview covering the keys: the texts copied on this device and on the others of the
+/// group, newest first. Tapping an item types it.
 final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
-    enum State: Equatable {
-        case loading
-        case ready
-        case message(String)
+    struct Item: Equatable {
+        var clip: Clip
+        var origin: String?     // name of the device; nil: this one
     }
-    enum Source: Int { case local, computer }
 
     var onPick: ((String) -> Void)?
     var onClose: (() -> Void)?
-    var onSend: (() -> Void)?
-    var onCaptureLocal: (() -> Void)?
-    var onRemoveLocal: ((ClipItem) -> Void)?
-    var onClearLocal: (() -> Void)?
+    var onRead: (() -> Void)?
+    var onRemove: ((Clip) -> Void)?
+    var onClear: (() -> Void)?
 
     var headerHeight: CGFloat = 52 { didSet { setNeedsLayout() } }
 
     private var style: KeyboardStyle
-    private var source: Source = .local
-    private var localItems: [ClipItem] = []
-    private var computerItems: [ClipItem] = []
-    private var computerName = ""
-    private var computerAvailable = false
+    private var items: [Item] = []
+    private var summary: String?
     private var fullAccess = true
-    private var state: State = .loading
     private var clearArmed = false
     private var clearArmToken = 0
     private let backdrop = UIVisualEffectView(effect: nil)
     private let header = UIView()
-    private let tabs = UISegmentedControl(items: ["本机", "电脑"])
     private let titleLabel = UILabel()
-    private let captureButton = UIButton(type: .system)
-    private let actionButton = UIButton(type: .system)
+    private let summaryLabel = UILabel()
+    private let readButton = UIButton(type: .system)
+    private let clearButton = UIButton(type: .system)
     private let closeButton = RoundToolButton()
     private let headerLine = UIView()
-    private let bannerLabel = UILabel()
     private let table = UITableView(frame: .zero, style: .plain)
     private let statusLabel = UILabel()
-    private let spinner = UIActivityIndicatorView(style: .medium)
     private let toast = UILabel()
     private var toastToken = 0
-
-    private var items: [ClipItem] { source == .local ? localItems : computerItems }
 
     init(style: KeyboardStyle) {
         self.style = style
@@ -54,9 +43,9 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.text = "剪贴板"
         header.addSubview(titleLabel)
-        tabs.selectedSegmentIndex = 0
-        tabs.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
-        header.addSubview(tabs)
+        summaryLabel.font = .systemFont(ofSize: 11)
+        summaryLabel.lineBreakMode = .byTruncatingTail
+        header.addSubview(summaryLabel)
 
         func makePillConfig() -> UIButton.Configuration {
             var cfg = UIButton.Configuration.filled()
@@ -75,14 +64,16 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         capCfg.title = "读取"
         capCfg.image = UIImage(systemName: "doc.on.clipboard",
                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-        captureButton.configuration = capCfg
-        captureButton.accessibilityLabel = "读取当前剪贴板"
-        captureButton.addTarget(self, action: #selector(captureTapped), for: .touchUpInside)
-        header.addSubview(captureButton)
+        readButton.configuration = capCfg
+        readButton.accessibilityLabel = "读取当前剪贴板"
+        readButton.addTarget(self, action: #selector(readTapped), for: .touchUpInside)
+        header.addSubview(readButton)
 
-        actionButton.configuration = makePillConfig()
-        actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
-        header.addSubview(actionButton)
+        var clearCfg = makePillConfig()
+        clearCfg.image = UIImage(systemName: "trash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        clearButton.configuration = clearCfg
+        clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
+        header.addSubview(clearButton)
 
         closeButton.setSymbol("chevron.up")
         closeButton.accessibilityLabel = "收起剪贴板"
@@ -90,13 +81,6 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         header.addSubview(closeButton)
         header.addSubview(headerLine)
         addSubview(header)
-
-        bannerLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        bannerLabel.textAlignment = .center
-        bannerLabel.numberOfLines = 1
-        bannerLabel.lineBreakMode = .byTruncatingTail
-        bannerLabel.isHidden = true
-        addSubview(bannerLabel)
 
         table.backgroundColor = .clear
         table.separatorInset = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
@@ -111,8 +95,6 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         statusLabel.numberOfLines = 0
         statusLabel.textAlignment = .center
         addSubview(statusLabel)
-        spinner.hidesWhenStopped = true
-        addSubview(spinner)
 
         toast.font = .systemFont(ofSize: 13, weight: .medium)
         toast.textAlignment = .center
@@ -156,31 +138,15 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         table.reloadData()
     }
 
-    func update(local: [ClipItem], fullAccess: Bool) {
+    /// `summary`: which devices are connected; nil if there are no others.
+    func update(_ items: [Item], summary: String?, fullAccess: Bool) {
         self.fullAccess = fullAccess
-        let changed = local != localItems
-        localItems = local
-        if local.isEmpty { disarmClear() }
-        if changed && source == .local { table.reloadData() }
-        refresh()
-    }
-
-    func setComputer(available: Bool) {
-        computerAvailable = available
-        if !available && source == .computer {
-            source = .local
-            tabs.selectedSegmentIndex = 0
+        self.summary = summary
+        if items.isEmpty { disarmClear() }
+        if items != self.items {
+            self.items = items
             table.reloadData()
         }
-        refresh()
-    }
-
-    func update(computerName: String, items: [ClipItem], state: State) {
-        self.computerName = computerName
-        let changed = items != computerItems
-        computerItems = items
-        self.state = state
-        if changed && source == .computer { table.reloadData() }
         refresh()
     }
 
@@ -190,50 +156,15 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     }
 
     private func refresh() {
-        tabs.isHidden = !computerAvailable
-        titleLabel.isHidden = computerAvailable
-        if computerAvailable {
-            tabs.setTitle(computerName.isEmpty ? "电脑" : computerName, forSegmentAt: 1)
-        }
-        bannerLabel.isHidden = true
-        bannerLabel.text = nil
-        switch source {
-        case .local:
-            captureButton.isHidden = !fullAccess
-            actionButton.configuration?.title = clearArmed ? "确认清空" : "清空"
-            actionButton.configuration?.image = UIImage(systemName: "trash",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-            actionButton.configuration?.baseForegroundColor = clearArmed ? .systemRed : style.keyText
-            actionButton.isHidden = localItems.isEmpty
-            spinner.stopAnimating()
-            statusLabel.text = !fullAccess ? "开启「完全访问」后，可读取并保存本机剪贴板文字"
-                : (localItems.isEmpty ? "点击右上角「读取」可记录当前剪贴板文字" : nil)
-        case .computer:
-            captureButton.isHidden = true
-            actionButton.configuration?.title = "发送"
-            actionButton.configuration?.image = UIImage(systemName: "arrow.up.doc",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-            actionButton.configuration?.baseForegroundColor = style.keyText
-            actionButton.accessibilityLabel = "发送本机剪贴板到电脑"
-            actionButton.isHidden = false
-            switch state {
-            case .loading:
-                computerItems.isEmpty ? spinner.startAnimating() : spinner.stopAnimating()
-                statusLabel.text = nil
-            case .ready:
-                spinner.stopAnimating()
-                statusLabel.text = computerItems.isEmpty ? "在电脑上复制的文字会出现在这里" : nil
-            case .message(let text):
-                spinner.stopAnimating()
-                if computerItems.isEmpty {
-                    statusLabel.text = text
-                } else {
-                    statusLabel.text = nil
-                    bannerLabel.text = "离线缓存 · \(text)"
-                    bannerLabel.isHidden = false
-                }
-            }
-        }
+        summaryLabel.text = summary
+        summaryLabel.isHidden = summary == nil
+        readButton.isHidden = !fullAccess
+        clearButton.configuration?.title = clearArmed ? "确认清空" : "清空"
+        clearButton.configuration?.baseForegroundColor = clearArmed ? .systemRed : style.keyText
+        clearButton.isHidden = items.isEmpty
+        statusLabel.text = !fullAccess ? "开启「完全访问」后，可以看到在各台设备上复制的文字"
+            : !items.isEmpty ? nil
+            : summary == nil ? "点击右上角「读取」可记录当前剪贴板文字" : "在任何一台设备上复制的文字都会出现在这里"
         table.isHidden = items.isEmpty
         setNeedsLayout()
     }
@@ -245,15 +176,13 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         closeButton.apply(style: style)
         headerLine.backgroundColor = style.separator
         let pillBg = style.isDark ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.07)
-        captureButton.configuration?.baseBackgroundColor = pillBg
-        captureButton.configuration?.baseForegroundColor = style.keyText
-        actionButton.configuration?.baseBackgroundColor = pillBg
-        actionButton.configuration?.baseForegroundColor = (source == .local && clearArmed) ? .systemRed : style.keyText
-        bannerLabel.textColor = style.secondaryText
-        bannerLabel.backgroundColor = style.isDark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 0, alpha: 0.04)
+        readButton.configuration?.baseBackgroundColor = pillBg
+        readButton.configuration?.baseForegroundColor = style.keyText
+        clearButton.configuration?.baseBackgroundColor = pillBg
+        clearButton.configuration?.baseForegroundColor = clearArmed ? .systemRed : style.keyText
+        summaryLabel.textColor = style.secondaryText
         table.separatorColor = style.separator
         statusLabel.textColor = style.secondaryText
-        spinner.color = style.secondaryText
         overrideUserInterfaceStyle = style.isDark ? .dark : .light
     }
 
@@ -265,31 +194,31 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         let size = CandidateBar.toolSize
         closeButton.frame = CGRect(x: b.width - 12 - size, y: (headerHeight - size) / 2, width: size, height: size)
         var rightEdge = closeButton.frame.minX - 8
-        if !actionButton.isHidden {
-            let actionSize = actionButton.sizeThatFits(CGSize(width: 140, height: 30))
-            actionButton.frame = CGRect(x: rightEdge - actionSize.width, y: (headerHeight - 30) / 2,
+        if !clearButton.isHidden {
+            let actionSize = clearButton.sizeThatFits(CGSize(width: 140, height: 30))
+            clearButton.frame = CGRect(x: rightEdge - actionSize.width, y: (headerHeight - 30) / 2,
                                         width: actionSize.width, height: 30)
-            rightEdge = actionButton.frame.minX - 6
+            rightEdge = clearButton.frame.minX - 6
         }
-        if !captureButton.isHidden {
-            let capSize = captureButton.sizeThatFits(CGSize(width: 100, height: 30))
-            captureButton.frame = CGRect(x: rightEdge - capSize.width, y: (headerHeight - 30) / 2,
+        if !readButton.isHidden {
+            let capSize = readButton.sizeThatFits(CGSize(width: 100, height: 30))
+            readButton.frame = CGRect(x: rightEdge - capSize.width, y: (headerHeight - 30) / 2,
                                          width: capSize.width, height: 30)
-            rightEdge = captureButton.frame.minX - 8
+            rightEdge = readButton.frame.minX - 8
         }
         let leftWidth = max(0, rightEdge - 16)
-        tabs.frame = CGRect(x: 16, y: (headerHeight - 32) / 2, width: min(210, leftWidth), height: 32)
-        titleLabel.frame = CGRect(x: 18, y: 0, width: leftWidth, height: headerHeight)
+        if summaryLabel.isHidden {
+            titleLabel.frame = CGRect(x: 18, y: 0, width: leftWidth, height: headerHeight)
+        } else {
+            titleLabel.frame = CGRect(x: 18, y: headerHeight / 2 - 18, width: leftWidth, height: 20)
+            summaryLabel.frame = CGRect(x: 18, y: headerHeight / 2 + 3, width: leftWidth, height: 15)
+        }
         let hair = 1 / max(traitCollection.displayScale, 1)
         headerLine.frame = CGRect(x: 0, y: headerHeight - hair, width: b.width, height: hair)
 
-        let bannerH: CGFloat = bannerLabel.isHidden ? 0 : 26
-        bannerLabel.frame = CGRect(x: 0, y: headerHeight, width: b.width, height: bannerH)
-        let bodyY = headerHeight + bannerH
-        let body = CGRect(x: 0, y: bodyY, width: b.width, height: max(0, b.height - bodyY))
+        let body = CGRect(x: 0, y: headerHeight, width: b.width, height: max(0, b.height - headerHeight))
         table.frame = body
         statusLabel.frame = body.insetBy(dx: 28, dy: 12)
-        spinner.center = CGPoint(x: body.midX, y: body.midY)
         if toast.alpha > 0 { positionToast() }
     }
 
@@ -306,54 +235,43 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.row < items.count else { return }
-        onPick?(items[indexPath.row].text)
+        onPick?(items[indexPath.row].clip.text)
     }
 
     func tableView(_ tableView: UITableView,
                    trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard source == .local, indexPath.row < localItems.count else { return nil }
+        guard indexPath.row < items.count else { return nil }
         let remove = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, done in
-            guard let self, indexPath.row < self.localItems.count else { done(false); return }
-            let item = self.localItems.remove(at: indexPath.row)
-            self.onRemoveLocal?(item)
+            guard let self, indexPath.row < self.items.count else { done(false); return }
+            let item = self.items.remove(at: indexPath.row)
             tableView.deleteRows(at: [indexPath], with: .automatic)
+            self.onRemove?(item.clip)
             self.refresh()
             done(true)
         }
         return UISwipeActionsConfiguration(actions: [remove])
     }
 
-    @objc private func tabChanged() {
+    @objc private func readTapped() {
         disarmClear()
-        source = Source(rawValue: tabs.selectedSegmentIndex) ?? .local
-        table.reloadData()
+        onRead?()
+    }
+
+    @objc private func clearTapped() {
+        guard !clearArmed else {
+            disarmClear()
+            onClear?()
+            return
+        }
+        clearArmed = true
+        clearArmToken += 1
+        let token = clearArmToken
         refresh()
-    }
-
-    @objc private func captureTapped() {
-        disarmClear()
-        onCaptureLocal?()
-    }
-
-    @objc private func actionTapped() {
-        if source == .local {
-            if clearArmed {
-                disarmClear()
-                onClearLocal?()
-            } else {
-                clearArmed = true
-                clearArmToken += 1
-                let token = clearArmToken
-                refresh()
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(3))
-                    guard let self, self.clearArmToken == token, self.clearArmed else { return }
-                    self.clearArmed = false
-                    self.refresh()
-                }
-            }
-        } else {
-            onSend?()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.clearArmToken == token, self.clearArmed else { return }
+            self.clearArmed = false
+            self.refresh()
         }
     }
 
@@ -400,16 +318,16 @@ private final class ClipCell: UITableViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ item: ClipItem, style: KeyboardStyle) {
+    func configure(_ item: ClipboardPanel.Item, style: KeyboardStyle) {
         // Collapse runs of whitespace so multi-line copies stay readable in two lines.
-        body.text = item.text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        body.text = item.clip.text.prefix(400).split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
         body.textColor = style.keyText
-        meta.text = ClipboardPanel.relativeTime(item.time)
+        meta.text = [item.origin, ClipboardPanel.relativeTime(item.clip.time / 1000)].compactMap { $0 }.joined(separator: " · ")
         meta.textColor = style.secondaryText
         let selected = UIView()
         selected.backgroundColor = style.separator
         selectedBackgroundView = selected
-        accessibilityLabel = item.text
+        accessibilityLabel = item.clip.text
         accessibilityHint = "输入这段文字"
     }
 }

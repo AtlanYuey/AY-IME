@@ -2,14 +2,19 @@ import Foundation
 import Observation
 
 /// AI translation as the app sees it. Every change is stored for the keyboard at once and
-/// handed to the paired computer.
+/// handed to the other devices.
 @Observable
 @MainActor
 final class AiModel {
     private(set) var data = AiStore.load()
-    private var syncTask: Task<Void, Never>?
+    private var pushTask: Task<Void, Never>?
+    /// Changed here: the other devices should know.
+    var onChange: (() -> Void)?
 
-    func reload() { data = AiStore.load() }
+    func reload() {
+        let latest = AiStore.load()
+        if latest != data { data = latest }
+    }
 
     func save(_ service: AiService) {
         change {
@@ -21,28 +26,16 @@ final class AiModel {
     func use(_ id: String) { change { $0.use(id) } }
     func setTarget(_ id: String) { change { $0.setTarget(id) } }
 
-    /// The computer is gone or no longer shares AI settings: its account cannot be used.
+    /// The computers are gone or no longer share AI settings: their account cannot be used.
     func forgetAccount() { data = AiStore.update { $0.account = false } }
 
     private func change(_ body: (inout AiData) -> Void) {
         data = AiStore.update(body)
-        syncTask?.cancel()
-        syncTask = Task {
+        pushTask?.cancel()
+        pushTask = Task {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
-            await sync()
+            onChange?()
         }
-    }
-
-    /// Exchanges the settings with the paired computer, if it can be reached.
-    func sync() async {
-        let settings = AYSettings.load().sync
-        guard settings.enabled, settings.ai, SyncStore.load().computer != nil,
-              let conn = try? await SyncClient.connect() else { return }
-        defer { conn.close() }
-        if let info = try? await SyncClient.ping(on: conn) {
-            try? await SyncClient.syncAi(on: conn, info: info)
-        }
-        reload()
     }
 }

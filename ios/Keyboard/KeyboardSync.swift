@@ -1,200 +1,182 @@
 import UIKit
 
-/// LAN sync as seen from the keyboard: the computer's clipboard, a paste
-/// suggestion for text copied a moment ago, and the periodic dictionary merge.
+/// The group of devices as seen from the keyboard: what was copied anywhere, an offer for a text
+/// copied elsewhere a moment ago, and the exchange of words.
 @MainActor
 final class KeyboardSync {
-    private(set) var isPaired = false
-    private(set) var computerName = ""
-    private(set) var items: [ClipItem] = []
-    private(set) var panelState: ClipboardPanel.State = .loading
-    /// Text copied on the computer within the last few minutes and not offered yet.
-    private(set) var suggestion: ClipItem?
-
+    /// Text copied on another device within the last few minutes.
+    private(set) var suggestion: Clip?
     var onChange: (() -> Void)?
-    /// Runs librime's merge once nothing is being composed. Provided by the controller.
-    var mergeDictionary: (@MainActor () async -> Bool)?
+    /// Something for the user to read, once.
+    var onNotice: ((String) -> Void)?
 
-    private var task: Task<Void, Never>?
-    private var lastRefresh: Double = 0
-    private var lastDictAttempt: Double = 0
+    private let node = SyncNode()
     private var settings = AYSettings.Sync()
+    private var hasAccess = false
+    private var isVisible = false
+    private var watch: Task<Void, Never>?
 
-    private static let suggestionWindow: Double = 3 * 60
-    private static let dictionaryInterval: Double = 30 * 60
-    private static let retryInterval: Double = 5 * 60
-    private var now: Double { Date().timeIntervalSince1970 }
+    /// Runs librime's merge once nothing is being composed. Provided by the controller.
+    var mergeDictionary: (@MainActor () async -> Bool)? {
+        get { node.mergeDictionary }
+        set { node.mergeDictionary = newValue }
+    }
 
-    /// Called whenever the keyboard appears.
+    init() {
+        node.onChange = { [weak self] in self?.changed() }
+        DarwinNotificationBridge.observe(.clipsChanged)
+        DarwinNotificationBridge.observe(.devicesChanged)
+        NotificationCenter.default.addObserver(self, selector: #selector(clipsChanged),
+                                               name: CrossProcessNotification.clipsChanged.name, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(devicesChanged),
+                                               name: CrossProcessNotification.devicesChanged.name, object: nil)
+    }
+
+    /// There are other devices, and copied texts go to them.
+    var isSharing: Bool { hasAccess && settings.enabled && settings.clipboard && !SyncStore.load().group.isEmpty }
+    /// Texts copied here go there by themselves.
+    private var sendsCopies: Bool { isSharing && settings.sendCopies }
+
+    // MARK: lifetime
+
     func keyboardAppeared(settings: AYSettings, hasAccess: Bool) {
         self.settings = settings.sync
-        let state = SyncStore.load()
-        let paired = hasAccess && settings.sync.enabled && state.computer != nil
-        if paired != isPaired || computerName != (state.computer?.name ?? "") {
-            isPaired = paired
-            computerName = state.computer?.name ?? ""
-            if !paired {
-                items = []
-                suggestion = nil
+        self.hasAccess = hasAccess
+        isVisible = true
+        hidden = nil
+        guard hasAccess else {
+            suggestion = nil
+            return
+        }
+        look(exact: false)
+        node.start(settings.sync)
+        changed()
+        watch?.cancel()
+        // Copied while the keyboard stands: the others have it a moment later.
+        watch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled, let self else { return }
+                self.look(exact: true)
+                if self.suggestion != nil { self.changed() }   // it is not offered for ever
             }
-            onChange?()
-        }
-        guard paired, task == nil, now - lastRefresh > 4 else { return }
-        task = Task { [weak self] in
-            await self?.refresh()
-            self?.task = nil
         }
     }
 
-    func cancel() {
-        task?.cancel()
-        task = nil
+    func keyboardDisappeared() {
+        isVisible = false
+        watch?.cancel()
+        watch = nil
+        node.stop()
+        suggestion = nil
+        guard hasAccess else { return }
+        let time = ClipStore.now
+        ClipStore.update { $0.looked = time }
     }
 
-    /// The user acted on (or ignored) the suggestion; do not offer it again.
+    private var toldDenied = false
+    private func look(exact: Bool) {
+        guard hasAccess else { return }
+        switch ClipStore.look(read: sendsCopies, share: true, exact: exact) {
+        case .copied:
+            node.push(clips: true)
+            changed()
+        case .denied:
+            guard !toldDenied else { return }
+            toldDenied = true
+            onNotice?("没有粘贴权限，复制的文字没有发到其他设备")
+        case .nothing, .protected:
+            break
+        }
+    }
+
+    // MARK: clipboard
+
+    var clips: [Clip] { hasAccess ? ClipStore.load().items : [] }
+
+    /// Where a text was copied, for the list. nil: here.
+    func origin(of clip: Clip) -> String? {
+        guard !clip.from.isEmpty else { return nil }
+        let state = SyncStore.load()
+        return clip.from == state.deviceID ? nil : state.group[clip.from]?.name ?? "其他设备"
+    }
+
+    /// The user wants the clipboard in the list, and with the others if there are any.
+    func readClipboard() -> ClipStore.Look {
+        guard hasAccess else { return .nothing }
+        let look = ClipStore.look(read: true, share: isSharing, exact: true)
+        if look == .copied { node.push(clips: true) }
+        return look
+    }
+
+    /// Copies with the keyboard. From a password field the text stays out of the list.
+    func copy(_ text: String, isSecret: Bool) {
+        guard hasAccess, !isSecret else {
+            UIPasteboard.general.string = text
+            if hasAccess { ClipStore.skip() }
+            return
+        }
+        ClipStore.copy(text, share: sendsCopies)
+        if sendsCopies { node.push(clips: true) }
+    }
+
+    func remove(_ clip: Clip) { ClipStore.update { $0.remove(clip.id) } }
+    func clear() { ClipStore.update { $0.clear() } }
+
+    /// One line on the connections, for the list. nil: there are no other devices.
+    var summary: String? {
+        guard isSharing else { return nil }
+        let peers = SyncStore.load().group.peers
+        let online = peers.filter { node.status[$0.id] == .online }
+        if !online.isEmpty {
+            return "已连接 " + (online.count <= 2 ? online.map(\.name).joined(separator: "、") : "\(online.count) 台设备")
+        }
+        if peers.contains(where: { node.status[$0.id] == .connecting }) { return "正在连接其他设备…" }
+        if peers.count == 1, case .offline(let why) = node.status[peers[0].id] { return "\(peers[0].name)：\(why)" }
+        return "其他设备都不在线"
+    }
+
+    func reconnect() { node.connect(again: true) }
+
+    // MARK: offer
+
+    /// The text of the offer. It goes on the clipboard, too: the user may want it again.
+    func useSuggestion() -> String? {
+        guard let clip = suggestion else { return nil }
+        ClipStore.place(clip.text)
+        dismissSuggestion()
+        return clip.text
+    }
+
     func dismissSuggestion() {
         guard suggestion != nil else { return }
+        ClipStore.update { $0.endOffer() }
         suggestion = nil
         onChange?()
     }
 
-    func reloadClipboard() {
-        guard isPaired, task == nil else { return }
-        lastRefresh = 0
-        task = Task { [weak self] in
-            await self?.refresh(dictionary: false)
-            self?.task = nil
-        }
+    /// Typing goes on; the offer comes back with the next text or the next time.
+    func hideSuggestion() {
+        guard suggestion != nil else { return }
+        hidden = suggestion?.id
+        suggestion = nil
+        onChange?()
+    }
+    private var hidden: String?
+
+    private func changed() {
+        guard isVisible else { return }
+        let me = SyncStore.load().deviceID, time = ClipStore.now
+        let next = isSharing ? ClipStore.update { $0.offer(me: me, now: time) } : nil
+        if next?.id != hidden { hidden = nil }
+        suggestion = hidden == nil ? next : nil
+        onChange?()
     }
 
-    /// Sends this device's clipboard to the computer; returns a short status for the user.
-    func sendPasteboard() async -> String {
-        if LocalClipboard.isSensitivePasteboard() {
-            return "剪贴板包含受保护内容，已跳过发送"
-        }
-        guard UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, !text.isEmpty else {
-            return "剪贴板里没有文字"
-        }
-        guard text.utf8.count <= SyncStore.maxClipboardBytes else {
-            return "剪贴板文字过大（超过 1 MB）"
-        }
-        do {
-            try await SyncClient.sendClipboard(text)
-            return "已发送到「\(computerName)」"
-        } catch {
-            return error.localizedDescription
-        }
-    }
+    @objc private func clipsChanged() { changed() }
 
-    // MARK: refresh
-
-    private func refresh(dictionary: Bool = true) async {
-        lastRefresh = now
-        let state = SyncStore.load()
-        let wantsClipboard = settings.clipboard
-        let wantsDictionary = dictionary && settings.dictionary
-            && (state.dictSyncRequested
-                || (now - state.lastDictSync > Self.dictionaryInterval && now - lastDictAttempt > Self.retryInterval))
-        let wantsAi = settings.ai
-        guard wantsClipboard || wantsDictionary || wantsAi else { return }
-        if wantsClipboard {
-            panelState = .loading
-            onChange?()
-        }
-
-        let conn: SyncConnection
-        do {
-            conn = try await SyncClient.connect()
-        } catch {
-            if Task.isCancelled { return }
-            if wantsClipboard {
-                panelState = .message(error.localizedDescription)
-                onChange?()
-            }
-            return
-        }
-        defer { conn.close() }
-
-        do {
-            let info = try await SyncClient.ping(on: conn)
-            if let name = info.name, !name.isEmpty, name != computerName {
-                computerName = name
-            }
-            if wantsClipboard {
-                if info.clipboard == false {
-                    items = []
-                    panelState = .message("电脑上关闭了剪贴板同步")
-                } else {
-                    let result = try await SyncClient.clipboard(after: 0, on: conn)
-                    receive(result.items, latest: result.seq, state: state)
-                    panelState = .ready
-                }
-                onChange?()
-            }
-            if wantsAi, !Task.isCancelled { try? await SyncClient.syncAi(on: conn, info: info) }
-            if wantsDictionary, info.dictionary != false, !Task.isCancelled {
-                await syncDictionary(on: conn)
-            }
-        } catch {
-            if Task.isCancelled { return }
-            if wantsClipboard {
-                panelState = .message(error.localizedDescription)
-                onChange?()
-            }
-        }
-    }
-
-    private func receive(_ all: [ClipItem], latest: Double, state: SyncState) {
-        items = all.filter { $0.from != state.deviceID }
-        // The computer numbers its clipboard from 1 after each restart.
-        let seen = latest < state.lastClipSeq ? 0 : state.lastClipSeq
-        if let newest = items.first, newest.seq > seen, now - newest.time < Self.suggestionWindow {
-            suggestion = newest
-        }
-        SyncStore.update { $0.lastClipSeq = latest }
-    }
-
-    private func syncDictionary(on conn: SyncConnection) async {
-        lastDictAttempt = now
-        do {
-            // 1. The computer merges what we sent last time and exports its own snapshot.
-            let response = try await conn.request(SyncRequest(op: "dict.get"), timeout: 100)
-            guard let installation = response.installation else { throw SyncError.protocolError }
-            let incoming = response.files ?? []
-            let computerWords = try await Task.detached(priority: .utility) {
-                try RimeSyncFiles.store(incoming, installation: installation)
-                return incoming.reduce(0) { $0 + $1.wordCount }
-            }.value
-            // 2. Merge it here; librime also exports our own snapshot.
-            guard let merge = mergeDictionary, await merge() else { throw SyncError.server("merge") }
-            // 3. Send ours back (reconnecting if the idle connection closed during merge).
-            let outgoing: (id: String?, files: [DictFile], words: Int) = await Task.detached(priority: .utility) {
-                let files = RimeSyncFiles.ownSnapshots()
-                return (RimeSyncFiles.installationID(), files, files.reduce(0) { $0 + $1.wordCount })
-            }.value
-            guard let mine = outgoing.id else { throw SyncError.server("engine") }
-            if !outgoing.files.isEmpty {
-                let putReq = SyncRequest(op: "dict.put", installation: mine, files: outgoing.files)
-                do {
-                    _ = try await conn.request(putReq, timeout: 60)
-                } catch SyncError.closed {
-                    let fresh = try await SyncClient.connect()
-                    defer { fresh.close() }
-                    _ = try await fresh.request(putReq, timeout: 60)
-                }
-            }
-            let time = now
-            SyncStore.update {
-                $0.lastDictSync = time
-                $0.lastDictError = nil
-                $0.ownWords = outgoing.words
-                $0.computerWords = computerWords
-                $0.dictSyncRequested = false
-            }
-        } catch {
-            if Task.isCancelled { return }
-            let message = error.localizedDescription
-            SyncStore.update { $0.lastDictError = message }
-        }
+    @objc private func devicesChanged() {
+        node.connect()
+        changed()
     }
 }

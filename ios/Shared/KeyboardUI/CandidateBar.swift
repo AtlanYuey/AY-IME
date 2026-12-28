@@ -127,7 +127,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
 
         var chipConfig = UIButton.Configuration.filled()
         chipConfig.cornerStyle = .capsule
-        chipConfig.image = UIImage(systemName: "desktopcomputer", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+        chipConfig.image = UIImage(systemName: "doc.on.clipboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))
         chipConfig.imagePadding = 6
         chipConfig.titleLineBreakMode = .byTruncatingTail
         chipConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
@@ -202,7 +202,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     }
 
     /// `message` replaces the round buttons (setup problems); `suggestion` is text just
-    /// copied on the computer, offered as a one-tap paste.
+    /// copied on another device, offered as a one-tap paste.
     func setToolbar(t9: Bool, traditional: Bool, translating: Bool, editing: Bool, clipboardOpen: Bool,
                     message: String?, suggestion: String? = nil) {
         layoutButton.setSymbol(t9 ? "keyboard" : "square.grid.3x3")
@@ -219,7 +219,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         if message == nil, let suggestion, !suggestion.isEmpty, !editing {
             let flat = suggestion.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
             chip.configuration?.title = String(flat.prefix(40))
-            chip.accessibilityLabel = "粘贴电脑上复制的：\(flat.prefix(80))"
+            chip.accessibilityLabel = "粘贴另一台设备上复制的：\(flat.prefix(80))"
             hasChip = true
         }
         messageLabel.isHidden = !hasMessage

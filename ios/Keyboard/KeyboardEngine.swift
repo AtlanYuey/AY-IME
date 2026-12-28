@@ -127,7 +127,7 @@ final class KeyboardEngine {
         start(schema: schema, hasAccess: hasAccess)
     }
 
-    /// Merges the computer's dictionary snapshots (Rime/sync) and reopens the session.
+    /// Merges the dictionary snapshots of the other devices (Rime/sync) and reopens the session.
     /// Call only while nothing is being composed.
     func syncUserData() async -> Bool {
         guard status == .ready else { return false }

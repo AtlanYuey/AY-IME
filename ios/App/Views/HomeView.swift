@@ -65,8 +65,9 @@ struct HomeView: View {
                                     detail: model.ai.data.activeName)
                     }
                     NavigationLink { SyncView() } label: {
-                        SettingsRow(title: "电脑同步", symbol: "arrow.triangle.2.circlepath", color: .teal,
-                                    detail: model.syncState.computer?.name ?? "未配对")
+                        let peers = model.syncState.group.peers
+                        SettingsRow(title: "设备互联", symbol: "arrow.triangle.2.circlepath", color: .teal,
+                                    detail: peers.count > 1 ? "\(peers.count) 台设备" : peers.first?.name ?? "未添加")
                     }
                     NavigationLink { DictionaryView() } label: {
                         SettingsRow(title: "词库与热词", symbol: "books.vertical.fill", color: .pink,

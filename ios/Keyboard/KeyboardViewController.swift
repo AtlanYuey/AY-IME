@@ -114,6 +114,7 @@ final class KeyboardViewController: UIInputViewController {
         feedback.configure(settings.keyboard, fullAccess: fullAccess)
         engine.onStatusChange = { [weak self] in self?.engineStatusChanged() }
         sync.onChange = { [weak self] in self?.syncChanged() }
+        sync.onNotice = { [weak self] text in self?.toast(text) }
         sync.mergeDictionary = { [weak self] in
             guard let self else { return false }
             return await self.mergeDictionaryWhenIdle()
@@ -205,7 +206,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         root?.keys.cancelAllTouches()
-        sync.cancel()
+        sync.keyboardDisappeared()
         translator.stopWaiting()
         root?.setChoosing(false, animated: false)
         pendingKeys.removeAll()
@@ -219,7 +220,6 @@ final class KeyboardViewController: UIInputViewController {
         root?.setExpanded(false, animated: false)
         root?.setClipboardOpen(false, animated: false)
         root?.setEditing(false, animated: false)
-        sync.dismissSuggestion()
     }
 
     override func didReceiveMemoryWarning() {
@@ -348,19 +348,21 @@ final class KeyboardViewController: UIInputViewController {
         }
         root.edit.onFeedback = { [weak self] in self?.feedback.keyDown(KeyModel(action: .none)) }
         root.edit.onCommand = { [weak self] command in self?.edit(command) }
-        root.clipboard.onRemoveLocal = { item in LocalClipboard.remove(item) }
-        root.clipboard.onCaptureLocal = { [weak self] in
+        root.clipboard.onRemove = { [weak self] clip in self?.sync.remove(clip) }
+        root.clipboard.onRead = { [weak self] in
             guard let self, self.hasAccess else { return }
-            if LocalClipboard.isSensitivePasteboard() {
-                self.root?.clipboard.flash("剪贴板包含受保护内容，已跳过")
-                return
+            let message = switch self.sync.readClipboard() {
+            case .copied: self.sync.isSharing ? "已读取，其他设备也能看到" : "已读取当前剪贴板"
+            case .protected: "剪贴板包含受保护内容，已跳过"
+            case .denied: "没有粘贴权限"
+            case .nothing: "剪贴板里没有新的文字"
             }
-            let captured = LocalClipboard.capture()
+            self.sync.reconnect()
             self.reloadClipboardPanel()
-            self.root?.clipboard.flash(captured ? "已读取当前剪贴板" : "剪贴板里没有新的文字")
+            self.root?.clipboard.flash(message)
         }
-        root.clipboard.onClearLocal = { [weak self] in
-            LocalClipboard.clear()
+        root.clipboard.onClear = { [weak self] in
+            self?.sync.clear()
             self?.reloadClipboardPanel()
         }
         root.clipboard.onPick = { [weak self] text in
@@ -373,13 +375,6 @@ final class KeyboardViewController: UIInputViewController {
         root.clipboard.onClose = { [weak self] in
             self?.root?.setClipboardOpen(false, animated: true)
             self?.refreshLayout()
-        }
-        root.clipboard.onSend = { [weak self] in
-            guard let self else { return }
-            Task { @MainActor in
-                let message = await self.sync.sendPasteboard()
-                self.root?.clipboard.flash(message)
-            }
         }
         root.panel.onSelect = { [weak self] index in self?.selectCandidate(index) }
         root.panel.onLoadMore = { [weak self] in self?.loadMoreCandidates() }
@@ -551,9 +546,7 @@ final class KeyboardViewController: UIInputViewController {
     private func syncChanged() {
         refreshLayout()
         if page == .numbers { showCandidates() }
-        if let root, root.isClipboardOpen {
-            root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
-        }
+        if let root, root.isClipboardOpen { reloadClipboardPanel() }
     }
 
     private func toggleClipboard() {
@@ -563,20 +556,18 @@ final class KeyboardViewController: UIInputViewController {
             refreshLayout()
             return
         }
-        sync.dismissSuggestion()
+        sync.hideSuggestion()
         if isComposing { commitHighlighted() }
-        if hasAccess { LocalClipboard.capture() }
+        _ = sync.readClipboard()
         reloadClipboardPanel()
         root.setClipboardOpen(true, animated: true)
-        if sync.isPaired && settings.sync.clipboard { sync.reloadClipboard() }
+        sync.reconnect()
         refreshLayout()
     }
 
     private func reloadClipboardPanel() {
-        guard let root else { return }
-        root.clipboard.update(local: hasAccess ? LocalClipboard.load() : [], fullAccess: hasAccess)
-        root.clipboard.setComputer(available: sync.isPaired && settings.sync.clipboard)
-        root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
+        root?.clipboard.update(sync.clips.map { .init(clip: $0, origin: sync.origin(of: $0)) },
+                               summary: sync.summary, fullAccess: hasAccess)
     }
 
     // MARK: AI translation
@@ -828,11 +819,7 @@ final class KeyboardViewController: UIInputViewController {
         if text.isEmpty { text = textDocumentProxy.selectedText ?? "" }   // selected in the app itself
         guard !text.isEmpty else { toast("先点「选择」，再移动光标"); return }
         guard fullAccess else { toast("需要开启「完全访问」"); return }
-        UIPasteboard.general.string = text
-        if hasAccess && !isSecureField {
-            LocalClipboard.add(text)
-            LocalClipboard.capture()
-        }
+        sync.copy(text, isSecret: isSecureField)
         if cut, !deleteSelection() { deleteBackward() }
         cancelSelection()
         toast(cut ? "已剪切 \(text.count) 字" : "已复制 \(text.count) 字")
@@ -858,15 +845,14 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func pasteSuggestion() {
-        guard let item = sync.suggestion else { return }
+        guard let text = sync.useSuggestion() else { return }
         if isComposing { commitHighlighted() }
-        insertIntoDocument(item.text)
-        sync.dismissSuggestion()
+        insertIntoDocument(text)
         updateAutoShift()
     }
 
     /// Waits for the current word to be finished, then lets librime merge the
-    /// computer's dictionary snapshot.
+    /// words of the other devices.
     private func mergeDictionaryWhenIdle() async -> Bool {
         for _ in 0..<80 {
             if !isComposing && engine.isReady { break }
@@ -882,7 +868,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handle(_ action: KeyAction) {
         lastKeyTime = CACurrentMediaTime()
-        if sync.suggestion != nil { sync.dismissSuggestion() }
+        sync.hideSuggestion()
         if action != .space { lastSpaceTap = 0 }
         let had = !nextWords.isEmpty || page == .numbers
         nextWords = []

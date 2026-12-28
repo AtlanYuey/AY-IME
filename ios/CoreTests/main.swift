@@ -189,6 +189,99 @@ check("diagonal is no flick", !Flick.counts(dx: 26, dy: -36, keyHeight: 42, typi
 check("it stays until the finger returns", Flick.counts(dx: 20, dy: -22, keyHeight: 42, typing: false, active: true)
       && !Flick.counts(dx: 0, dy: -14, keyHeight: 42, typing: false, active: true))
 
+// MARK: the group of devices
+
+func member(_ id: String, _ key: String = "K", joined: Double = 100, removed: Double = 0, updated: Double = 100, name: String = "") -> Member {
+    var m = Member(id: id)
+    (m.key, m.joined, m.removed, m.updated, m.name) = (key, joined, removed, updated, name.isEmpty ? id : name)
+    return m
+}
+var phone = member("phone")
+check("a device renames itself", phone.merge(member("phone", updated: 200, name: "My iPhone"), fromItself: true) && phone.name == "My iPhone")
+check("removed", phone.merge(member("phone", removed: 300), fromItself: false) && !phone.isActive)
+check("cannot bring itself back", !phone.merge(member("phone", joined: 400), fromItself: true) && !phone.isActive)
+check("paired again, with a new key", phone.merge(member("phone", "K2", joined: 400), fromItself: false) && phone.isActive && phone.key == "K2")
+check("nobody replaces a key", !phone.merge(member("phone", "K1"), fromItself: false) && phone.key == "K2")
+var earlier = Member(id: "pc")
+earlier.joined = 1
+check("a computer paired earlier brings its key", earlier.merge(member("pc", "K9", joined: 500), fromItself: true) && earlier.key == "K9" && earlier.joined == 1)
+var group = DeviceGroup(me: member("me", joined: 0))
+group.add(member("pc", joined: 0), now: 1000)
+check("introduced", group.hear([member("me", joined: 900), member("pc", joined: 1000), member("other")], from: "pc")
+      && group.peers.map(\.id) == ["pc", "other"] && group.me.isActive)
+check("nothing new", !group.hear(group.members, from: "pc"))
+group.remove("other", now: 2000)
+check("removed for all", group.peers.map(\.id) == ["pc"] && group.members.contains { $0.id == "other" && !$0.isActive })
+group.add(member("other", "K3", joined: 0), now: 1500)
+check("added again", group["other"]?.member.joined == 2001 && group["other"]?.member.key == "K3")
+let wire = try! JSONDecoder().decode(Member.self, from: Data(#"{"id":"x","kind":"tv","key":"short","a":["10.0.0.2","evil.example"],"p":47321,"joined":1798424238000,"updated":-5}"#.utf8))
+check("a member as JSON", wire.kind == "pc" && wire.key.isEmpty && wire.a == ["10.0.0.2"] && wire.joined == 1798424238000 && wire.updated == 0)
+check("a bad id", (try? JSONDecoder().decode(Member.self, from: Data(#"{"id":"../x"}"#.utf8))) == nil)
+
+// MARK: copied texts
+
+func clip(_ text: String, _ time: Double, _ from: String) -> Clip { Clip(id: text, text: text, time: time, from: from) }
+/// `a` asks `b`, as in the protocol.
+func exchange(_ a: inout ClipLog, _ b: inout ClipLog, now: Double) {
+    let have = a.have(now: now)
+    let news = b.news(for: have.merging(a.seen(now: now)) { $1 }, now: now)
+    let wanted = b.wanted(from: have)
+    a.take(news, now: now)
+    b.take(a.give(wanted, now: now), now: now)
+}
+let t0 = 1_798_424_238_000.0
+var (one, two, relay) = (ClipLog(), ClipLog(), ClipLog())
+one.copied(id: "hello", text: "hello", by: "one", shared: true, now: t0)
+exchange(&one, &relay, now: t0)
+exchange(&two, &relay, now: t0)
+check("copied on a phone, seen on the other", two.items.map(\.text) == ["hello"] && two.items[0].from == "one")
+check("it goes on the clipboard there, once", two.forBoard(me: "two")?.text == "hello" && two.forBoard(me: "two") == nil)
+check("but not where it was copied", one.forBoard(me: "one") == nil && one.offer(me: "one", now: t0) == nil)
+check("nothing left to say", two.news(for: one.have(now: t0), now: t0).isEmpty && two.wanted(from: one.have(now: t0)).isEmpty)
+check("offered", two.offer(me: "two", now: t0 + 1000)?.text == "hello" && two.offer(me: "two", now: t0 + 500_000)?.text == "hello")
+check("for ten minutes", two.offer(me: "two", now: t0 + 700_000) == nil)
+one.copied(id: "world", text: "world", by: "one", shared: true, now: t0 - 5000)
+check("a slow clock", one.items.map(\.text) == ["world", "hello"])
+exchange(&two, &one, now: t0)
+check("the next one is offered again", two.offer(me: "two", now: t0 + 700_000)?.text == "world")
+two.endOffer()
+check("until used", two.offer(me: "two", now: t0 + 700_000) == nil)
+
+two.boardChanged(now: t0 + 1000)
+two.take([clip("late", t0 + 900, "one")], now: t0 + 2000)
+check("an older text does not replace a picture", two.forBoard(me: "two") == nil && two.items[0].text == "late")
+two.remove("late")
+exchange(&two, &one, now: t0 + 2000)
+one.take([clip("late", t0 + 900, "one")], now: t0 + 2000)
+exchange(&two, &one, now: t0 + 2000)
+check("deleted here, stays away", !two.items.contains { $0.text == "late" } && one.news(for: two.have(now: t0).merging(two.seen(now: t0)) { $1 }, now: t0).isEmpty)
+
+// Copied here at some time since yesterday; meanwhile, a minute ago, on the computer.
+var unsure = ClipLog()
+unsure.copied(id: "mine", text: "mine", by: "me", shared: true, since: t0 - 86_000_000, now: t0)
+unsure.take([clip("theirs", t0 - 60_000, "pc")], now: t0)
+check("the computer was last", unsure.items.map(\.text) == ["theirs", "mine"] && unsure.offer(me: "me", now: t0)?.text == "theirs")
+check("the clipboard here stays", unsure.forBoard(me: "me") == nil)
+unsure = ClipLog()
+unsure.copied(id: "mine", text: "mine", by: "me", shared: true, since: t0 - 30_000, now: t0)
+unsure.take([clip("theirs", t0 - 60_000, "pc")], now: t0)
+check("this device was last", unsure.items.map(\.text) == ["mine", "theirs"] && unsure.offer(me: "me", now: t0) == nil)
+
+var (full, other) = (ClipLog(), ClipLog())
+for i in 0..<60 {
+    full.copied(id: "f\(i)", text: "f\(i)", by: "full", shared: true, now: t0 + Double(i) * 2)
+    other.copied(id: "o\(i)", text: "o\(i)", by: "other", shared: true, now: t0 + Double(i) * 2 + 1)
+}
+for _ in 0..<3 { exchange(&full, &other, now: t0); exchange(&other, &full, now: t0) }
+check("full lists settle", full.items.count == ClipLog.limit && full.have(now: t0) == other.have(now: t0)
+      && other.news(for: full.have(now: t0).merging(full.seen(now: t0)) { $1 }, now: t0).isEmpty && other.wanted(from: full.have(now: t0)).isEmpty)
+full.take([clip(String(repeating: "x", count: ClipLog.maxBytes + 1), t0 + 9000, "other")], now: t0)
+check("a huge text is left out, once", full.items[0].text.count < 100 && full.seen(now: t0).values.contains(t0 + 9000))
+check("texts of yesterday stay here", full.have(now: t0 + 2 * ClipLog.maxAge).isEmpty)
+full.leaveGroup(me: "full")
+check("leaving the group", full.items.allSatisfy { $0.from == "full" && !$0.shared } && full.have(now: t0).isEmpty)
+check("kept as a file", (try? JSONDecoder().decode(ClipLog.self, from: JSONEncoder().encode(full))) == full)
+
 // MARK: why the computer does not answer
 
 @MainActor func advice(_ computer: [String], _ here: [(String, String)]) -> String {

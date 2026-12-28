@@ -43,7 +43,7 @@ struct AiView: View {
                 }
                 if data.account {
                     AiServiceRow(provider: AiCatalog.shared.provider("openAI"), title: "ChatGPT",
-                                 detail: "通过「\(model.syncState.computer?.name ?? "电脑")」使用你的 ChatGPT 套餐",
+                                 detail: "通过「\(model.syncState.group.peers.first(where: \.account)?.name ?? "电脑")」使用你的 ChatGPT 套餐",
                                  selected: data.activeID == AiData.chatGPT,
                                  onUse: { model.ai.use(AiData.chatGPT) }, onEdit: nil)
                 }
@@ -93,22 +93,21 @@ struct AiView: View {
             }
         }
         .task {
-            model.ai.reload()
-            await model.ai.sync()
+            model.reconnect()
         }
     }
 
     private func footer(_ data: AiData) -> String {
         var text = "密钥保存在这台设备的钥匙串里，翻译时只发给对应的服务。"
         let sync = model.settings.sync
-        if model.syncState.computer == nil {
-            text += "与电脑配对后，两边的服务、密钥和语言会自动保持一致，还能使用电脑上登录的 ChatGPT 账号。"
+        if model.syncState.group.isEmpty {
+            text += "在「设备互联」里添加其他设备后，服务、密钥和语言会自动保持一致，还能使用电脑上登录的 ChatGPT 账号。"
         } else if !sync.enabled || !sync.ai {
-            text += "「电脑同步」里关闭了 AI 翻译，设置只在这台设备上生效。"
+            text += "「设备互联」里关闭了 AI 翻译，设置只在这台设备上生效。"
         } else if !data.account {
-            text += "设置会和电脑自动保持一致。在电脑版的「AI 翻译」里登录 ChatGPT 后，这里也能直接使用。"
+            text += "设置会和其他设备自动保持一致。在电脑版的「AI 翻译」里登录 ChatGPT 后，这里也能直接使用。"
         } else {
-            text += "设置会和电脑自动保持一致。"
+            text += "设置会和其他设备自动保持一致。"
         }
         return text
     }
@@ -366,7 +365,7 @@ struct AiServiceEditor: View {
                                 onDone()
                             }
                         } message: {
-                            Text("配对的电脑上也会一起删除。")
+                            Text("你的其他设备上也会一起删除。")
                         }
                 }
             }
@@ -425,7 +424,7 @@ struct AiServiceEditor: View {
         defer { busy = false }
         model.ai.save(service)
         note = Note(text: "已保存，正在试着翻译一句话…")
-        if AiURL.isLoopback(service.url) { await model.ai.sync() }   // the computer has to know it first
+        if AiURL.isLoopback(service.url) { await model.shareAi() }   // the computer has to know it first
         do {
             let text = try await AiTranslator.translate("你好，很高兴认识你！", service: service.id)
             note = Note(text: "可以用了：\(text)", good: true)

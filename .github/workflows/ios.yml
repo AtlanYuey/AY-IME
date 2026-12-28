@@ -73,7 +73,7 @@ jobs:
       - name: Test the caret, the predictions and the touch areas
         run: |
           swiftc -swift-version 6 ios/CoreTests/main.swift ios/Shared/Predict/*.swift \
-            ios/Shared/Sync/LocalNetwork.swift -o "$RUNNER_TEMP/core-tests"
+            ios/Shared/Sync/LocalNetwork.swift ios/Shared/Sync/Group.swift -o "$RUNNER_TEMP/core-tests"
           "$RUNNER_TEMP/core-tests" ios/Keyboard/Predict
 
       - name: Generate Xcode project

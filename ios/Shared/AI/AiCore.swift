@@ -177,7 +177,7 @@ struct AiData: Codable, Equatable, Sendable {
 
     var services: [AiService] = []
     var prefs = AiPrefs()
-    /// The paired computer is signed in to ChatGPT and translates for this device.
+    /// A computer of the group is signed in to ChatGPT and translates for this device.
     var account = false
 
     static var now: Double { (Date().timeIntervalSince1970 * 1000).rounded() }

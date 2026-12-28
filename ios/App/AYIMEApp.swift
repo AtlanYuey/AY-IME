@@ -23,7 +23,9 @@ struct AYIMEApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: model.onBecameActive()
-            case .background: AppModel.scheduleHotwordRefresh()
+            case .background:
+                model.onResignedActive()
+                AppModel.scheduleHotwordRefresh()
             default: break
             }
         }

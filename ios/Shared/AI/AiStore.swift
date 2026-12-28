@@ -66,7 +66,7 @@ enum AiStore {
 }
 
 /// Translates with the service in use. What only the computer can reach (its ChatGPT account,
-/// models running on it) goes through the paired computer.
+/// models running on it) goes through a computer of the group.
 enum AiTranslator {
     static func translate(_ text: String, service id: String? = nil) async throws -> String {
         let data = AiStore.load()
@@ -80,7 +80,7 @@ enum AiTranslator {
         do {
             return try await SyncClient.translate(text, service: id, target: data.prefs.target)
         } catch SyncError.notPaired {
-            throw AiFailure(message: "这个服务在电脑上，请先与电脑配对")
+            throw AiFailure(message: "这个服务在电脑上，请先在「设备互联」里添加电脑")
         } catch SyncError.unreachable {
             throw AiFailure(message: "连不上电脑，它要开机并和这台设备在同一个网络里")
         }

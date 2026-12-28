@@ -14,10 +14,6 @@ final class AppModel {
         case ready, working, done, needsPermission, failed(String)
     }
 
-    enum SyncConnection: Equatable {
-        case unknown, checking, online, offline(String)
-    }
-
     nonisolated static let hotwordsTaskID = "com.atlanyuey.ayime.hotwords"
 
     var settings: AYSettings {
@@ -33,12 +29,21 @@ final class AppModel {
 
     let ai = AiModel()
     private(set) var syncState = SyncStore.load()
-    private(set) var syncConnection: SyncConnection = .unknown
+    /// How the other devices can be reached right now.
+    private(set) var deviceStatus: [String: SyncNode.Status] = [:]
     private(set) var pairingPhase: PairingPhase = .ready
+    /// The QR code that another phone scans; nil while none is shown.
+    private(set) var ownCode: URL?
+    private(set) var ownCodeEnds: Date?
+    /// Name of the device that paired with it.
+    private(set) var ownCodeUsedBy: String?
     private(set) var clipboardMessage: String?
     /// Set when a pairing QR code opened the app; drives the confirmation sheet.
     var pendingPairing: PairingLink?
 
+    private let node = SyncNode()
+    private var isActive = false
+    private var showsCode = false
     private var deployTask: Task<Void, Never>?
     private var deployAgain = false
     private var deployBackgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -50,6 +55,15 @@ final class AppModel {
         FontRegistry.registerAll()
         importedFonts = FontRegistry.importedFonts()
         refreshKeyboardStatus()
+        node.onChange = { [weak self] in self?.nodeChanged() }
+        ai.onChange = { [weak self] in self?.node.push(ai: true) }
+        DarwinNotificationBridge.observe(.devicesChanged)
+        DarwinNotificationBridge.observe(.aiChanged)
+        for name in [CrossProcessNotification.devicesChanged.name, CrossProcessNotification.aiChanged.name] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sharedStateChanged() }
+            }
+        }
     }
 
     // MARK: lifecycle
@@ -69,13 +83,21 @@ final class AppModel {
         FontRegistry.registerAll()
         importedFonts = FontRegistry.importedFonts()
         engineState = EngineState.load()
-        syncState = SyncStore.load()
+        isActive = true
         ai.reload()
-        Task { await ai.sync() }
+        node.start(settings.sync)
+        nodeChanged()
         refreshKeyboardStatus()
         if needsDeploy, deployState != .deploying {
             Task { await deploy() }
         }
+    }
+
+    /// iOS lets no app hold connections in the background.
+    func onResignedActive() {
+        isActive = false
+        node.stop()
+        nodeChanged()
     }
 
     func refreshKeyboardStatus() {
@@ -97,8 +119,11 @@ final class AppModel {
     private func settingsDidChange(from old: AYSettings) {
         guard !suppressSettingsSave else { return }
         settings.save()
-        if old.sync.enabled, old.sync.ai, !(settings.sync.enabled && settings.sync.ai) { ai.forgetAccount() }
-        if !(old.sync.enabled && old.sync.ai), settings.sync.enabled, settings.sync.ai { Task { await ai.sync() } }
+        if settings.sync != old.sync {
+            if !(settings.sync.enabled && settings.sync.ai) { ai.forgetAccount() }
+            if isActive { node.start(settings.sync) }
+            nodeChanged()
+        }
         if RimeConfigWriter.render(settings).hash != RimeConfigWriter.render(old).hash {
             scheduleDeploy()
         }
@@ -197,27 +222,41 @@ final class AppModel {
 
     // MARK: sync
 
-    /// ayime://pair… from the computer's QR code; ayime://settings, from the keyboard, only opens the app.
+    /// ayime://pair… from the QR code of another device; ayime://settings, from the keyboard, only opens the app.
     func handleOpenURL(_ url: URL) {
         guard pairingPhase != .working, let link = PairingLink(url: url) else { return }
         pairingPhase = .ready
         pendingPairing = link
     }
 
-    func reloadSyncState() {
+    private func nodeChanged() {
         syncState = SyncStore.load()
+        deviceStatus = node.status
+        ai.reload()
+        guard showsCode else { return }
+        if let id = node.paired {
+            if ownCodeUsedBy == nil { ownCodeUsedBy = syncState.group[id]?.name ?? "另一台设备" }
+            return
+        }
+        ownCode = node.offerPairing()
+        ownCodeEnds = node.offerEnds
+    }
+
+    private func sharedStateChanged() {
+        if isActive { node.connect() }
+        nodeChanged()
     }
 
     func pair(_ link: PairingLink) async {
         guard pairingPhase != .working else { return }
         pairingPhase = .working
         do {
-            _ = try await SyncClient.pair(link, deviceName: UIDevice.current.model)
+            _ = try await SyncClient.pair(link)
             if !settings.sync.enabled { settings.sync.enabled = true }
-            syncState = SyncStore.load()
-            syncConnection = .online
             pairingPhase = .done
-            Task { await ai.sync() }
+            node.connect()
+            node.push(members: true)
+            nodeChanged()
         } catch SyncError.permission {
             pairingPhase = .needsPermission
         } catch SyncError.unreachable {
@@ -228,36 +267,45 @@ final class AppModel {
         }
     }
 
-    func checkSyncConnection() async {
-        guard syncState.computer != nil, syncConnection != .checking else { return }
-        syncConnection = .checking
-        do {
-            _ = try await SyncClient.ping()
-            syncConnection = .online
-        } catch {
-            syncConnection = .offline(error.localizedDescription)
-        }
-        syncState = SyncStore.load()
+    /// Shows a QR code for another phone or tablet, as long as the sheet is open.
+    func showCode() {
+        if !settings.sync.enabled { settings.sync.enabled = true }
+        showsCode = true
+        ownCodeUsedBy = nil
+        node.endPairing()
+        nodeChanged()
     }
 
-    func sendClipboard(_ text: String) async {
-        let text = text.trimmingCharacters(in: .newlines)
+    func hideCode() {
+        showsCode = false
+        node.endPairing()
+        (ownCode, ownCodeEnds, ownCodeUsedBy) = (nil, nil, nil)
+    }
+
+    func reconnect() {
+        node.connect(again: true)
+        nodeChanged()
+    }
+
+    /// From the paste button: the text goes to all devices.
+    func sendClipboard(_ text: String) {
         guard !text.isEmpty else {
             clipboardMessage = "剪贴板里没有文字"
             return
         }
-        guard text.utf8.count <= SyncStore.maxClipboardBytes else {
-            clipboardMessage = "剪贴板文字过大（超过 1 MB）"
+        guard text.utf8.count <= ClipLog.maxBytes else {
+            clipboardMessage = "文字太长（超过 256 KB）"
             return
         }
-        clipboardMessage = "正在发送…"
-        do {
-            try await SyncClient.sendClipboard(text)
-            clipboardMessage = "已发送到「\(syncState.computer?.name ?? "电脑")」"
-            syncConnection = .online
-        } catch {
-            clipboardMessage = error.localizedDescription
-        }
+        ClipStore.record(text, share: true)
+        node.push(clips: true)
+        let names = syncState.group.peers.filter { deviceStatus[$0.id] == .online }.map(\.name)
+        clipboardMessage = names.isEmpty ? "现在没有设备在线，连上后会自动送到" : "已发送到\(names.joined(separator: "、"))"
+    }
+
+    /// The other devices have the AI settings when this returns, as far as they can be reached.
+    func shareAi() async {
+        for task in node.push(ai: true) { await task.value }
     }
 
     func requestDictionarySync() {
@@ -265,12 +313,35 @@ final class AppModel {
         syncState = SyncStore.load()
     }
 
-    func forgetComputer() {
-        SyncStore.forget()
-        ai.forgetAccount()
-        syncState = SyncStore.load()
-        syncConnection = .unknown
+    func rename(_ name: String) {
+        SyncStore.rename(name)
+        nodeChanged()
+        node.push(members: true)
+    }
+
+    /// Out of the group, on every device.
+    func remove(_ peer: Peer) {
+        let time = SyncClient.nowMs
+        SyncStore.update { $0.group.remove(peer.id, now: time) }
+        let account = SyncStore.load().group.peers.contains(where: \.account)
+        AiStore.update { $0.account = account }
+        node.connect()
+        node.push(members: true)
+        nodeChanged()
+    }
+
+    private(set) var isLeaving = false
+    func leaveGroup() async {
+        guard !isLeaving else { return }
+        isLeaving = true
+        node.stop()
+        let me = SyncStore.load().deviceID
+        await SyncClient.leaveGroup()
+        ClipStore.update { $0.leaveGroup(me: me) }
+        isLeaving = false
         clipboardMessage = nil
+        if isActive { node.start(settings.sync) }
+        nodeChanged()
     }
 
     // MARK: fonts

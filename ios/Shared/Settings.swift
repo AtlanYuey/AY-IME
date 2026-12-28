@@ -93,6 +93,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var enabled = true
         var clipboard = true
         var dictionary = true
+        var sendCopies = true              // texts copied here go to the other devices by themselves
         var ai = true                      // AI translation: services, keys and target language
 
         init() {}
@@ -101,6 +102,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
             clipboard = (try? c.decode(Bool.self, forKey: .clipboard)) ?? true
             dictionary = (try? c.decode(Bool.self, forKey: .dictionary)) ?? true
+            sendCopies = (try? c.decode(Bool.self, forKey: .sendCopies)) ?? true
             ai = (try? c.decode(Bool.self, forKey: .ai)) ?? true
         }
     }

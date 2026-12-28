@@ -216,6 +216,9 @@ final class ScreensTests: XCTestCase {
         pause(1)
         save("add-phone")
         app.buttons["完成"].firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["WebDAV"].firstMatch.waitForExistence(timeout: 5), "the storage of the computer was not taken over")
+        save("cloud-taken-over")
 
         guard let text = openTestPage(app) else { return XCTFail("no keyboard") }
         let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '粘贴另一台设备上复制的'")).firstMatch

@@ -62,7 +62,11 @@ def answer(r, peer):
         hear(r.get("members", []))
         return dict(ok=True, name=NAME, clipboard=True, dictionary=False, ai=True, members=list(members.values()), mv=version)
     if op == "ai.sync":
-        return dict(ok=True, services=r["services"], prefs=r["prefs"], account=False, av=1)
+        # This computer keeps its personal words on the server of cloud.py; the phone takes that over.
+        cloud = dict(kind="webdav", modified=now() - 1000, url="http://127.0.0.1:47998/dav", user="ayu", **{"pass": "gutes pass"},
+                     password="ABCDEFGHJKLMNPQRSTUF")
+        log("ai.sync", sorted(r), (r.get("cloud") or {}).get("kind"))
+        return dict(ok=True, services=r.get("services"), prefs=r.get("prefs"), cloud=cloud, account=False, av=1)
     if op == "clip.sync":
         for c in r.get("items") or []:
             if clip_id(c["text"]) not in clips:

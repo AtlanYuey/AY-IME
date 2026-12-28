@@ -37,6 +37,7 @@ final class KeysView: UIView {
     private struct Tracked {
         var index: Int
         var start: CGPoint
+        var typing = false             // landed right after another key
         var alternate = false
         var cursorMode = false
         var lastCursorX: CGFloat = 0
@@ -47,6 +48,7 @@ final class KeysView: UIView {
     }
     private enum DeleteSwipe { case none, up, down }
     private var tracked: [ObjectIdentifier: Tracked] = [:]
+    private var lastLanding: TimeInterval = 0
     private var globeTouch: ObjectIdentifier?
     private var globeKeyIndex: Int?
     private var layoutGeneration = 0
@@ -184,6 +186,11 @@ final class KeysView: UIView {
         return j
     }
 
+    private func isFlick(_ t: Tracked, at p: CGPoint) -> Bool {
+        Flick.counts(dx: p.x - t.start.x, dy: p.y - t.start.y, keyHeight: keyViews[t.index].frame.height,
+                     typing: t.typing, active: t.alternate)
+    }
+
     private func markShiftChordUsed() {
         for (id, var other) in tracked where other.index < keyViews.count && keyViews[other.index].model.action == .shift {
             other.shiftChordUsed = true
@@ -227,7 +234,9 @@ final class KeysView: UIView {
             let model = keyViews[i].model
             guard model.enabled else { continue }
 
-            var t = Tracked(index: i, start: p, lastCursorX: p.x, lastCursorY: p.y)
+            var t = Tracked(index: i, start: p, typing: touch.timestamp - lastLanding < Flick.typingInterval,
+                            lastCursorX: p.x, lastCursorY: p.y)
+            lastLanding = touch.timestamp
             press(i)
             onPress?(model)
             onKeyDown?(model)
@@ -293,15 +302,14 @@ final class KeysView: UIView {
                     }
                 }
             } else if let alt = model.alternate {
-                let dx = p.x - t.start.x
-                let dy = p.y - t.start.y
-                if abs(dy) > 24 && abs(dy) > abs(dx) * 1.2 {
+                let flicks = isFlick(t, at: p)
+                if flicks {
                     if !t.alternate {
                         t.alternate = true
                         keyViews[t.index].showsCallout = true
                         showCallout(text: alt, for: t.index, force: true)
                     }
-                } else if t.alternate && abs(dy) < 14 {
+                } else if t.alternate {
                     t.alternate = false
                     if calloutsEnabled && model.callout {
                         showCallout(text: model.title, for: t.index)
@@ -338,9 +346,11 @@ final class KeysView: UIView {
                 releaseAll(where: { $0.model.action == .nextKeyboard })
                 continue
             }
-            guard let t = tracked.removeValue(forKey: id) else { continue }
+            guard var t = tracked.removeValue(forKey: id) else { continue }
             guard t.index < keyViews.count else { continue }
             let model = keyViews[t.index].model
+            // A quick flick can end between two reports of its position.
+            if model.alternate != nil { t.alternate = isFlick(t, at: touch.location(in: self)) }
             if model.repeats { stopRepeat() }
             if model.action == .space { stopSpaceHold() }
             if t.cursorMode { onCursorModeChange?(false) }

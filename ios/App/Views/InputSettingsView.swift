@@ -100,6 +100,7 @@ struct KeyboardFeelView: View {
 
             Section {
                 Picker("工具栏按钮", selection: $model.settings.keyboard.toolbarAlignment) {
+                    Text("靠左").tag(AYSettings.ToolbarAlignment.leading)
                     Text("居中").tag(AYSettings.ToolbarAlignment.center)
                     Text("靠右").tag(AYSettings.ToolbarAlignment.trailing)
                 }

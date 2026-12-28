@@ -108,7 +108,7 @@ struct AYSettings: Codable, Equatable, Sendable {
     enum Theme: String, Codable, CaseIterable, Sendable { case system, light, dark }
     enum Layout: String, Codable, CaseIterable, Sendable { case qwerty, t9 }
     enum HapticStrength: String, Codable, CaseIterable, Sendable { case light, medium, rigid }
-    enum ToolbarAlignment: String, Codable, CaseIterable, Sendable { case center, trailing }
+    enum ToolbarAlignment: String, Codable, CaseIterable, Sendable { case leading, center, trailing }
     enum BottomRow: String, Codable, CaseIterable, Sendable { case numbers, symbols }
 
     // Tolerate missing keys so older files keep working after updates.

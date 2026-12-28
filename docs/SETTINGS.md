@@ -39,7 +39,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "sound": true,
     "keyPopup": true,
     "smartKeys": true,          // 按已输入的字母调整字母键的触控范围
-    "toolbarAlignment": "center", // center | trailing：工具栏圆形按钮居中（等距排满）或靠右
+    "toolbarAlignment": "center", // leading | center | trailing：工具栏圆形按钮靠左、居中或靠右
     "bottomRow": "numbers"      // numbers：123｜，｜空格｜中英｜换行；symbols：符号｜中英｜，｜空格｜。｜123｜换行
   },
   "hotwords": {

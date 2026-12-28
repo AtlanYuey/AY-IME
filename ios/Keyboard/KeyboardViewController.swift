@@ -168,8 +168,28 @@ final class KeyboardViewController: UIInputViewController {
         deliverTouchesAtOnce()
     }
 
+    /// Only now the keyboard knows whether it is dark: before, it still has the light look it was
+    /// created with, and iOS does not report the first change.
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        refreshStyle()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        refreshStyle()
+    }
+
+    /// The colours always fit the background, which the system draws.
+    private func refreshStyle() {
+        guard let root, view.window != nil, makeStyle().isDark != root.isDark else { return }
+        refreshLayout()
+        translatorChanged()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        refreshStyle()
         deliverTouchesAtOnce()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
     }

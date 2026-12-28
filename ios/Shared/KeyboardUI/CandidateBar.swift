@@ -300,12 +300,11 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         let start = logo.frame.maxX + 10
         let end = dismissButton.frame.minX - 10
         let rawSpacing = (end - start - CGFloat(buttons.count) * size) / CGFloat(max(buttons.count, 1))
-        // In the middle: as far from each other as from the two buttons at the ends.
-        let even = (dismissButton.frame.minX - logo.frame.maxX - CGFloat(buttons.count) * size) / CGFloat(buttons.count + 1)
-        let spacing = toolbarAlignment == .center ? min(44, max(4, even)) : min(12, max(4, rawSpacing))
+        let spacing = min(12, max(4, rawSpacing))   // one group, wherever it stands
         let group = CGFloat(buttons.count) * size + CGFloat(buttons.count - 1) * spacing
         var x: CGFloat
         switch toolbarAlignment {
+        case .leading: x = start
         case .center: x = (b.width - group) / 2
         case .trailing: x = end - group
         }

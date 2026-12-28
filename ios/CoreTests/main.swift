@@ -180,6 +180,15 @@ check("an app that tells nothing", mirror.before.isEmpty)
 mirror.sync(before: "ab", after: "c\n", now: 2001.1)
 check("until it does", mirror.before == Array("ab"))
 
+// MARK: flicks
+
+check("a tap that slips up is the letter", !Flick.counts(dx: 3, dy: -26, keyHeight: 42, typing: false))
+check("more so while typing", !Flick.counts(dx: 3, dy: -36, keyHeight: 42, typing: true))
+check("a real flick", Flick.counts(dx: 6, dy: -34, keyHeight: 42, typing: false) && Flick.counts(dx: 6, dy: 46, keyHeight: 42, typing: true))
+check("diagonal is no flick", !Flick.counts(dx: 26, dy: -36, keyHeight: 42, typing: false))
+check("it stays until the finger returns", Flick.counts(dx: 20, dy: -22, keyHeight: 42, typing: false, active: true)
+      && !Flick.counts(dx: 0, dy: -14, keyHeight: 42, typing: false, active: true))
+
 // MARK: why the computer does not answer
 
 @MainActor func advice(_ computer: [String], _ here: [(String, String)]) -> String {

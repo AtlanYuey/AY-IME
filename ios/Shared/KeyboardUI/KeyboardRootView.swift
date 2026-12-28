@@ -22,6 +22,7 @@ final class KeyboardRootView: UIView {
     private let toast = UILabel()
     private var toastToken = 0
 
+    var isDark: Bool { style.isDark }
     var barHeight: CGFloat {
         CandidateBar.preferredHeight(style: style, showPinyin: showPinyin)
     }

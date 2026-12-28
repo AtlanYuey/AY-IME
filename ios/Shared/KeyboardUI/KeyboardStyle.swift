@@ -92,11 +92,8 @@ struct KeyboardStyle: Equatable {
         case .light: dark = false
         case .dark: dark = true
         case .system:
-            switch keyboardAppearance {
-            case .dark: dark = true
-            case .light: dark = false
-            default: dark = traits.userInterfaceStyle == .dark
-            }
+            // What a field asks for reaches the traits too; the field's own answer can be old.
+            dark = traits.userInterfaceStyle == .dark || keyboardAppearance == .dark
         }
         let resolvedTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
         let accent = UIColor(hex: settings.appearance.accent) ?? UIColor.systemBlue.resolvedColor(with: resolvedTraits)

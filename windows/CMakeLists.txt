@@ -113,6 +113,7 @@ if(AYIME_BUILD_SERVER)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
   add_executable(AYIMELatinTest tests/LatinTest.cpp server/Latin.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)
+  add_executable(AYIMECloudTest tests/CloudTest.cpp server/CloudWords.cpp server/Json.cpp)
 endif()
 
 # ---------------------------------------------------------------- settings app

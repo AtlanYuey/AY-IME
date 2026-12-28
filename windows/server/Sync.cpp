@@ -1452,8 +1452,8 @@ bool SyncService::TalkTo(const std::string& id, uint64_t run) {
                 std::lock_guard lock(mutex_);
                 for (const auto& c : clips_.items()) {
                     have += (have.empty() ? "" : ",") + json::Quote(c.id) + ":" + Num(c.time);
-                    for (const auto& id : wanted.array)
-                        if (id.string == c.id) items += (items.empty() ? "" : ",") + ClipJson(c);
+                    for (const auto& want : wanted.array)
+                        if (want.string == c.id) items += (items.empty() ? "" : ",") + ClipJson(c);
                 }
             }
             if (round && items.empty()) break;

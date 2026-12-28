@@ -244,7 +244,7 @@ void MenuWindow::Render() {
             const bool down = hot && pressed_.row == int(i);
             if (hot) fill(r, kRowRadius, highContrast_ ? accent_ : Alpha(text_, down ? 0.05f : dark_ ? 0.10f : 0.07f));
             const D2D1_COLOR_F main = !row.item.enabled ? Alpha(text_, 0.4f) : hot && highContrast_ ? selectedText_ : text_;
-            const D2D1_COLOR_F small = !row.item.enabled ? Alpha(secondary_, 0.5f) : hot && highContrast_ ? selectedText_ : secondary_;
+            const D2D1_COLOR_F quiet = !row.item.enabled ? Alpha(secondary_, 0.5f) : hot && highContrast_ ? selectedText_ : secondary_;
             const float left = r.left + kInset;
             draw(row.icon.Get(), D2D1::RectF(left, r.top, left + kIcon, r.bottom), 0.5f, Alpha(main, 0.86f));
             draw(row.text.Get(), D2D1::RectF(left + kIcon + kIconGap, r.top, r.right, r.bottom), 0, main);
@@ -266,7 +266,7 @@ void MenuWindow::Render() {
                 dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, top + radius), knob, knob), brush);
                 right = track.left - 12;
             }
-            draw(row.hint.Get(), D2D1::RectF(r.left, r.top, right, r.bottom), 1, small);
+            draw(row.hint.Get(), D2D1::RectF(r.left, r.top, right, r.bottom), 1, quiet);
         }
     });
 }

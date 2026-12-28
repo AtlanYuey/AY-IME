@@ -53,12 +53,16 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private var hasMessage = false
     private var hasChip = false
 
-    static let preeditHeight: CGFloat = 18
-    static let toolSize: CGFloat = 36
+    static let preeditHeight: CGFloat = 17
+    static let toolSize: CGFloat = 32
 
+    /// The box behind a candidate, sized by the characters: the line height differs a lot between fonts.
+    static func boxHeight(_ font: UIFont) -> CGFloat { (font.pointSize * 1.62).rounded() }
+
+    /// No more than what is in it: the room belongs to the app above the keyboard.
     static func preferredHeight(style: KeyboardStyle, showPinyin: Bool) -> CGFloat {
-        let candidateRow = ceil(style.candidateFont.lineHeight) + 10
-        return max(showPinyin ? 52 : 48, (showPinyin ? preeditHeight : 0) + candidateRow)
+        let box = boxHeight(style.candidateFont)
+        return showPinyin ? max(toolSize + 8, preeditHeight + box + 3) : max(toolSize, box) + 8
     }
 
     init(style: KeyboardStyle) {
@@ -451,10 +455,10 @@ final class RoundToolButton: UIControl {
         layer.cornerRadius = bounds.height / 2
         icon.frame = bounds
         label.frame = bounds
-        mark?.frame = bounds.insetBy(dx: 6, dy: 6)
+        mark?.frame = bounds.insetBy(dx: 5, dy: 5)
     }
 
-    // A comfortable touch target around the 36 pt circle.
+    // A comfortable touch target around the circle.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         bounds.insetBy(dx: -6, dy: -6).contains(point)
     }
@@ -586,8 +590,7 @@ final class CandidateCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = contentView.bounds
-        // Sized by the characters: the line height differs a lot between fonts.
-        let height = min(b.height - 2, (label.font.pointSize * 1.62).rounded())
+        let height = min(b.height - 2, CandidateBar.boxHeight(label.font))
         for v in [box, fill] {
             v.frame = CGRect(x: 2, y: (b.height - height) / 2, width: b.width - 4, height: height)
             v.layer.cornerRadius = min(height * 0.36, (b.width - 4) / 2)

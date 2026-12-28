@@ -52,7 +52,7 @@ jobs:
       - name: Download WebView2 SDK
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$env:WEBVIEW2_VERSION" -OutFile deps/webview2.zip
+          Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 5 "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$env:WEBVIEW2_VERSION" -OutFile deps/webview2.zip
           Expand-Archive deps/webview2.zip deps/webview2 -Force
           "WEBVIEW2_DIR=$PWD/deps/webview2/build/native" >> $env:GITHUB_ENV
 

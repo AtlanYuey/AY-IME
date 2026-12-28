@@ -217,6 +217,8 @@ final class ScreensTests: XCTestCase {
         save("add-phone")
         app.buttons["完成"].firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
+        pause(1)
+        app.swipeUp()
         XCTAssertTrue(app.staticTexts["WebDAV"].firstMatch.waitForExistence(timeout: 5), "the storage of the computer was not taken over")
         save("cloud-taken-over")
 

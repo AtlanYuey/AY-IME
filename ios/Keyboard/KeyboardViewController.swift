@@ -1232,7 +1232,9 @@ final class KeyboardViewController: UIInputViewController {
                 guard case .key(let code) = pending else { return nil }
                 return Unicode.Scalar(UInt32(bitPattern: code)).map(Character.init)
             }
-            return model.costs(after: snapshot.input + String(waiting), .pinyin)
+            let typed = snapshot.input + String(waiting)
+            // Behind i (isj) and u (umumu) pinyin begins anew.
+            return model.costs(after: typed.first == "i" || typed.first == "u" ? String(typed.dropFirst()) : typed, .pinyin)
         }
         switch textDocumentProxy.keyboardType ?? .default {
         case .default, .twitter, .webSearch, .namePhonePad: break

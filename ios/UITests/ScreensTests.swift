@@ -963,6 +963,15 @@ final class ScreensTests: XCTestCase {
         save("typo")
         press("空格", in: app)
         expect(text, "56088壹佰贰拾叁林你好", "a key beside the right one")
+        letters("i", in: app)
+        pause(0.8)
+        save("mode-i")
+        letters("rq", in: app)
+        pause(0.8)
+        save("mode-i-date")
+        press("空格", in: app)
+        let today = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        expect(text, "56088壹佰贰拾叁林你好\(today.year!)年\(today.month!)月\(today.day!)日", "the date")
     }
 
     private func type(_ text: String, in app: XCUIApplication) {

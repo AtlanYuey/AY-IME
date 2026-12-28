@@ -1,15 +1,17 @@
--- AY-IME: v and u, which no pinyin begins with.
+-- AY-IME: v, u and i, which no pinyin begins with.
 --
 --   v123*456     56088, 123×456=56088 (first with = behind it), 五万六千零八十八, 伍万陆仟零捌拾捌, …
 --   v123.45      一百二十三点四五, 壹佰贰拾叁元肆角伍分, …
 --   v2026.1.1    2026年1月1日, 二〇二六年一月一日, 星期四, …      v18:30  十八点三十分, 下午6点30分
 --   vu4e00       一 (a Unicode code point)
 --   umumu        林: the names of the parts of a character
+--   isj          14:30, irq  2026年12月28日, …: ay_info.lua
 --
 -- P: digits and signs behind v belong to it, a … i choose a candidate instead. T: the candidates.
 -- F: "use" and "up" stay English words; the notes (how 林 is read) are ours, not 万象's.
 local P, T, F = {}, {}, {}
 local notes = {}
+local info = require("ay_info")
 
 -- ---------------------------------------------------------------- arithmetic
 
@@ -228,6 +230,13 @@ local function time(text, add)
     return true
 end
 
+-- For ay_info.lua
+local tools = {
+    digits = function(n) return spelled(tostring(n), LOW, "〇") end,
+    chinese = function(n) return chinese(tostring(n), LOW) end,
+    time = time,
+}
+
 -- ---------------------------------------------------------------- v
 
 local function answer(typed, add)
@@ -311,18 +320,21 @@ end
 function T.func(input, seg, env)
     if seg.start ~= 0 or seg._end ~= #env.engine.context.input then return end
     notes = {}
+    local seen, kind = {}, "ay_number"
+    local function add(text, comment)
+        if seen[text] then return end
+        seen[text] = true
+        notes[text] = comment or kind == "ay_info" and "" or nil
+        local cand = Candidate(kind, seg.start, seg._end, text, comment or "")
+        cand.quality = 1000
+        yield(cand)
+    end
     local typed = input:match("^v(.+)$")
+    if typed then return answer(typed, add) end
+    typed = input:match("^i(%l*)$")
     if typed then
-        local seen = {}
-        answer(typed, function(text, comment)
-            if seen[text] then return end
-            seen[text] = true
-            notes[text] = comment
-            local cand = Candidate("ay_number", seg.start, seg._end, text, comment or "")
-            cand.quality = 1000
-            yield(cand)
-        end)
-        return
+        kind = "ay_info"
+        return info.answer(typed, add, tools)
     end
     typed = input:match("^u(%l+)$")
     if typed then parts(typed, seg, env) end
@@ -370,11 +382,46 @@ function P.func(key, env)
 end
 
 function F.tags_match(_, env)
-    return env.engine.context.input:find("^[uv].") ~= nil
+    local typed = env.engine.context.input
+    return typed:find("^[uv].") ~= nil or typed:find("^i%l*$") ~= nil
+end
+
+-- i alone stays the letter, "in" and the like stay words. Otherwise what was asked for comes first, in one piece.
+local function inform(translation, typed)
+    local ours, others = {}, {}
+    local function flush()
+        local ahead = typed == "i" and 2 or 0
+        for i, one in ipairs(others) do
+            if one.text:lower() == typed and i > ahead then
+                ahead = ahead + 1
+                table.insert(others, ahead, table.remove(others, i))
+            end
+        end
+        for i = 1, math.min(ahead, #others) do yield(others[i]) end
+        for _, one in ipairs(ours) do yield(one) end
+        for i = ahead + 1, #others do yield(others[i]) end
+    end
+    for cand in translation:iter() do
+        if not ours then
+            yield(cand)
+        else
+            if cand.type == "ay_info" then
+                ours[#ours + 1] = notes[cand.text] and ShadowCandidate(cand, cand.type, cand.text, notes[cand.text]) or cand
+            else
+                others[#others + 1] = cand
+            end
+            if #others >= 8 then
+                flush()
+                ours = nil
+            end
+        end
+    end
+    if ours then flush() end
 end
 
 function F.func(translation, env)
     local typed = env.engine.context.input
+    if typed:byte(1) == 0x69 then return inform(translation, typed) end
     local held, waiting = {}, typed:byte(1) == 0x75   -- u: until the English word turns up
     local count = 0
     for cand in translation:iter() do

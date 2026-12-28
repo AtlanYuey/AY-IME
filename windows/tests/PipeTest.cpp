@@ -298,6 +298,23 @@ int wmain(int argc, wchar_t** argv) {
     }
     press(k::Space);
     check("two trees", r.commit == L"林");
+    // i and what one wants to know.
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    type("i");
+    if (argc > 2) {
+        Sleep(700);
+        ShotWindow(variant(L"-i"));
+    }
+    type("rq");
+    press(k::Space);
+    check("the date", r.commit == std::to_wstring(now.wYear) + L"年" + std::to_wstring(now.wMonth) + L"月" + std::to_wstring(now.wDay) + L"日");
+    type("isj");
+    press(k::Space);
+    check("the time", r.commit.size() == 5 && r.commit[2] == L':' && r.commit.substr(0, 2) == std::to_wstring(100 + now.wHour).substr(1));
+    type("i");
+    press(k::Space);
+    check("i alone stays a letter", r.commit.find(L"i") != std::wstring::npos && r.commit.size() <= 2);
     type("nijao");
     check("a key beside the right one", r.composing());
     press(k::Space);

@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
       only_test:
-        description: Only one of the walks (for example testIcon)
+        description: Only these walks (for example "testIcon testModes")
         default: ''
       keyboard_from:
         description: Pictures of the keyboard as it was in this commit (full SHA), to compare
@@ -210,10 +210,12 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" ios/UITests/cloud.py 47998 shots > "$RUNNER_TEMP/cloud" 2> shots/cloud-errors.txt &
           for file in link cloud; do until [ -s "$RUNNER_TEMP/$file" ]; do sleep 0.5; done; done
           cd ios
+          only=()
+          for test in $ONLY; do only+=("-only-testing:AYIMEUITests/ScreensTests/$test"); done
           TEST_RUNNER_PAIR_URL="$(cat "$RUNNER_TEMP/link")" TEST_RUNNER_CLOUD="$(cat "$RUNNER_TEMP/cloud")" \
             TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
-            ${ONLY:+-only-testing:AYIMEUITests/ScreensTests/$ONLY} \
+            ${only[@]+"${only[@]}"} \
             test-without-building 2>&1 | grep -E 'error:|KEYS:|VALUE:|NO KEY|Test Case|\*\* ' || true
           # The icon once more, in dark.
           xcrun simctl ui "$UDID" appearance dark

@@ -336,6 +336,10 @@ void MenuWindow::Watch() {
         }
         foreground_ = foreground;
     }
+    if (!active_ && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {   // the application has the keyboard
+        Hide();
+        return;
+    }
     const int keys[] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON};
     POINT p{};
     GetCursorPos(&p);

@@ -1190,6 +1190,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 st = pendingState_;
                 caret = pendingCaret_;
             }
+            if (st.composing) menu_.Hide();   // typing goes on
             candidates_.Update(st, caret);
             return 0;
         }

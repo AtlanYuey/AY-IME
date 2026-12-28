@@ -743,15 +743,35 @@ final class ScreensTests: XCTestCase {
         save("spanish-dark")
         press(key, in: app)
         XCTAssertTrue(element("空格", in: app).waitForExistence(timeout: 2), "back to Chinese")
+    }
+
+    /// The pad and the list behind 文字编辑.
+    func testEditPanel() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        letters("nihao", in: app)
+        press("空格", in: app)
         press("文字编辑", in: app)
         pause(1)
-        save("edit-dark")
-        app.buttons["浅色"].tap()
+        save("edit-light")
+        press("光标左移", in: app, for: 0.05)
+        press("删除", in: app, for: 0.05)
+        expect(text, "好", "left, then deleted")
+        press("行尾", in: app)
         press("选择", in: app)
         press("光标左移", in: app, for: 0.05)
         pause(0.5)
         save("edit-light-selecting")
+        press("剪切", in: app)
+        expect(text, "", "cut")
+        press("粘贴", in: app)
+        expect(text, "好", "and back")
+        app.buttons["深色"].tap()
+        pause(1)
+        save("edit-dark")
         press("返回键盘", in: app)
+        XCTAssertTrue(element("空格", in: app).waitForExistence(timeout: 2), "the keys are back")
     }
 
     /// Signs behind numbers and faces behind words.

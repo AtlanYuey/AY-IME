@@ -509,6 +509,17 @@ final class ScreensTests: XCTestCase {
                     f.tap(middle(c), at: Double(i) * 0.07, for: i == 4 ? last : 0.09)
                 }
             }
+            if name == "拼音在候选栏" {   // do the fingers arrive as they were meant?
+                for (how, length) in [("apart", 0.05), ("over each other", 0.09)] {
+                    var f = Fingers()
+                    for (i, c) in "nihao".enumerated() { f.tap(middle(c), at: Double(i) * 0.07, for: length) }
+                    f.tap(CGPoint(x: space.midX, y: space.midY), at: 0.45, for: 0.05)
+                    guard f.play() else { return XCTFail("cannot play touches") }
+                    pause(1)
+                    print("VALUE: fingers \(how): [\(field.value as? String ?? "")] \(app.staticTexts["touches"].label)")
+                }
+                wanted = field.value as? String ?? ""
+            }
             round("the word while the last letter is still held", "你好") { f in
                 nihao(&f, last: 0.13)
                 f.tap(word, at: 0.28 + 0.08, for: 0.1)
@@ -597,6 +608,7 @@ private struct Fingers {
         let move = NSSelectorFromString("moveToPoint:atOffset:")
         let lift = NSSelectorFromString("liftUpAtOffset:")
         let path = unsafeBitCast(made.method(for: begin), to: Begin.self)(made, begin, p, start)
+        if paths.isEmpty { Self.describe(path) }
         if slip != .zero {
             for step in 1...4 {
                 let part = CGFloat(step) / 4
@@ -608,6 +620,19 @@ private struct Fingers {
         paths.append(path)
         end = max(end, start + length)
     }
+
+    /// The names of what a path offers, once: they are private and change between versions.
+    private static func describe(_ path: NSObject) {
+        guard !described else { return }
+        described = true
+        for (kind, cls) in [("path", type(of: path) as AnyClass), ("record", objc_lookUpClass("XCSynthesizedEventRecord") as AnyClass? ?? NSObject.self)] {
+            var n: UInt32 = 0
+            guard let list = class_copyMethodList(cls, &n) else { continue }
+            print("VALUE: \(kind) offers", (0..<Int(n)).map { NSStringFromSelector(method_getName(list[$0])) }.sorted().joined(separator: " "))
+            free(list)
+        }
+    }
+    nonisolated(unsafe) private static var described = false
 
     /// False if this Xcode cannot do it.
     func play() -> Bool {

@@ -30,6 +30,7 @@ struct KeyboardTestView: View {
                 TestField(multiline: false).frame(height: 40)
                 SendField().frame(height: 40)
             }
+            TouchLog().frame(height: 20)
             Spacer()
         }
         .padding()
@@ -51,7 +52,58 @@ struct KeyboardTestView: View {
         height.priority = UILayoutPriority(998)   // until the keyboard sets its own
         height.isActive = true
     }
+    view.addGestureRecognizer(TouchRecorder(target: nil, action: nil))
     return keyboard
+}
+
+/// What the system reports about the fingers on the keyboard: a test plays them, and this tells
+/// whether they arrive the way they were meant.
+private struct TouchLog: UIViewRepresentable {
+    @MainActor static let label = UILabel()
+
+    func makeUIView(context: Context) -> UILabel {
+        Self.label.accessibilityIdentifier = "touches"
+        Self.label.font = .systemFont(ofSize: 8)
+        return Self.label
+    }
+
+    func updateUIView(_ view: UILabel, context: Context) {}
+}
+
+private final class TouchRecorder: UIGestureRecognizer {
+    private var known: [ObjectIdentifier: Int] = [:]
+    private var count = 0
+    private var last: TimeInterval = 0
+    private var first: TimeInterval = 0
+    private var text = ""
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { note("B", touches, event) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { note("M", touches, event) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { note("E", touches, event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { note("C", touches, event) }
+
+    private func note(_ what: String, _ touches: Set<UITouch>, _ event: UIEvent) {
+        for t in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            if t.timestamp - last > 0.5 { text = ""; count = 0; known = [:]; first = t.timestamp }   // a new round
+            last = t.timestamp
+            if what == "B" { count += 1; known[ObjectIdentifier(t)] = count }
+            let p = t.location(in: view)
+            text += "\(what)\(known[ObjectIdentifier(t)] ?? 0)(\(Int(p.x)),\(Int(p.y)))@\(Int((t.timestamp - first) * 1000)) "
+        }
+        TouchLog.label.text = text
+        TouchLog.label.accessibilityLabel = text
+        let all = event.touches(for: self) ?? []
+        if all.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) { state = .failed }
+    }
 }
 
 /// Like the field of a chat: 发送 works only with text, and sending empties it.

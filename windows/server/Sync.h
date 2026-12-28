@@ -26,6 +26,9 @@
 namespace ayime {
 
 // What the sync service needs from the rest of the server.
+// The name of this computer's dictionary in the folder `sync`; empty while there is none.
+std::string OwnInstallationId(const std::filesystem::path& userDir);
+
 class SyncHost {
 public:
     virtual ~SyncHost() = default;
@@ -38,7 +41,8 @@ public:
     virtual void SetClipboardText(const std::wstring& text, const std::string& fromName) = 0;
     // A new device finished pairing.
     virtual void OnPaired(const std::string& name) = 0;
-    // AI translation: exchanges services and preferences, and translates for a device. JSON answers.
+    // Exchanges the AI services and preferences and the account of the cloud dictionary, and
+    // translates for a device. JSON answers.
     virtual std::string AiSync(const json::Value& remote) = 0;
     virtual std::string AiTranslate(const json::Value& request) = 0;
 };
@@ -66,7 +70,8 @@ public:
     void AddClip(const std::string& text);
     // Something else was copied: older texts of other devices must not replace it.
     void ClipboardTaken();
-    // The AI settings of this computer changed.
+    std::string Name() const;   // of this computer, as the others see it
+    // The AI settings or the cloud account of this computer changed.
     void AiChanged();
     // Another computer of the group translates with its ChatGPT account. JSON as from
     // `ai.translate`; empty when there is none.
@@ -124,6 +129,7 @@ private:
     Device* Find(const std::string& id);
     crypto::Bytes MemberKey(const group::Member& m) const;   // shared with any device whose public key we know
     void RefreshSelf();
+    std::string ShareSettings(json::Value remote, const Options& options);
     std::string SelfName() const { return self_.given.empty() ? pcName_ : self_.given; }
     std::map<std::string, std::string> Labels() const;       // the names to show, this computer included
     std::string MembersJson();                               // "[…]", this computer included
@@ -148,7 +154,6 @@ private:
     static void WINAPI OnRegistered(DWORD status, PVOID context, PDNS_SERVICE_INSTANCE instance);
     static void WINAPI OnDeregistered(DWORD status, PVOID context, PDNS_SERVICE_INSTANCE instance);
 
-    std::string OwnInstallationId() const;
 
     SyncHost& host_;
     mutable std::mutex mutex_;

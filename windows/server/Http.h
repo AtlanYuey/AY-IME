@@ -30,6 +30,7 @@ struct Response {
 };
 
 Response Send(const Request& request);   // blocks
+void End();   // the program is closing: ends what is under way and starts nothing new
 
 // Parts of an http(s) URL; false when it is not one, or carries a user name or fragment.
 struct Url {

@@ -9,6 +9,9 @@
 #include <sstream>
 
 #include "../server/CloudWords.h"
+#ifdef _WIN32
+#include "../server/CloudSeal.h"
+#endif
 
 using namespace ayime::cloud;
 
@@ -151,6 +154,39 @@ int main(int argc, char** argv) {
     Check("known is kept", LoadKnown(SaveKnown(known), loaded) && loaded == known && known.size() == 5);
     Check("changed", Uses(Changed(own, known)) == cases["changed"]);
     Check("news", Uses(News(read, known)) == cases["news"]);
+    const auto lines = [&](const char* name) {
+        std::vector<std::string> out;
+        std::istringstream in(cases[name]);
+        for (std::string line; std::getline(in, line);) out.push_back(line);
+        return out;
+    };
+    std::string password;
+    bool passwords = lines("password").size() == 2 && lines("no password").size() == 4;
+    for (const std::string& line : lines("password")) {
+        password = CleanPassword(line);
+        passwords = passwords && ShownPassword(password) == lines("password")[0];
+    }
+    for (const std::string& line : lines("no password")) passwords = passwords && CleanPassword(line).empty();
+    const uint8_t some[kPasswordLength - 1] = {0, 255, 31, 32, 7, 9};
+    Check("sync password", passwords && CleanPassword(MakePassword(some)) == MakePassword(some));
+#ifdef _WIN32
+    if (const auto s = lines("sealed"); s.size() == 4) {
+        const auto bytes = [](const std::string& hex) {
+            std::string out;
+            for (size_t i = 0; i + 1 < hex.size(); i += 2) out += char(std::stoi(hex.substr(i, 2), nullptr, 16));
+            return out;
+        };
+        const std::string file = bytes(s[3]);
+        std::string payload, bad = file;
+        bad.back() ^= 1;
+        Check("sealed", SealFile(password, s[0], bytes(s[2]), ayime::crypto::BytesOf(bytes(s[1]))) == file);
+        Check("opened", OpenFile(password, s[0], file, payload) == Opened::Yes && payload == bytes(s[2]));
+        Check("not opened", OpenFile(password, s[0], bad, payload) == Opened::Damaged && OpenFile(password, "x" + s[0], file, payload) == Opened::Damaged &&
+                                OpenFile(MakePassword(some), s[0], file, payload) == Opened::OtherPassword);
+    } else {
+        Check("sealed", false);
+    }
+#endif
     if (argc > 2) {   // for the other platform's implementation and for zlib
         std::ofstream(std::string(argv[2]) + "/written.bin", std::ios::binary) << Squeeze(Write(own));
         std::string text;

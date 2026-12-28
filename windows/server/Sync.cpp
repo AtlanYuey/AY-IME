@@ -448,6 +448,29 @@ std::vector<std::pair<std::string, uint16_t>> Resolve(std::wstring name) {
 
 // ---------------------------------------------------------------- lifetime
 
+std::string OwnInstallationId(const fs::path& userDir) {
+    std::ifstream file(userDir / L"installation.yaml");
+    std::string line;
+    bool firstLine = true;
+    while (std::getline(file, line)) {
+        if (firstLine && line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+            static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
+            line.erase(0, 3);
+        }
+        firstLine = false;
+        const size_t start = line.find_first_not_of(" \t");
+        if (start == std::string::npos || line.compare(start, 16, "installation_id:") != 0) continue;
+        std::string v = line.substr(start + 16);
+        const size_t hash = v.find('#');
+        if (hash != std::string::npos) v.resize(hash);
+        v.erase(std::remove_if(v.begin(), v.end(),
+                               [](char c) { return c == ' ' || c == '\t' || c == '"' || c == '\'' || c == '\r'; }),
+                v.end());
+        return ValidId(v) ? v : std::string();
+    }
+    return {};
+}
+
 SyncService::SyncService(SyncHost& host) : host_(host) {
     pcName_ = HostName();
     Load();
@@ -951,7 +974,7 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
     }
 
     if (op == "ai.sync" || op == "ai.translate") {
-        if (!options.ai) return Error("disabled");
+        if (!options.ai && (op == "ai.translate" || !options.dictionary)) return Error("disabled");
         if (op == "ai.translate") return host_.AiTranslate(req);
         {
             std::lock_guard lock(mutex_);
@@ -960,7 +983,7 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
                 accountElsewhere_ = std::any_of(devices_.begin(), devices_.end(), [](const Device& o) { return o.account && o.m.Active(); });
             }
         }
-        std::string answer = host_.AiSync(req);
+        std::string answer = ShareSettings(req, options);
         std::lock_guard lock(mutex_);
         return "{\"av\":" + Num(double(aiVersion_)) + "," + answer.substr(1);
     }
@@ -968,33 +991,10 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
     return Error("unknown");
 }
 
-std::string SyncService::OwnInstallationId() const {
-    std::ifstream file(host_.RimeUserDir() / L"installation.yaml");
-    std::string line;
-    bool firstLine = true;
-    while (std::getline(file, line)) {
-        if (firstLine && line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
-            static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
-            line.erase(0, 3);
-        }
-        firstLine = false;
-        const size_t start = line.find_first_not_of(" \t");
-        if (start == std::string::npos || line.compare(start, 16, "installation_id:") != 0) continue;
-        std::string v = line.substr(start + 16);
-        const size_t hash = v.find('#');
-        if (hash != std::string::npos) v.resize(hash);
-        v.erase(std::remove_if(v.begin(), v.end(),
-                               [](char c) { return c == ' ' || c == '\t' || c == '"' || c == '\'' || c == '\r'; }),
-                v.end());
-        return ValidId(v) ? v : std::string();
-    }
-    return {};
-}
-
 std::string SyncService::HandleDictGet() {
     // Merge whatever devices sent earlier and export a fresh snapshot of our own.
     if (!host_.SyncUserData(std::chrono::seconds(90))) return Error("busy");
-    const std::string installation = OwnInstallationId();
+    const std::string installation = OwnInstallationId(host_.RimeUserDir());
     if (installation.empty()) return Error("engine");
 
     std::string files;
@@ -1046,7 +1046,7 @@ std::string SyncService::HandleDictPut(const std::string& deviceId, const json::
         totalBytes += data.size();
         files.emplace_back(name, std::move(data));
     }
-    if (!ValidId(installation) || installation == OwnInstallationId()) return Error("bad-request");
+    if (!ValidId(installation) || installation == OwnInstallationId(host_.RimeUserDir())) return Error("bad-request");
     {
         std::lock_guard lock(mutex_);
         for (const auto& d : devices_) {
@@ -1424,14 +1424,14 @@ bool SyncService::TalkTo(const std::string& id, uint64_t run) {
             }
             changed_.notify_all();
         }
-        if (options.ai && ai && toldAi != aiVersion) {
+        if (((options.ai && ai) || (options.dictionary && dictionary)) && toldAi != aiVersion) {
             toldAi = aiVersion;
             json::Value mine;
-            json::Parse(host_.AiSync(json::Obj()), mine);
+            json::Parse(ShareSettings(json::Obj(), options), mine);
             mine.object["op"] = json::Str("ai.sync");
             if (!Ask(*session, json::Dump(mine), answer)) break;
             theirAi = number(answer, "av");
-            host_.AiSync(answer);
+            ShareSettings(answer, options);
             std::lock_guard lock(mutex_);
             if (Device* d = Find(id)) d->account = answer.get("account") && answer.get("account")->asBool(false);
             accountElsewhere_ = std::any_of(devices_.begin(), devices_.end(), [](const Device& o) { return o.account && o.m.Active(); });
@@ -1491,6 +1491,25 @@ bool SyncService::SyncWords(Session& session, const std::string& id) {
     if (mine.compare(0, start.size(), start) != 0) return true;
     mine.replace(0, start.size(), "{\"op\":\"dict.put\",");
     return Ask(session, mine, answer);
+}
+
+// Only what this computer is willing to share, in both directions.
+std::string SyncService::ShareSettings(json::Value remote, const Options& options) {
+    const auto keep = [&](json::Value& v) {
+        if (!options.ai)
+            for (const char* field : {"services", "prefs", "account"}) v.object.erase(field);
+        if (!options.dictionary) v.object.erase("cloud");
+    };
+    keep(remote);
+    json::Value mine;
+    json::Parse(host_.AiSync(remote), mine);
+    keep(mine);
+    return json::Dump(mine);
+}
+
+std::string SyncService::Name() const {
+    std::lock_guard lock(mutex_);
+    return SelfName();
 }
 
 void SyncService::AiChanged() {

@@ -60,4 +60,11 @@ bool Inflate(std::string_view data, size_t size, std::string& out);   // `size`:
 std::string Squeeze(std::string_view text);
 bool Unsqueeze(std::string_view payload, std::string& text);
 
+// The sync password: 19 random letters and digits and one that checks them, so that a slip while
+// copying it to another device shows at once. As it is stored and used for the key: no dashes.
+constexpr size_t kPasswordLength = 20;
+std::string MakePassword(const uint8_t random[kPasswordLength - 1]);
+std::string CleanPassword(std::string_view typed);     // "" if it cannot be one
+std::string ShownPassword(const std::string& clean);   // ABCDE-FGHJK-…
+
 }  // namespace ayime::cloud

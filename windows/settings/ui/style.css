@@ -486,6 +486,19 @@ button:focus-visible, select:focus-visible, input[type="range"]:focus-visible, .
 .ai-edit footer { display: flex; align-items: center; padding: 10px 18px 16px; }
 .ai-edit footer i { flex: 1; }
 
+/* ---------------------------------------------------------------- cloud storage */
+.cloud-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+.cloud-kinds button { border: 0; border-radius: 10px; padding: 7px 14px; font-size: 13px; background: var(--fill); cursor: default; transition: background .15s ease; }
+.cloud-kinds button:hover { background: var(--fill-strong); }
+.cloud-kinds button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.ai-form p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--secondary); }
+.ai-form [hidden] { display: none; }
+.ai-form .link { border: 0; background: none; padding: 0; font-size: inherit; color: var(--accent); cursor: default; }
+.ai-form .link:hover { text-decoration: underline; }
+.cloud-code { font-size: 13px; font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--secondary); user-select: text; white-space: nowrap; }
+#cloud-card .row.problem .detail { color: #FF3B30; }
+:root[data-dark="true"] #cloud-card .row.problem .detail { color: #FF6961; }
+
 .toast {
   position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 20px);
   background: rgba(30, 30, 32, 0.88); color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 13px;

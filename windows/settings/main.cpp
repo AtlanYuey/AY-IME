@@ -100,7 +100,8 @@ std::wstring TakeString(LPWSTR s) {
 }
 
 bool IsAllowedExternalUrl(const std::wstring& url) {
-    // Signing in to ChatGPT happens in the user's own browser.
+    // Signing in to ChatGPT and Google happens in the user's own browser.
+    if (url.rfind(L"https://accounts.google.com/", 0) == 0) return true;
     if (url == kRuntimeUrl || url == L"https://chatgpt.com/settings/usage" || url.rfind(L"https://auth.openai.com/", 0) == 0) return true;
     const size_t n = wcslen(kRepoPrefix);
     return url.rfind(kRepoPrefix, 0) == 0 && (url.size() == n || url[n] == L'/' || url[n] == L'?');
@@ -447,6 +448,34 @@ void SendInit() {
     Post(msg);
 }
 
+void CopyText(const std::wstring& text) {
+    if (!OpenClipboard(g.hwnd)) return;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* p = GlobalLock(memory)) {
+            memcpy(p, text.c_str(), bytes);
+            GlobalUnlock(memory);
+            if (SetClipboardData(CF_UNICODETEXT, memory)) memory = nullptr;
+        }
+        if (memory) GlobalFree(memory);
+    }
+    CloseClipboard();
+}
+
+std::wstring PickFolder() {
+    ComPtr<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return {};
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dialog->SetTitle(L"选择网盘的文件夹");
+    ComPtr<IShellItem> item;
+    PWSTR path = nullptr;
+    if (FAILED(dialog->Show(g.hwnd)) || FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return {};
+    return TakeString(path);
+}
+
 void ImportFonts() {
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return;
@@ -590,6 +619,37 @@ void HandleMessage(const std::wstring& raw) {
             auto* out = new std::string("{\"type\":\"ai\",\"seq\":" + std::to_string(seq) + ",\"result\":" + answer + "}");
             if (!PostMessageW(hwnd, WM_APP_POST, 0, reinterpret_cast<LPARAM>(out))) delete out;
         }).detach();
+    } else if (cmd == "cloud") {
+        static const char* const kOps[] = {"get", "connect", "signin", "signinCancel", "disconnect", "again", "on", "now", "pick"};
+        const std::string op = str("op");
+        if (std::none_of(std::begin(kOps), std::end(kOps), [&](const char* known) { return op == known; })) return;
+        const int seq = msg.get("seq") ? int(msg.get("seq")->asNumber(0)) : 0;
+        const std::string head = "{\"type\":\"cloud\",\"seq\":" + std::to_string(seq) + ",\"result\":";
+        if (op == "pick") {
+            Post(head + "{\"folder\":" + json::Quote(WideToUtf8(PickFolder())) + "}}");
+            return;
+        }
+        json::Value request = json::Obj();
+        request.object["cmd"] = json::Str("cloud." + op);
+        for (const char* field : {"kind", "url", "user", "pass", "folder", "password", "on"})
+            if (msg.get(field)) request.object[field] = *msg.get(field);
+        const HWND hwnd = g.hwnd;
+        std::thread([hwnd, op, head, request = json::Dump(request)] {
+            std::string answer = Control(request);
+            json::Value parsed;
+            if (op == "signin" && json::Parse(answer, parsed)) {
+                const std::wstring url = Utf8ToWide(json::Text(parsed, "url"));
+                if (IsAllowedExternalUrl(url)) {
+                    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                    OpenExternal(url);
+                    if (SUCCEEDED(com)) CoUninitialize();
+                }
+            }
+            auto* out = new std::string(head + answer + "}");
+            if (!PostMessageW(hwnd, WM_APP_POST, 0, reinterpret_cast<LPARAM>(out))) delete out;
+        }).detach();
+    } else if (cmd == "copy") {
+        CopyText(Utf8ToWide(str("text")));
     } else if (cmd == "importFont") {
         ImportFonts();
     } else if (cmd == "removeFont") {

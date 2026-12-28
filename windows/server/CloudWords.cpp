@@ -347,9 +347,9 @@ bool Blocks(In& in, const Huffman& letters, const Huffman& distances, std::strin
         const int length = kLengthBase[s - 257] + in.Bits(kLengthBits[s - 257]);
         const int d = distances.Next(in);
         if (d < 0 || d > 29) return false;
-        const size_t far = size_t(kFarBase[d] + in.Bits(kFarBits[d]));
-        if (in.bad || far > out.size() || out.size() + size_t(length) > limit) return false;
-        for (int i = 0; i < length; ++i) out += out[out.size() - far];
+        const size_t back = size_t(kFarBase[d] + in.Bits(kFarBits[d]));
+        if (in.bad || back > out.size() || out.size() + size_t(length) > limit) return false;
+        for (int i = 0; i < length; ++i) out += out[out.size() - back];
     }
 }
 
@@ -368,7 +368,7 @@ std::string Deflate(std::string_view data) {
         return size_t((v * 2654435761u) >> 17);
     };
     for (size_t i = 0; i < data.size();) {
-        size_t length = 0, far = 0;
+        size_t length = 0, back = 0;
         if (i + 3 <= data.size()) {
             const size_t most = std::min<size_t>(258, data.size() - i);
             int tries = kTries;
@@ -377,7 +377,7 @@ std::string Deflate(std::string_view data) {
                 while (n < most && data[size_t(at) + n] == data[i + n]) ++n;
                 if (n > length) {
                     length = n;
-                    far = i - size_t(at);
+                    back = i - size_t(at);
                     if (n == most) break;
                 }
             }
@@ -387,9 +387,9 @@ std::string Deflate(std::string_view data) {
             const int l = int(std::upper_bound(kLengthBase, kLengthBase + 29, int(length)) - kLengthBase) - 1;
             out.Symbol(257 + l);
             out.Bits(uint32_t(length - size_t(kLengthBase[l])), kLengthBits[l]);
-            const int d = int(std::upper_bound(kFarBase, kFarBase + 30, int(far)) - kFarBase) - 1;
+            const int d = int(std::upper_bound(kFarBase, kFarBase + 30, int(back)) - kFarBase) - 1;
             out.Code(uint32_t(d), 5);
-            out.Bits(uint32_t(far - size_t(kFarBase[d])), kFarBits[d]);
+            out.Bits(uint32_t(back - size_t(kFarBase[d])), kFarBits[d]);
         } else {
             out.Symbol(static_cast<unsigned char>(data[i]));
         }
@@ -431,9 +431,9 @@ bool Inflate(std::string_view data, size_t size, std::string& out) {
             distances = in.Bits(5) + 1;
             const int codes = in.Bits(4) + 4;
             if (in.bad || letters > 286 || distances > 30) return false;
-            unsigned char small[19] = {};
-            for (int i = 0; i < codes; ++i) small[kOrder[i]] = static_cast<unsigned char>(in.Bits(3));
-            const Huffman first(small, 19);
+            unsigned char sizes[19] = {};
+            for (int i = 0; i < codes; ++i) sizes[kOrder[i]] = static_cast<unsigned char>(in.Bits(3));
+            const Huffman first(sizes, 19);
             if (in.bad || !first.Fits()) return false;
             for (int i = 0; i < letters + distances;) {
                 const int s = first.Next(in);
@@ -458,11 +458,11 @@ bool Inflate(std::string_view data, size_t size, std::string& out) {
 }
 
 std::string Squeeze(std::string_view text) {
-    const std::string small = Deflate(text);
-    const bool use = small.size() < text.size();
+    const std::string sizes = Deflate(text);
+    const bool use = sizes.size() < text.size();
     std::string out(1, use ? '\1' : '\0');
     for (int i = 0; i < 4; ++i) out += char(uint32_t(text.size()) >> (8 * i));
-    return out.append(use ? std::string_view(small) : text);
+    return out.append(use ? std::string_view(sizes) : text);
 }
 
 bool Unsqueeze(std::string_view payload, std::string& text) {
@@ -474,6 +474,42 @@ bool Unsqueeze(std::string_view payload, std::string& text) {
     if (payload[0] != 0 || data.size() != size) return false;
     text = std::string(data);
     return true;
+}
+
+namespace {
+constexpr std::string_view kLetters = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";   // no 0 1 I O
+
+char CheckLetter(std::string_view text) {
+    size_t sum = 0;
+    for (size_t i = 0; i < kPasswordLength - 1; ++i) sum += (2 * i + 1) * kLetters.find(text[i]);
+    return kLetters[sum % kLetters.size()];
+}
+}  // namespace
+
+std::string MakePassword(const uint8_t random[kPasswordLength - 1]) {
+    std::string out;
+    for (size_t i = 0; i < kPasswordLength - 1; ++i) out += kLetters[random[i] % kLetters.size()];
+    return out + CheckLetter(out);
+}
+
+std::string CleanPassword(std::string_view typed) {
+    std::string out;
+    for (char c : typed) {
+        if (c == '-' || c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        if (kLetters.find(c) == std::string_view::npos) return {};
+        out += c;
+    }
+    return out.size() == kPasswordLength && out.back() == CheckLetter(out) ? out : std::string();
+}
+
+std::string ShownPassword(const std::string& clean) {
+    std::string out;
+    for (size_t i = 0; i < clean.size(); ++i) {
+        if (i && i % 5 == 0) out += '-';
+        out += clean[i];
+    }
+    return out;
 }
 
 }  // namespace ayime::cloud

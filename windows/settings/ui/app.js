@@ -638,7 +638,7 @@ function showPage(name) {
   $$(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === name));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $(".content").scrollTop = 0;
-  if (name === "sync") { syncCall("status"); scheduleSyncPoll(); }
+  if (name === "sync") { syncCall("status"); scheduleSyncPoll(); renderCloud(); refreshCloud(); }
   if (name === "ai") openAiPage();
   if (name === "appearance") renderPreview();   // needs the page's width
   try { localStorage.setItem("page", name); } catch { /* storage unavailable */ }
@@ -800,6 +800,9 @@ function onMessage(msg) {
     case "sync":
       onSyncMessage(msg);
       break;
+    case "cloud":
+      onCloudMessage(msg);
+      break;
     case "ai":
       onAiMessage(msg);
       break;
@@ -822,6 +825,7 @@ function onMessage(msg) {
 
 setupControls();
 setupSync();
+setupCloud();
 setupAi();
 setupWindow();
 setupChrome();

@@ -80,7 +80,12 @@ if(AYIME_BUILD_SERVER)
     server/Translate.cpp
     server/Ai.cpp
     server/ChatGpt.cpp
+    server/Cloud.cpp
+    server/CloudDrive.cpp
+    server/CloudSeal.cpp
+    server/CloudWords.cpp
     server/Http.cpp
+    server/Loopback.cpp
     server/RimeHost.cpp
     server/Latin.cpp
     server/Builder.cpp
@@ -98,6 +103,11 @@ if(AYIME_BUILD_SERVER)
     server/Grammar.cpp
     server/AYIMEServer.rc)
   target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
+  # Lets the settings window sign in to Google itself. A release gets it from the workflow; without
+  # it the iPhone signs in and shares the account with this computer.
+  if(DEFINED ENV{AYIME_GOOGLE_SECRET} AND NOT "$ENV{AYIME_GOOGLE_SECRET}" STREQUAL "")
+    set_source_files_properties(server/CloudDrive.cpp PROPERTIES COMPILE_DEFINITIONS "AYIME_GOOGLE_SECRET=\"$ENV{AYIME_GOOGLE_SECRET}\"")
+  endif()
   target_link_libraries(AYIMEServer PRIVATE "${RIME_LIBRARY}"
     d3d11 dxgi d2d1 dwrite dcomp dxguid shcore winhttp bcrypt crypt32 ws2_32 iphlpapi dnsapi
     shell32 ole32 oleaut32 advapi32 user32 gdi32 dbghelp dwmapi windowsapp CoreMessaging)
@@ -113,7 +123,8 @@ if(AYIME_BUILD_SERVER)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
   add_executable(AYIMELatinTest tests/LatinTest.cpp server/Latin.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)
-  add_executable(AYIMECloudTest tests/CloudTest.cpp server/CloudWords.cpp server/Json.cpp)
+  add_executable(AYIMECloudTest tests/CloudTest.cpp server/CloudSeal.cpp server/CloudWords.cpp server/Crypto.cpp server/Json.cpp)
+  target_link_libraries(AYIMECloudTest PRIVATE bcrypt crypt32)
 endif()
 
 # ---------------------------------------------------------------- settings app

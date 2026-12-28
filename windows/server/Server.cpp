@@ -17,6 +17,7 @@
 #include "../common/Pipe.h"
 #include "../common/Utf.h"
 #include "Json.h"
+#include "Http.h"
 #include "Log.h"
 #include "resource.h"
 
@@ -227,6 +228,10 @@ int Server::Run() {
         return sync_ ? sync_->TranslateElsewhere(text, target) : std::string();
     };
     sync_ = std::make_unique<SyncService>(static_cast<SyncHost&>(*this));
+    cloud_ = std::make_unique<Cloud>(static_cast<SyncHost&>(*this));
+    cloud_->onAccount = [this] { sync_->AiChanged(); };
+    cloud_->deviceName = [this] { return sync_->Name(); };
+    cloud_->Start();
     ApplySync(settings_);
 
     StartDeploy(kCheck);
@@ -250,6 +255,8 @@ int Server::Run() {
         RemoveClipboardFormatListener(hwnd_);
         clipboardListening_ = false;
     }
+    http::End();
+    cloud_->Shutdown();
     sync_->Shutdown();
 
     if (acceptThread_.joinable()) acceptThread_.join();
@@ -490,7 +497,15 @@ std::string Server::HandleControl(const std::string& text) {
     const std::string cmd = req.get("cmd") ? req.get("cmd")->asString("") : "";
     if (cmd == "ping") return R"({"ok":true})";
     if (cmd.rfind("ai.", 0) == 0) return ai_->HandleControl(cmd, req);
-    if (!sync_) return R"({"ok":false,"error":"starting"})";
+    if (!sync_ || !cloud_) return R"({"ok":false,"error":"starting"})";
+    if (cmd == "cloud.get") return cloud_->State();
+    if (cmd == "cloud.connect") return cloud_->Connect(req);
+    if (cmd == "cloud.signin") return cloud_->SignIn();
+    if (cmd == "cloud.signinCancel") return cloud_->CancelSignIn(), cloud_->State();
+    if (cmd == "cloud.disconnect") return cloud_->Disconnect();
+    if (cmd == "cloud.again") return cloud_->StartAgain();
+    if (cmd == "cloud.on") return cloud_->SwitchOn(req.get("on") && req.get("on")->asBool(false)), cloud_->State();
+    if (cmd == "cloud.now") return cloud_->SyncNow(), cloud_->State();
     if (cmd == "sync.status" || cmd == "sync.pair") {
         LookAtFirewall();
         std::string answer = cmd == "sync.pair" ? sync_->BeginPairing() : sync_->StatusJson();
@@ -653,6 +668,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             if (!ensure()) break;
             if (!c.composing) syncModes();
             lastKeyAt_ = GetTickCount64();
+            if (cloud_) cloud_->KeyPressed();
             const uint32_t mods = req.arg1 & ~proto::key::LockMask;
             const bool isRelease = (req.arg1 & proto::key::ReleaseMask) != 0;
             bool handledLocally = false;
@@ -727,6 +743,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             TypeIntoDraft(c, r, req.arg0, mods);
             Decorate(c, r, r.eaten());   // no text can come with a key the application gets
             MarkSymbol(r);
+            if (cloud_ && !ascii && !r.commit.empty()) cloud_->WordsChanged();
             const bool started = r.composing() && !wasShown;
             if (started) {
                 // Wait for the text service to report where the composition is.
@@ -746,6 +763,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 r.commit.clear();
                 DraftChanged(c);
             }
+            if (cloud_ && !r.commit.empty()) cloud_->WordsChanged();
             Decorate(c, r);
             MarkSymbol(r);
             Publish(c);

@@ -58,6 +58,8 @@ jobs:
 
       - name: Build x64 (text service, server, settings)
         shell: pwsh
+        env:
+          AYIME_GOOGLE_SECRET: ${{ secrets.AYIME_GOOGLE_SECRET }}   # empty unless somebody has set it
         run: |
           cmake -S windows -B build/x64 -A x64 "-DRIME_INCLUDE_DIR=$env:RIME_INCLUDE_DIR" "-DRIME_LIBRARY=$env:RIME_LIBRARY" "-DWEBVIEW2_DIR=$env:WEBVIEW2_DIR"
           cmake --build build/x64 --config Release
@@ -67,6 +69,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Spanish' }
           & build/x64/Release/AYIMEGroupTest.exe
           if ($LASTEXITCODE) { throw 'group of devices' }
+          & build/x64/Release/AYIMECloudTest.exe tools/cloud/cases.txt
+          if ($LASTEXITCODE) { throw 'cloud dictionary' }
 
       - name: Build x86 text service
         shell: pwsh

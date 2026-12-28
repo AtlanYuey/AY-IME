@@ -236,7 +236,9 @@ void Server::UpdateShortcut() {
 
 std::string Server::AiSync(const json::Value& remote) {
     ai_->Merge(remote);
+    if (const json::Value* account = remote.get("cloud")) cloud_->Merge(*account);
     json::Value v = ai_->Export();
+    if (json::Value account = cloud_->Export(); !account.object.empty()) v.object["cloud"] = std::move(account);
     v.object["ok"] = json::Flag(true);
     return json::Dump(v);
 }

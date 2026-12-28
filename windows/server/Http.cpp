@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <mutex>
+#include <set>
 
 #include "../common/Utf.h"
 
@@ -145,6 +146,37 @@ std::string Unescape(const std::string& text) {
     return out;
 }
 
+namespace {
+// Requests under way, so that the end of the program need not wait for a slow server.
+std::mutex openMutex;
+std::set<HINTERNET> openRequests;
+bool ended = false;
+
+struct Listed {
+    explicit Listed(HINTERNET h) : h_(h) {
+        std::lock_guard lock(openMutex);
+        if (!ended && h_) openRequests.insert(h_);
+        else if (h_) WinHttpCloseHandle(h_), h_ = nullptr;
+    }
+    ~Listed() {
+        std::lock_guard lock(openMutex);
+        if (h_ && openRequests.erase(h_)) WinHttpCloseHandle(h_);
+    }
+    Listed(const Listed&) = delete;
+    operator HINTERNET() const { return h_; }
+
+private:
+    HINTERNET h_;
+};
+}  // namespace
+
+void End() {
+    std::lock_guard lock(openMutex);
+    ended = true;
+    for (HINTERNET h : openRequests) WinHttpCloseHandle(h);
+    openRequests.clear();
+}
+
 Response Send(const Request& request) {
     Response r;
     Url url;
@@ -161,7 +193,7 @@ Response Send(const Request& request) {
         return r;
     }
     Handle connect{WinHttpConnect(Session(), Utf8ToWide(url.host).c_str(), url.port, 0)};
-    Handle h{connect ? WinHttpOpenRequest(connect, Utf8ToWide(request.method).c_str(), Utf8ToWide(url.path).c_str(),
+    Listed h{connect ? WinHttpOpenRequest(connect, Utf8ToWide(request.method).c_str(), Utf8ToWide(url.path).c_str(),
                                           nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                           url.secure ? WINHTTP_FLAG_SECURE : 0)
                      : nullptr};

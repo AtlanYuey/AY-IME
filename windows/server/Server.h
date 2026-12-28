@@ -17,6 +17,7 @@
 #include "Ai.h"
 #include "CandidateWindow.h"
 #include "Firewall.h"
+#include "Cloud.h"
 #include "Grammar.h"
 #include "Hotwords.h"
 #include "Latin.h"
@@ -206,6 +207,7 @@ private:
     bool menuDrawn_ = false;   // UI thread
 
     std::unique_ptr<Ai> ai_;
+    std::unique_ptr<Cloud> cloud_;
     std::unique_ptr<SyncService> sync_;
     bool clipboardListening_ = false;
     std::wstring remoteClip_;        // text a device just put on the clipboard

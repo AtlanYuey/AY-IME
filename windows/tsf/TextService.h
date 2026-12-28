@@ -71,6 +71,7 @@ public:
     void ToggleTraditional();
     void ToggleTranslate();
     void OpenSettings();
+    bool ShowMenu(POINT at);   // by the server; false when it is an older one or not running
 
     // Edit-session bodies
     void ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::Response& r);

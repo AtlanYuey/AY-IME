@@ -78,6 +78,8 @@ public:
     std::string BeginPairing();
     std::string CancelPairing();
     std::string RemoveDevice(const std::string& id);
+    // Any device can be renamed here, this computer too. An empty name: its own one again.
+    std::string RenameDevice(const std::string& id, const std::string& name);
 
 private:
     struct Device {
@@ -122,6 +124,8 @@ private:
     Device* Find(const std::string& id);
     crypto::Bytes MemberKey(const group::Member& m) const;   // shared with any device whose public key we know
     void RefreshSelf();
+    std::string SelfName() const { return self_.given.empty() ? pcName_ : self_.given; }
+    std::map<std::string, std::string> Labels() const;       // the names to show, this computer included
     std::string MembersJson();                               // "[…]", this computer included
     void Hear(const json::Value& members, const std::string& sender);
     void Forget(Device& d);                                  // drops its keys and connections

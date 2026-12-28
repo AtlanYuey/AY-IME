@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "../common/Accent.h"
 #include "../common/Utf.h"
 #include "Log.h"
 
@@ -18,43 +17,6 @@ constexpr wchar_t kClassName[] = L"AYIME.Candidates";
 constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kTipTimer = 2;
 constexpr ULONGLONG kAnimMs = 110;
-constexpr wchar_t kDefaultFamily[] = L"AtlanYuey Sans SC Variable";    // fontFamily "system"
-constexpr wchar_t kRoundedFamily[] = L"AtlanYuey Sans R SC Variable";  // fontFamily "rounded"
-constexpr wchar_t kWindowsFamily[] = L"Microsoft YaHei UI";            // fontFamily "os", and the fallback
-
-D2D1_COLOR_F Rgba(float r, float g, float b, float a = 1) { return D2D1::ColorF(r, g, b, a); }
-
-D2D1_COLOR_F FromColorRef(COLORREF c, float a = 1.f) {
-    return Rgba(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, a);
-}
-
-D2D1_COLOR_F FromHex(const std::string& hex, bool& ok) {
-    ok = false;
-    std::string s = hex;
-    if (!s.empty() && s[0] == '#') s.erase(0, 1);
-    if (s.size() != 6) return {};
-    unsigned v = 0;
-    for (char c : s) {
-        v <<= 4;
-        if (c >= '0' && c <= '9') v |= unsigned(c - '0');
-        else if (c >= 'a' && c <= 'f') v |= unsigned(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') v |= unsigned(c - 'A' + 10);
-        else return {};
-    }
-    ok = true;
-    return Rgba(((v >> 16) & 255) / 255.f, ((v >> 8) & 255) / 255.f, (v & 255) / 255.f);
-}
-
-float RelativeLuminance(const D2D1_COLOR_F& c) {
-    auto lin = [](float v) { return v <= 0.03928f ? (v / 12.92f) : std::pow((v + 0.055f) / 1.055f, 2.4f); };
-    return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
-}
-
-DWORD ReadDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD fallback) {
-    DWORD value = 0, size = sizeof(value);
-    if (RegGetValueW(root, path, name, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS) return value;
-    return fallback;
-}
 
 D2D1_RECT_F Lerp(const D2D1_RECT_F& a, const D2D1_RECT_F& b, float t) {
     return D2D1::RectF(a.left + (b.left - a.left) * t, a.top + (b.top - a.top) * t,
@@ -68,8 +30,6 @@ D2D1_RECT_F Offset(const D2D1_RECT_F& r, float dx, float dy) {
 bool Contains(const D2D1_RECT_F& r, float x, float y) {
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 }
-
-float Snap(float v, float scale) { return std::round(v * scale) / scale; }
 
 // Strips control newlines/tabs so multi-line candidates cannot shatter single-line layout.
 std::wstring SanitizeSingleLine(const std::wstring& s) {
@@ -110,16 +70,11 @@ bool CandidateWindow::Create(HINSTANCE instance, const fs::path& fontsDir, const
     hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
                             kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, this);
     if (!hwnd_) return false;
-    backdrop_ = Backdrop::Create(hwnd_);
+    const bool ok = Prepare();
     log::Write(!backdrop_             ? "candidate window: no backdrop"
                : Backdrop::Enabled() ? "candidate window: frosted backdrop on"
                                      : "candidate window: frosted backdrop off (effects are disabled)");
-    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
-                                   reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf()))))
-        return false;
-    LoadFonts();
-    ReadSystemColors();
-    return CreateDevice();
+    return ok;
 }
 
 void CandidateWindow::Destroy() {
@@ -129,193 +84,12 @@ void CandidateWindow::Destroy() {
     hwnd_ = nullptr;
 }
 
-bool CandidateWindow::CreateDevice() {
-    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
-                                   D3D11_SDK_VERSION, &d3d_, nullptr, nullptr);
-    if (FAILED(hr))
-        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
-                               &d3d_, nullptr, nullptr);
-    if (FAILED(hr)) return false;
-    if (FAILED(d3d_.As(&dxgiDevice_))) return false;
-    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&dxgiFactory_)))) return false;
-
-    D2D1_FACTORY_OPTIONS options{};
-    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options,
-                                 reinterpret_cast<void**>(d2dFactory_.GetAddressOf()))))
-        return false;
-    if (FAILED(d2dFactory_->CreateDevice(dxgiDevice_.Get(), &d2dDevice_))) return false;
-    if (FAILED(d2dDevice_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc_))) return false;
-    dc_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-
-    if (!backdrop_) {
-        if (FAILED(DCompositionCreateDevice(dxgiDevice_.Get(), IID_PPV_ARGS(&dcomp_)))) return false;
-        if (FAILED(dcomp_->CreateTargetForHwnd(hwnd_, TRUE, &target_))) return false;
-        if (FAILED(dcomp_->CreateVisual(&visual_))) return false;
-        target_->SetRoot(visual_.Get());
-    }
-    swapChain_.Reset();
-    swapWidth_ = swapHeight_ = 0;
-    return true;
-}
-
-void CandidateWindow::ReleaseDevice() {
-    if (dc_) dc_->SetTarget(nullptr);
-    if (backdrop_) backdrop_->SetSwapChain(nullptr);
-    visual_.Reset();
-    target_.Reset();
-    dcomp_.Reset();
-    swapChain_.Reset();
-    dc_.Reset();
-    d2dDevice_.Reset();
-    d2dFactory_.Reset();
-    dxgiFactory_.Reset();
-    dxgiDevice_.Reset();
-    d3d_.Reset();
-    swapWidth_ = swapHeight_ = 0;
-}
-
-bool CandidateWindow::EnsureSwapChain(UINT width, UINT height) {
-    if (!d3d_ && !CreateDevice()) return false;
-    if (width == 0 || height == 0) return false;
-    if (swapChain_ && width == swapWidth_ && height == swapHeight_) return true;
-    dc_->SetTarget(nullptr);
-    if (!swapChain_) {
-        DXGI_SWAP_CHAIN_DESC1 d{};
-        d.Width = width;
-        d.Height = height;
-        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        d.SampleDesc.Count = 1;
-        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        d.BufferCount = 2;
-        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-        if (FAILED(dxgiFactory_->CreateSwapChainForComposition(d3d_.Get(), &d, nullptr, &swapChain_))) return false;
-        if (backdrop_) backdrop_->SetSwapChain(swapChain_.Get());
-        else visual_->SetContent(swapChain_.Get());
-    } else if (FAILED(swapChain_->ResizeBuffers(2, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0))) {
-        return false;
-    }
-    swapWidth_ = width;
-    swapHeight_ = height;
-    return true;
-}
-
-void CandidateWindow::LoadFonts() {
-    fonts_.Reset();
-    variableFonts_.Reset();
-    Microsoft::WRL::ComPtr<IDWriteFontSetBuilder1> builder;
-    if (!dwrite_ || FAILED(dwrite_->CreateFontSetBuilder(&builder))) return;
-    bool any = false;
-    for (const auto& dir : {fontsDir_, userFontsDir_}) {
-        std::error_code ec;
-        if (dir.empty() || !fs::is_directory(dir, ec)) continue;
-        for (const auto& entry : fs::directory_iterator(dir, ec)) {
-            auto ext = entry.path().extension().wstring();
-            std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-            if (ext != L".ttf" && ext != L".otf" && ext != L".ttc" && ext != L".otc") continue;
-            Microsoft::WRL::ComPtr<IDWriteFontFile> file;
-            if (SUCCEEDED(dwrite_->CreateFontFileReference(entry.path().c_str(), nullptr, &file)) &&
-                SUCCEEDED(builder->AddFontFile(file.Get())))
-                any = true;
-        }
-    }
-    if (!any) return;
-    Microsoft::WRL::ComPtr<IDWriteFontSet> set;
-    if (FAILED(builder->CreateFontSet(&set))) return;
-    dwrite_->CreateFontCollectionFromFontSet(set.Get(), &fonts_);
-    // Families by their typographic name: the only model that takes any weight of a variable font.
-    Microsoft::WRL::ComPtr<IDWriteFactory6> factory6;
-    if (SUCCEEDED(dwrite_.As(&factory6)))
-        factory6->CreateFontCollectionFromFontSet(set.Get(), DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC,
-                                                  variableFonts_.GetAddressOf());
-}
-
-// A format at exactly `weight` when the family is a bundled or imported variable font.
-Microsoft::WRL::ComPtr<IDWriteTextFormat> CandidateWindow::MakeVariableFormat(const std::wstring& family, float size,
-                                                                              int weight) {
-    Microsoft::WRL::ComPtr<IDWriteFactory6> factory6;
-    UINT32 index = 0;
-    BOOL exists = FALSE;
-    if (!variableFonts_ || FAILED(dwrite_.As(&factory6)) ||
-        FAILED(variableFonts_->FindFamilyName(family.c_str(), &index, &exists)) || !exists)
-        return nullptr;
-    Microsoft::WRL::ComPtr<IDWriteFontFamily2> fontFamily;
-    Microsoft::WRL::ComPtr<IDWriteFontSet1> faces;
-    if (FAILED(variableFonts_->GetFontFamily(index, fontFamily.GetAddressOf())) || FAILED(fontFamily->GetFontSet(faces.GetAddressOf())))
-        return nullptr;
-    DWRITE_FONT_AXIS_RANGE ranges[16];
-    UINT32 count = 0;
-    if (FAILED(faces->GetFontAxisRanges(ranges, UINT32(std::size(ranges)), &count))) return nullptr;
-    const auto* wght = std::find_if(ranges, ranges + count, [](const DWRITE_FONT_AXIS_RANGE& r) {
-        return r.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && r.minValue < r.maxValue;
-    });
-    if (wght == ranges + count) return nullptr;
-    const DWRITE_FONT_AXIS_VALUE value{DWRITE_FONT_AXIS_TAG_WEIGHT,
-                                       std::clamp(float(weight), wght->minValue, wght->maxValue)};
-    Microsoft::WRL::ComPtr<IDWriteTextFormat3> format;
-    if (FAILED(factory6->CreateTextFormat(family.c_str(), variableFonts_.Get(), &value, 1, size, L"zh-CN", &format)))
-        return nullptr;
-    return format;
-}
-
 void CandidateWindow::ReloadFonts() {
     LoadFonts();
     if (hwnd_ && IsWindowVisible(hwnd_)) {
         Layout();
         Place(caret_);
     }
-}
-
-void CandidateWindow::ReadSystemColors() {
-    HIGHCONTRASTW hc{sizeof(hc)};
-    highContrast_ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
-    if (highContrast_) {
-        translucent_ = false;
-        background_ = FromColorRef(GetSysColor(COLOR_WINDOW));
-        text_ = FromColorRef(GetSysColor(COLOR_WINDOWTEXT));
-        secondary_ = FromColorRef(GetSysColor(COLOR_GRAYTEXT));
-        border_ = text_;
-        accent_ = FromColorRef(GetSysColor(COLOR_HIGHLIGHT));
-        selectedText_ = FromColorRef(GetSysColor(COLOR_HIGHLIGHTTEXT));
-        dark_ = RelativeLuminance(background_) < 0.35f;
-        return;
-    }
-
-    if (settings_.theme == "dark") dark_ = true;
-    else if (settings_.theme == "light") dark_ = false;
-    else
-        dark_ = ReadDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                          L"AppsUseLightTheme", 1) == 0;
-
-    bool ok = false;
-    accent_ = FromHex(settings_.accent, ok);
-    if (!ok) {
-        // The Windows accent colour (Windows blue by default); a lighter shade on dark.
-        const AccentPalette palette = ReadAccentPalette();
-        const uint32_t c = dark_ ? palette.light1 : palette.base;
-        accent_ = Rgba(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f);
-    }
-    // Over the frosted backdrop the card is a neutral tint; windows.transparency says how thin.
-    const float clear = float(settings_.transparency) / 100.f;
-    translucent_ = backdrop_ && Backdrop::Enabled();
-    if (dark_) {
-        // Neutral graphite, no tint.
-        background_ = Rgba(0.10f, 0.105f, 0.115f, translucent_ ? 1.0f - 0.85f * clear : 1.0f);
-        border_ = Rgba(1, 1, 1, 0.13f);
-        text_ = Rgba(0.96f, 0.96f, 0.97f);
-        // The thinner the tint, the closer the small print moves to the text colour.
-        const float lift = translucent_ ? 0.18f * clear : 0.f;
-        secondary_ = Rgba(0.63f + lift, 0.63f + lift, 0.67f + lift);
-    } else {
-        background_ = Rgba(0.985f, 0.985f, 0.99f, translucent_ ? 1.0f - 0.75f * clear : 1.0f);
-        border_ = Rgba(0, 0, 0, 0.10f);
-        text_ = Rgba(0.11f, 0.11f, 0.12f);
-        const float lift = translucent_ ? 0.24f * clear : 0.f;
-        secondary_ = Rgba(0.45f - lift, 0.45f - lift, 0.48f - lift);
-    }
-    // Adaptive foreground for WCAG readability on bright/yellow/cyan accent colors.
-    selectedText_ = RelativeLuminance(accent_) > 0.40f ? Rgba(0.07f, 0.07f, 0.08f) : Rgba(1, 1, 1);
 }
 
 void CandidateWindow::ApplySettings(const Settings& settings) {
@@ -328,31 +102,6 @@ void CandidateWindow::ApplySettings(const Settings& settings) {
             pill_ = pillTo_ = items_[size_t(state_.highlighted)].rect;
         Place(caret_);
     }
-}
-
-Microsoft::WRL::ComPtr<IDWriteTextFormat> CandidateWindow::MakeFormat(float size, int weight) {
-    const std::string& choice = settings_.fontFamily;
-    const bool bundled = choice == "system" || choice == "rounded";
-    std::wstring family = choice == "system"    ? kDefaultFamily
-                          : choice == "rounded" ? kRoundedFamily
-                          : choice == "os"      ? kWindowsFamily
-                                                : Utf8ToWide(choice);
-    if (auto variable = MakeVariableFormat(family, size, weight)) {
-        variable->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        return variable;
-    }
-    IDWriteFontCollection* collection = nullptr;
-    if (fonts_) {
-        UINT32 index = 0;
-        BOOL exists = FALSE;
-        if (SUCCEEDED(fonts_->FindFamilyName(family.c_str(), &index, &exists)) && exists) collection = fonts_.Get();
-    }
-    if (!collection && bundled) family = kWindowsFamily;
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
-    dwrite_->CreateTextFormat(family.c_str(), collection, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL,
-                              DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", &format);
-    if (format) format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    return format;
 }
 
 void CandidateWindow::Layout() {
@@ -737,61 +486,14 @@ void CandidateWindow::Hide() {
     if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
 }
 
-void CandidateWindow::Render(bool allowRetry) {
-    if (!swapChain_ || !dc_) return;
-    const float s = Scale();
-    Microsoft::WRL::ComPtr<IDXGISurface> surface;
-    if (FAILED(swapChain_->GetBuffer(0, IID_PPV_ARGS(&surface)))) return;
-    D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
-        D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), float(dpi_), float(dpi_));
-    Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
-    if (FAILED(dc_->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap))) return;
-    dc_->SetDpi(float(dpi_), float(dpi_));
+void CandidateWindow::Render() {
+    Paint(card_, cardRadius_, [&](ID2D1SolidColorBrush* brush, float ox, float oy) { DrawContent(brush, ox, oy); });
+}
 
+void CandidateWindow::DrawContent(ID2D1SolidColorBrush* brush, float ox, float oy) {
+    const float s = Scale();
     const float radius = cardRadius_;
     const float pillRadius = pillRadius_;
-    const float ox = Snap(margin_, s), oy = Snap(margin_, s);
-    const D2D1_ROUNDED_RECT card =
-        D2D1::RoundedRect(D2D1::RectF(ox, oy, ox + card_.width, oy + card_.height), radius, radius);
-    const float halfPx = 0.5f / s;
-    const D2D1_ROUNDED_RECT borderRect =
-        D2D1::RoundedRect(D2D1::RectF(ox + halfPx, oy + halfPx, ox + card_.width - halfPx, oy + card_.height - halfPx),
-                          std::max(0.f, radius - halfPx), std::max(0.f, radius - halfPx));
-
-    // Shape for the shadow, recorded into a command list.
-    Microsoft::WRL::ComPtr<ID2D1CommandList> shape;
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-    if (!highContrast_ && SUCCEEDED(dc_->CreateCommandList(&shape))) {
-        dc_->SetTarget(shape.Get());
-        dc_->BeginDraw();
-        dc_->CreateSolidColorBrush(Rgba(0, 0, 0, 1), &brush);
-        dc_->FillRoundedRectangle(card, brush.Get());
-        dc_->EndDraw();
-        shape->Close();
-    }
-
-    dc_->SetTarget(bitmap.Get());
-    dc_->BeginDraw();
-    dc_->Clear(Rgba(0, 0, 0, 0));
-    if (!brush) dc_->CreateSolidColorBrush(Rgba(0, 0, 0, 1), &brush);
-
-    Microsoft::WRL::ComPtr<ID2D1Effect> shadow;
-    if (shape && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1Shadow, &shadow))) {
-        shadow->SetInput(0, shape.Get());
-        shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, 6.0f);
-        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, dark_ ? 0.45f : 0.18f));
-        dc_->DrawImage(shadow.Get(), D2D1::Point2F(0, 3));
-    }
-
-    // Replace (not blend) the card pixels: the shadow must not darken the glass.
-    brush->SetColor(background_);
-    dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
-    dc_->FillRoundedRectangle(card, brush.Get());
-    dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
-    brush->SetColor(border_);
-    dc_->DrawRoundedRectangle(borderRect, brush.Get(), (highContrast_ ? 2.0f : 1.0f) / s);
-
     if (modeTip_) {
         if (!items_.empty() && items_[0].text) {
             if (!tipMuted_ && !highContrast_) {
@@ -799,17 +501,17 @@ void CandidateWindow::Render(bool allowRetry) {
                 brush->SetColor(Rgba(accent_.r, accent_.g, accent_.b, dark_ ? 0.24f : 0.14f));
                 const D2D1_RECT_F badge = D2D1::RectF(ox + inset, oy + inset, ox + card_.width - inset, oy + card_.height - inset);
                 dc_->FillRoundedRectangle(D2D1::RoundedRect(badge, std::max(4.f, radius - inset), std::max(4.f, radius - inset)),
-                                          brush.Get());
+                                          brush);
             }
             brush->SetColor(tipMuted_ ? secondary_ : (highContrast_ ? text_ : accent_));
             dc_->DrawTextLayout(D2D1::Point2F(ox + items_[0].textAt.x, oy + items_[0].textAt.y), items_[0].text.Get(),
-                                brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                                brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
     } else if (cardText_) {
         auto draw = [&](const D2D1_POINT_2F& at, IDWriteTextLayout* layout, const D2D1_COLOR_F& color) {
             if (!layout) return;
             brush->SetColor(color);
-            dc_->DrawTextLayout(D2D1::Point2F(ox + at.x, oy + at.y), layout, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            dc_->DrawTextLayout(D2D1::Point2F(ox + at.x, oy + at.y), layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         };
         draw(cardTextAt_, cardText_.Get(), state_.card.state == TranslationCard::State::Ready ? text_ : secondary_);
         draw(cardTitleAt_, cardTitle_.Get(), highContrast_ ? text_ : accent_);
@@ -817,7 +519,7 @@ void CandidateWindow::Render(bool allowRetry) {
     } else {
         if (preedit_) {
             brush->SetColor(secondary_);
-            dc_->DrawTextLayout(D2D1::Point2F(ox + preeditAt_.x, oy + preeditAt_.y), preedit_.Get(), brush.Get(),
+            dc_->DrawTextLayout(D2D1::Point2F(ox + preeditAt_.x, oy + preeditAt_.y), preedit_.Get(), brush,
                                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             // Subtle caret bar inside the preedit row so Left/Right editing is visible.
             float cx = 0, cy = 0;
@@ -827,23 +529,23 @@ void CandidateWindow::Render(bool allowRetry) {
                 const float x0 = Snap(ox + preeditAt_.x + cx, s);
                 const float y0 = Snap(oy + preeditAt_.y + hm.top + 1.5f, s);
                 const float y1 = Snap(oy + preeditAt_.y + hm.top + hm.height - 1.5f, s);
-                dc_->FillRectangle(D2D1::RectF(x0, y0, x0 + std::max(1.5f, 1.5f / s), std::max(y0 + 2.f, y1)), brush.Get());
+                dc_->FillRectangle(D2D1::RectF(x0, y0, x0 + std::max(1.5f, 1.5f / s), std::max(y0 + 2.f, y1)), brush);
             }
             if (preeditDividerY_ >= 0.f) {
                 brush->SetColor(Rgba(text_.r, text_.g, text_.b, dark_ ? 0.08f : 0.07f));
                 const float dy = oy + preeditDividerY_;
-                dc_->DrawLine(D2D1::Point2F(ox + 8.f, dy), D2D1::Point2F(ox + card_.width - 8.f, dy), brush.Get(), 1.0f / s);
+                dc_->DrawLine(D2D1::Point2F(ox + 8.f, dy), D2D1::Point2F(ox + card_.width - 8.f, dy), brush, 1.0f / s);
             }
         }
         const int hi = state_.highlighted;
         if (hover_ >= 0 && hover_ != hi && hover_ < int(items_.size())) {
             brush->SetColor(Rgba(text_.r, text_.g, text_.b, 0.07f));
             dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(items_[size_t(hover_)].rect, ox, oy), pillRadius, pillRadius),
-                                      brush.Get());
+                                      brush);
         }
         if (hi >= 0 && hi < int(items_.size())) {
             brush->SetColor(accent_);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(pill_, ox, oy), pillRadius, pillRadius), brush.Get());
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(Offset(pill_, ox, oy), pillRadius, pillRadius), brush);
         }
         const D2D1_COLOR_F selLabel = Rgba(selectedText_.r, selectedText_.g, selectedText_.b, 0.80f);
         const D2D1_COLOR_F selComment = Rgba(selectedText_.r, selectedText_.g, selectedText_.b, 0.75f);
@@ -857,17 +559,17 @@ void CandidateWindow::Render(bool allowRetry) {
             const bool selected = int(i) == hi && (oxOverlap * oyOverlap) / area > 0.5f;
             if (item.label) {
                 brush->SetColor(selected ? selLabel : secondary_);
-                dc_->DrawTextLayout(D2D1::Point2F(ox + item.labelAt.x, oy + item.labelAt.y), item.label.Get(), brush.Get());
+                dc_->DrawTextLayout(D2D1::Point2F(ox + item.labelAt.x, oy + item.labelAt.y), item.label.Get(), brush);
             }
             if (item.text) {
                 brush->SetColor(selected ? selectedText_ : text_);
-                dc_->DrawTextLayout(D2D1::Point2F(ox + item.textAt.x, oy + item.textAt.y), item.text.Get(), brush.Get(),
+                dc_->DrawTextLayout(D2D1::Point2F(ox + item.textAt.x, oy + item.textAt.y), item.text.Get(), brush,
                                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             }
             if (item.comment) {
                 brush->SetColor(selected ? selComment : secondary_);
                 dc_->DrawTextLayout(D2D1::Point2F(ox + item.commentAt.x, oy + item.commentAt.y), item.comment.Get(),
-                                    brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                                    brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             }
         }
         if (hasPager_) {
@@ -875,18 +577,18 @@ void CandidateWindow::Render(bool allowRetry) {
             if (pagerDividerX_ >= 0.f) {
                 const float dx = ox + pagerDividerX_;
                 dc_->DrawLine(D2D1::Point2F(dx, oy + prevRect_.top + 5.f),
-                              D2D1::Point2F(dx, oy + prevRect_.bottom - 5.f), brush.Get(), 1.0f / s);
+                              D2D1::Point2F(dx, oy + prevRect_.bottom - 5.f), brush, 1.0f / s);
             }
             if (pagerDividerY_ >= 0.f) {
                 const float dy = oy + pagerDividerY_;
-                dc_->DrawLine(D2D1::Point2F(ox + 8.f, dy), D2D1::Point2F(ox + card_.width - 8.f, dy), brush.Get(), 1.0f / s);
+                dc_->DrawLine(D2D1::Point2F(ox + 8.f, dy), D2D1::Point2F(ox + card_.width - 8.f, dy), brush, 1.0f / s);
             }
             auto drawChevron = [&](const D2D1_RECT_F& rect, bool isPrev, bool enabled, bool hovered) {
                 const D2D1_RECT_F r = Offset(rect, ox, oy);
                 if (enabled && hovered) {
                     brush->SetColor(Rgba(text_.r, text_.g, text_.b, 0.08f));
                     dc_->FillRoundedRectangle(D2D1::RoundedRect(r, std::min(pillRadius, 6.f), std::min(pillRadius, 6.f)),
-                                              brush.Get());
+                                              brush);
                 }
                 const float cx = (r.left + r.right) * 0.5f;
                 const float cy = (r.top + r.bottom) * 0.5f;
@@ -894,39 +596,17 @@ void CandidateWindow::Render(bool allowRetry) {
                 const float stroke = std::max(1.25f, 1.25f / s);
                 brush->SetColor(enabled ? secondary_ : Rgba(secondary_.r, secondary_.g, secondary_.b, 0.28f));
                 if (isPrev) {
-                    dc_->DrawLine(D2D1::Point2F(cx + d * 0.5f, cy - d), D2D1::Point2F(cx - d * 0.5f, cy), brush.Get(), stroke);
-                    dc_->DrawLine(D2D1::Point2F(cx - d * 0.5f, cy), D2D1::Point2F(cx + d * 0.5f, cy + d), brush.Get(), stroke);
+                    dc_->DrawLine(D2D1::Point2F(cx + d * 0.5f, cy - d), D2D1::Point2F(cx - d * 0.5f, cy), brush, stroke);
+                    dc_->DrawLine(D2D1::Point2F(cx - d * 0.5f, cy), D2D1::Point2F(cx + d * 0.5f, cy + d), brush, stroke);
                 } else {
-                    dc_->DrawLine(D2D1::Point2F(cx - d * 0.5f, cy - d), D2D1::Point2F(cx + d * 0.5f, cy), brush.Get(), stroke);
-                    dc_->DrawLine(D2D1::Point2F(cx + d * 0.5f, cy), D2D1::Point2F(cx - d * 0.5f, cy + d), brush.Get(), stroke);
+                    dc_->DrawLine(D2D1::Point2F(cx - d * 0.5f, cy - d), D2D1::Point2F(cx + d * 0.5f, cy), brush, stroke);
+                    dc_->DrawLine(D2D1::Point2F(cx + d * 0.5f, cy), D2D1::Point2F(cx - d * 0.5f, cy + d), brush, stroke);
                 }
             };
             drawChevron(prevRect_, true, state_.pageNo > 0, hover_ == kHitPrev);
             drawChevron(nextRect_, false, !state_.lastPage, hover_ == kHitNext);
         }
     }
-
-    HRESULT hr = dc_->EndDraw();
-    dc_->SetTarget(nullptr);
-    bitmap.Reset();
-    surface.Reset();
-    if (hr == HRESULT(D2DERR_RECREATE_TARGET)) {
-        const UINT oldW = swapWidth_, oldH = swapHeight_;
-        ReleaseDevice();
-        if (allowRetry && CreateDevice() && oldW && oldH && EnsureSwapChain(oldW, oldH)) Render(false);
-        return;
-    }
-    if (backdrop_) {
-        backdrop_->Update(ox * s, oy * s, card_.width * s, card_.height * s, radius * s, translucent_);
-    }
-    hr = swapChain_->Present(0, 0);
-    if (hr == HRESULT(DXGI_ERROR_DEVICE_REMOVED) || hr == HRESULT(DXGI_ERROR_DEVICE_RESET)) {
-        const UINT oldW = swapWidth_, oldH = swapHeight_;
-        ReleaseDevice();
-        if (allowRetry && CreateDevice() && oldW && oldH && EnsureSwapChain(oldW, oldH)) Render(false);
-        return;
-    }
-    if (dcomp_) dcomp_->Commit();
 }
 
 bool CandidateWindow::InCard(POINT client) const {

@@ -83,7 +83,9 @@ if(AYIME_BUILD_SERVER)
     server/Http.cpp
     server/RimeHost.cpp
     server/Builder.cpp
+    server/Panel.cpp
     server/CandidateWindow.cpp
+    server/MenuWindow.cpp
     server/Settings.cpp
     server/Hotwords.cpp
     server/Json.cpp

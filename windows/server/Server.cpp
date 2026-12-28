@@ -6,6 +6,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -208,6 +209,9 @@ int Server::Run() {
     candidates_.ApplySettings(settings_);
     candidates_.onSelect = [this](int i) { SelectByMouse(i); };
     candidates_.onPage = [this](bool backward) { PageByMouse(backward); };
+    menuDrawn_ = menu_.Create(instance_, installDir_ / L"fonts", Settings::Directory() / L"Fonts");
+    menu_.ApplySettings(settings_);
+    menu_.onCommand = [this](int command) { PostMessageW(hwnd_, WM_COMMAND, WPARAM(command), 0); };
     UpdateTrayIcon();
 
     ai_ = std::make_unique<Ai>(installDir_ / L"settings" / L"ai" / L"catalog.json");
@@ -260,6 +264,7 @@ int Server::Run() {
     nid.uID = kTrayId;
     Shell_NotifyIconW(NIM_DELETE, &nid);
     candidates_.Destroy();
+    menu_.Destroy();
     {
         std::lock_guard lock(mutex_);
         ready_ = false;
@@ -491,6 +496,7 @@ std::string Server::HandleControl(const std::string& text) {
         return answer + ",\"firewall\":\"" + firewall::Name(firewall_) + "\"}";
     }
     if (cmd == "sync.cancelPair") return sync_->CancelPairing();
+    if (cmd == "sync.rename") return sync_->RenameDevice(json::Text(req, "id"), json::Text(req, "name"));
     if (cmd == "sync.remove") return sync_->RemoveDevice(req.get("id") ? req.get("id")->asString("") : "");
     return R"({"ok":false,"error":"unknown"})";
 }
@@ -545,6 +551,23 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             const uint32_t mods = req.arg1 & ~proto::key::LockMask;
             const bool isRelease = (req.arg1 & proto::key::ReleaseMask) != 0;
             bool handledLocally = false;
+            // The word that is highlighted, then the character itself.
+            auto typeAfterWord = [&] {
+                std::wstring committed;
+                for (int step = 0; step < 8; ++step) {
+                    r = rime_.ProcessKey(c.session, proto::key::Space, 0);
+                    committed += r.commit;
+                    if (!r.composing() || !r.eaten()) break;
+                }
+                if (r.composing()) {
+                    rime_.Clear(c.session);
+                    r = rime_.Snapshot(c.session);
+                }
+                committed.push_back(static_cast<wchar_t>(req.arg0));
+                r.commit = std::move(committed);
+                r.flags |= proto::kEaten;
+                handledLocally = true;
+            };
 
             // Honour input.spaceSelectsFirst == false: Space commits raw input instead of candidate 1.
             if (!settings_.spaceSelectsFirst && c.composing && req.arg0 == proto::key::Space && mods == 0) {
@@ -561,26 +584,29 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                      (mods & (proto::key::ControlMask | proto::key::AltMask | proto::key::ShiftMask)) == 0) {
                 const std::string raw = rime_.Input(c.session);
                 const bool specialMode = !raw.empty() && (raw[0] == '/' || raw[0] == 'V' || raw[0] == 'R');
-                if (!specialMode) {
-                    std::wstring committed;
-                    for (int step = 0; step < 8; ++step) {
-                        proto::Response stepResp = rime_.ProcessKey(c.session, proto::key::Space, 0);
-                        committed += stepResp.commit;
-                        r = stepResp;
-                        if (!stepResp.composing() || !stepResp.eaten()) break;
-                    }
-                    if (r.composing()) {
-                        rime_.Clear(c.session);
-                        r = rime_.Snapshot(c.session);
-                    }
-                    committed.push_back(static_cast<wchar_t>(req.arg0));
-                    r.commit = std::move(committed);
-                    r.flags |= proto::kEaten;
+                if (!specialMode) typeAfterWord();
+            }
+            // Caps Lock is not for the engine: it would switch 中/英 with it, and the wrong way round,
+            // since Windows reports the lock as it is after the key and not as it was before. That left
+            // everybody in English who had typed capitals. Here the lock is only looked at with each letter.
+            else if (req.arg0 == proto::key::Caps_Lock) {
+                r = rime_.Snapshot(c.session);
+                handledLocally = true;
+            }
+            // Capitals are text, in Chinese mode as well: no candidates for them.
+            else if (!isRelease && !c.lastAscii && req.arg0 < 0x80 && std::isalpha(int(req.arg0)) &&
+                     (mods & ~proto::key::ShiftMask) == 0 &&
+                     ((req.arg1 & proto::key::LockMask) || (settings_.directCapitals && (mods & proto::key::ShiftMask)))) {
+                const std::string raw = c.composing ? rime_.Input(c.session) : std::string();
+                if (raw.empty()) {
+                    r = rime_.Snapshot(c.session);   // the application types it
                     handledLocally = true;
+                } else if (std::all_of(raw.begin(), raw.end(), [](char ch) { return (ch >= 'a' && ch <= 'z') || ch == '\''; })) {
+                    typeAfterWord();
                 }
             }
 
-            if (!handledLocally) r = rime_.ProcessKey(c.session, req.arg0, req.arg1);
+            if (!handledLocally) r = rime_.ProcessKey(c.session, req.arg0, mods);
             active_ = c.id;
             const bool ascii = r.asciiMode();
             if (ascii != c.lastAscii) {
@@ -593,7 +619,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             }
             const bool wasShown = c.composing || !c.draft.empty();
             c.composing = r.composing();
-            TypeIntoDraft(c, r, req.arg0, req.arg1);
+            TypeIntoDraft(c, r, req.arg0, mods);
             Decorate(c, r, r.eaten());   // no text can come with a key the application gets
             MarkSymbol(r);
             const bool started = r.composing() && !wasShown;
@@ -724,6 +750,14 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             break;
         case proto::Command::OpenSettings:
             PostMessageW(hwnd_, WM_COMMAND, kMenuSettings, 0);
+            break;
+        case proto::Command::ShowMenu:
+            {
+                std::lock_guard ui(uiMutex_);
+                menuAt_ = POINT{req.rect[0], req.rect[1]};
+            }
+            PostMessageW(hwnd_, WM_APP_MENU, 0, 0);
+            r.flags |= proto::kEaten;
             break;
         case proto::Command::Deploy:
             PostMessageW(hwnd_, WM_COMMAND, kMenuDeploy, 0);
@@ -1168,6 +1202,15 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             candidates_.ShowModeTip(wp == 2 ? L"译" : wp ? L"英" : L"中", wp == 1, caret);
             return 0;
         }
+        case WM_APP_MENU: {
+            POINT at;
+            {
+                std::lock_guard ui(uiMutex_);
+                at = menuAt_;
+            }
+            ShowMenu(at, false);
+            return 0;
+        }
         case WM_APP_DEPLOYED:
             if (!wp) Notify(L"月影输入法", L"词库没有编译成功。请在设置的「词库」里重建，或查看日志。");
             else if (lp) Notify(L"月影输入法", L"词库已就绪。");
@@ -1179,6 +1222,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_APP_FONTS:
             candidates_.ReloadFonts();
+            menu_.ReloadFonts();
             return 0;
         case WM_APP_SETTINGS: {
             auto loaded = Settings::TryLoad();
@@ -1201,6 +1245,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             candidates_.ApplySettings(s);
+            menu_.ApplySettings(s);
             UpdateShortcut();
             UpdateTrayIcon();
             ApplySync(s);
@@ -1311,7 +1356,11 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kTranslateHotkey) SendMessageW(hwnd_, WM_COMMAND, kMenuTranslate, 0);
             return 0;
         case WM_APP_TRAY:
-            if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) ShowTrayMenu();
+            if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) {
+                POINT at{};
+                GetCursorPos(&at);
+                ShowMenu(at, true);
+            }
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wp)) {
@@ -1353,6 +1402,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 case kMenuTraditional: {
                     Settings copy;
+                    HWND refresh = nullptr;
                     {
                         std::lock_guard lock(mutex_);
                         globalTraditional_ = !globalTraditional_;
@@ -1366,7 +1416,10 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                                 }
                             }
                         }
+                        auto it = clients_.find(active_);
+                        if (it != clients_.end() && it->second->refresh && IsWindow(it->second->refresh)) refresh = it->second->refresh;
                     }
+                    if (refresh) PostMessageW(refresh, refreshMessage_, 0, 0);   // its icon in the taskbar
                     copy.Save();
                     break;
                 }
@@ -1440,30 +1493,53 @@ void Server::AddTrayIcon() {
     Shell_NotifyIconW(NIM_SETVERSION, &nid);
 }
 
-void Server::ShowTrayMenu() {
-    bool ascii = false, trad = false, translate = false;
+// From the notification icon, or from the input indicator in the taskbar: then the application
+// keeps the focus, so that what is chosen applies to it.
+void Server::ShowMenu(POINT at, bool fromIcon) {
+    if (menu_.Visible()) {
+        menu_.Hide();
+        return;
+    }
+    bool ascii = false, trad = false, translate = false, shortcut = false;
     {
         std::lock_guard lock(mutex_);
         ascii = globalAscii_;
         trad = globalTraditional_;
         translate = translate_;
+        shortcut = settings_.translateShortcut;
     }
+    using Kind = MenuItem::Kind;
+    // The icons of Windows (Segoe Fluent Icons): settings, sync, folder, page, power.
+    std::vector<MenuItem> items;
+    items.push_back({.kind = Kind::Choice, .command = kMenuToggleAscii, .text = L"中文", .second = L"英文",
+                     .secondCommand = kMenuToggleAscii, .on = ascii});
+    items.push_back({.kind = Kind::Switch, .command = kMenuTraditional, .text = L"繁体输出", .icon = L"繁", .on = trad});
+    items.push_back({.kind = Kind::Switch, .command = kMenuTranslate, .text = L"AI 翻译", .icon = L"译",
+                     .hint = shortcut ? L"Ctrl+Alt+T" : L"", .on = translate});
+    items.push_back({.kind = Kind::Separator});
+    if (fromIcon) {
+        items.push_back({.command = kMenuHotwords, .text = updatingHotwords_ ? L"正在更新热词…" : L"检查热词更新",
+                         .icon = L"\xE895", .enabled = !updatingHotwords_});
+        items.push_back({.command = kMenuUserFolder, .text = L"打开用户文件夹", .icon = L"\xE8B7"});
+        items.push_back({.command = kMenuLogs, .text = L"查看日志", .icon = L"\xE7C3"});
+        items.push_back({.kind = Kind::Separator});
+    }
+    items.push_back({.command = kMenuSettings, .text = L"设置", .icon = L"\xE713"});
+    if (fromIcon) items.push_back({.command = kMenuQuit, .text = L"退出", .icon = L"\xE7E8"});
+    if (menuDrawn_ && menu_.Show(items, at, fromIcon)) return;
+
+    // For screen readers, or without a graphics device: a menu of Windows.
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, kMenuToggleAscii, ascii ? L"切换到中文模式" : L"切换到英文模式");
-    AppendMenuW(menu, MF_STRING | (trad ? MF_CHECKED : 0), kMenuTraditional, L"繁体输出");
-    AppendMenuW(menu, MF_STRING | (translate ? MF_CHECKED : 0), kMenuTranslate, L"AI 翻译");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (updatingHotwords_ ? MF_GRAYED : 0), kMenuHotwords, L"检查热词更新");
-    AppendMenuW(menu, MF_STRING, kMenuUserFolder, L"打开用户文件夹");
-    AppendMenuW(menu, MF_STRING, kMenuLogs, L"查看日志");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuQuit, L"退出");
-    POINT pt;
-    GetCursorPos(&pt);
+    for (const MenuItem& item : items) {
+        if (item.kind == Kind::Separator) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        else if (item.kind == Kind::Choice)
+            AppendMenuW(menu, MF_STRING, UINT_PTR(item.command), ascii ? L"切换到中文" : L"切换到英文");
+        else
+            AppendMenuW(menu, MF_STRING | (item.kind == Kind::Switch && item.on ? MF_CHECKED : 0) | (item.enabled ? 0 : MF_GRAYED),
+                        UINT_PTR(item.command), item.text.c_str());
+    }
     SetForegroundWindow(hwnd_);
-    TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, hwnd_, nullptr);
+    TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, at.x, at.y, hwnd_, nullptr);
     PostMessageW(hwnd_, WM_NULL, 0, 0);
     DestroyMenu(menu);
 }

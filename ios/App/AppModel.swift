@@ -235,7 +235,7 @@ final class AppModel {
         ai.reload()
         guard showsCode else { return }
         if let id = node.paired {
-            if ownCodeUsedBy == nil { ownCodeUsedBy = syncState.group[id]?.name ?? "另一台设备" }
+            if ownCodeUsedBy == nil { ownCodeUsedBy = syncState.group.label(id) ?? "另一台设备" }
             return
         }
         ownCode = node.offerPairing()
@@ -299,7 +299,7 @@ final class AppModel {
         }
         ClipStore.record(text, share: true)
         node.push(clips: true)
-        let names = syncState.group.peers.filter { deviceStatus[$0.id] == .online }.map(\.name)
+        let names = syncState.group.peers.filter { deviceStatus[$0.id] == .online }.compactMap { syncState.group.label($0.id) }
         clipboardMessage = names.isEmpty ? "现在没有设备在线，连上后会自动送到" : "已发送到\(names.joined(separator: "、"))"
     }
 
@@ -313,8 +313,9 @@ final class AppModel {
         syncState = SyncStore.load()
     }
 
-    func rename(_ name: String) {
-        SyncStore.rename(name)
+    /// Any device, this one too; all of them take the name over.
+    func rename(_ id: String, _ name: String) {
+        SyncStore.rename(id, name)
         nodeChanged()
         node.push(members: true)
     }

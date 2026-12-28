@@ -8,7 +8,6 @@ struct SyncView: View {
     @Environment(AppModel.self) private var model
     @State private var isAdding = false
     @State private var confirmLeave = false
-    @State private var name = ""
 
     var body: some View {
         @Bindable var bindable = model
@@ -63,13 +62,7 @@ struct SyncView: View {
             }
 
             Section {
-                HStack {
-                    Text("名称")
-                    TextField(DeviceModel.name, text: $name)
-                        .multilineTextAlignment(.trailing)
-                        .submitLabel(.done)
-                        .onSubmit { model.rename(name) }
-                }
+                DeviceNameField(member: model.syncState.group.me, automatic: DeviceModel.name)
                 if !peers.isEmpty {
                     Button("离开设备组", role: .destructive) { confirmLeave = true }
                         .disabled(model.isLeaving)
@@ -82,7 +75,7 @@ struct SyncView: View {
             } header: {
                 Text("这台设备")
             } footer: {
-                Text(peers.isEmpty ? "其他设备会看到这个名称。" : "其他设备会看到这个名称。离开后，已经同步过来的词语仍留在这台设备上。")
+                Text(peers.isEmpty ? "其他设备会看到这个名称。" : "所有设备都会看到这个名称。离开后，已经同步过来的词语仍留在这台设备上。")
             }
         }
         .navigationTitle("设备互联")
@@ -90,10 +83,8 @@ struct SyncView: View {
         .animation(.smooth, value: peers.map(\.id))
         .sheet(isPresented: $isAdding) { AddDeviceSheet() }
         .task {
-            name = model.syncState.customName ?? ""
             model.reconnect()
         }
-        .onDisappear { if name != model.syncState.customName ?? "" { model.rename(name) } }
         .refreshable { model.reconnect() }
     }
 
@@ -165,7 +156,7 @@ private struct DeviceRow: View {
                 .frame(width: isLarge ? 46 : 38, height: isLarge ? 46 : 38)
                 .background(Color.teal.gradient, in: .rect(cornerRadius: isLarge ? 11 : 9, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
-                Text(peer.name).font(isLarge ? .headline : .body)
+                Text(model.syncState.group.label(peer.id) ?? peer.member.shown).font(isLarge ? .headline : .body)
                 HStack(spacing: 6) {
                     if state == .connecting {
                         ProgressView().controlSize(.mini)
@@ -193,6 +184,42 @@ private struct DeviceRow: View {
     }
 }
 
+/// The name that a person gives a device; without one it goes by what it calls itself.
+private struct DeviceNameField: View {
+    @Environment(AppModel.self) private var model
+    @FocusState private var isFocused: Bool
+    @State private var text = ""
+    let member: Member
+    let automatic: String
+
+    var body: some View {
+        HStack {
+            Text("名称")
+            TextField(automatic.isEmpty ? member.shown : automatic, text: $text)
+                .multilineTextAlignment(.trailing)
+                .submitLabel(.done)
+                .focused($isFocused)
+                .accessibilityIdentifier("deviceName")
+                .onSubmit(commit)
+            if isFocused, !text.isEmpty {
+                Button("清除", systemImage: "xmark.circle.fill") { text = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .onAppear { text = member.given }
+        .onChange(of: member.given) { if !isFocused { text = member.given } }
+        .onChange(of: isFocused) { if !isFocused { commit() } }
+        .onDisappear(perform: commit)
+    }
+
+    private func commit() {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name != member.given { model.rename(member.id, name) }
+    }
+}
+
 private struct DeviceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -204,8 +231,11 @@ private struct DeviceView: View {
             if let peer = model.syncState.group[id], peer.member.isActive {
                 Section {
                     DeviceRow(peer: peer, isLarge: true)
+                    DeviceNameField(member: peer.member, automatic: peer.member.name)
                     Button { model.reconnect() } label: { Label("重新连接", systemImage: "antenna.radiowaves.left.and.right") }
                         .disabled(model.deviceStatus[id] == .online || model.deviceStatus[id] == .connecting)
+                } footer: {
+                    Text("改名后，你的所有设备上都会显示新名称。")
                 }
                 Section {
                     if let words = peer.words { LabeledContent("个人词库", value: "\(words) 个词") }
@@ -214,7 +244,7 @@ private struct DeviceView: View {
                 }
                 Section {
                     Button("移除这台设备", role: .destructive) { confirmRemove = true }
-                        .confirmationDialog("移除「\(peer.name)」？", isPresented: $confirmRemove, titleVisibility: .visible) {
+                        .confirmationDialog("移除「\(model.syncState.group.label(id) ?? peer.member.shown)」？", isPresented: $confirmRemove, titleVisibility: .visible) {
                             Button("移除", role: .destructive) {
                                 model.remove(peer)
                                 dismiss()

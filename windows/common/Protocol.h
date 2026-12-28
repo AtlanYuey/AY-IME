@@ -35,6 +35,7 @@ enum class Command : uint32_t {
     Deploy,             // redeploy (language-bar menu)
     ToggleTraditional,  // toggles simplified / traditional output
     ToggleTranslate,    // AI translation: arg0 = 1 when it comes from the keyboard shortcut
+    ShowMenu,           // rect.left/top = screen position       -> kEaten when the server shows its menu
 };
 
 #pragma pack(push, 4)

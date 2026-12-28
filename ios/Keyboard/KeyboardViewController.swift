@@ -1191,7 +1191,8 @@ final class KeyboardViewController: UIInputViewController {
     private func typeCharacter(_ s: String) {
         let useChinese = chinese && !isSecureField
         if useChinese, page == .letters, s.count == 1, let ch = s.first, ch.isASCII, ch.isLetter {
-            if shift != .off && !isComposing {
+            if shift != .off {   // capitals are text: after the word that is being typed, no candidates
+                if isComposing { commitHighlighted() }
                 endRun()
                 insert(s.uppercased())
                 consumeShift()

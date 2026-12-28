@@ -379,6 +379,14 @@ button:focus-visible, select:focus-visible, input[type="range"]:focus-visible, .
 }
 .device-glyph svg { width: 17px; height: 17px; }
 .device-glyph.add { background: var(--fill); color: var(--accent); }
+.device-row .name {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0; border: 0; background: none;
+  font: inherit; color: inherit; cursor: text; text-align: left;
+}
+.device-row .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-row .name svg { width: 13px; height: 13px; flex: none; color: var(--tertiary); opacity: .75; transition: color .15s, opacity .15s; }
+.device-row .name:hover svg, .device-row .name:focus-visible svg { color: var(--accent); opacity: 1; }
+.device-row .field.rename { width: min(260px, 100%); margin: -5px 0 -4px -9px; padding: 4px 8px; font-size: inherit; }
 .device-row .button.destructive { color: #FF3B30; }
 .device-row .button.confirm { background: #FF3B30; color: #fff; }
 .device-row .online { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #34C759; margin-right: 5px; vertical-align: 1px; }

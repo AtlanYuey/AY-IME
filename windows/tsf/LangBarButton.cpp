@@ -224,6 +224,7 @@ const wchar_t* LangBarButton::Glyph() const {
 }
 
 void LangBarButton::ShowMenu(POINT pt) {
+    if (service_ && service_->ShowMenu(pt)) return;
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kMenuToggle, ascii_ ? L"切换到中文" : L"切换到英文");
     AppendMenuW(menu, MF_STRING | (traditional_ ? MF_CHECKED : 0), kMenuTraditional, L"繁体输出");

@@ -246,28 +246,29 @@ struct PairedComputer: Codable, Equatable, Sendable {
 struct SyncState: Codable, Equatable, Sendable {
     var deviceID = ""
     var group = DeviceGroup(me: Member(id: ""))
-    var customName: String?            // of this device; nil: its model
     var lastDictError: String?
     var ownWords: Int?                 // personal words at the last merge
     var dictSyncRequested = false      // the app asked the keyboard to sync on its next appearance
     /// Only used when the keychain is not available (e.g. a build without the keychain entitlement).
     var fallbackKeys: [String: Data] = [:]
 
-    var deviceName: String { customName ?? DeviceModel.name }
+    var deviceName: String { group.me.given.isEmpty ? DeviceModel.name : group.me.given }
     var lastDictSync: Double { group.peers.map(\.lastDict).max() ?? 0 }
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case deviceID, group, customName, lastDictError, ownWords, dictSyncRequested, fallbackKeys
-        case computer, fallbackKey      // earlier versions
+        case deviceID, group, lastDictError, ownWords, dictSyncRequested, fallbackKeys
+        case computer, fallbackKey, customName      // earlier versions
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         deviceID = (try? c.decode(String.self, forKey: .deviceID)) ?? ""
         group = (try? c.decode(DeviceGroup.self, forKey: .group)) ?? DeviceGroup(me: Member(id: deviceID))
-        customName = try? c.decode(String.self, forKey: .customName)
+        if let name = try? c.decode(String.self, forKey: .customName), group.me.named == 0 {   // build 10
+            (group.me.given, group.me.named) = (name, max(1, group.me.updated))
+        }
         lastDictError = try? c.decode(String.self, forKey: .lastDictError)
         ownWords = try? c.decode(Int.self, forKey: .ownWords)
         dictSyncRequested = (try? c.decode(Bool.self, forKey: .dictSyncRequested)) ?? false
@@ -285,7 +286,6 @@ struct SyncState: Codable, Equatable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(deviceID, forKey: .deviceID)
         try c.encode(group, forKey: .group)
-        try c.encodeIfPresent(customName, forKey: .customName)
         try c.encodeIfPresent(lastDictError, forKey: .lastDictError)
         try c.encodeIfPresent(ownWords, forKey: .ownWords)
         try c.encode(dictSyncRequested, forKey: .dictSyncRequested)
@@ -295,7 +295,9 @@ struct SyncState: Codable, Equatable, Sendable {
     /// A new device for everybody else.
     fileprivate mutating func renew() {
         deviceID = UUID().uuidString.lowercased()
+        let old = group.me
         group = DeviceGroup(me: Member(id: deviceID))
+        group.me.mergeName(old)
         lastDictError = nil
         ownWords = nil
         dictSyncRequested = false
@@ -397,10 +399,11 @@ enum SyncStore {
         }
     }
 
-    static func rename(_ name: String) {
+    /// Any device of the group, this one too. An empty name: its own one again.
+    static func rename(_ id: String, _ name: String) {
         let name = Member.cut(name.trimmingCharacters(in: .whitespacesAndNewlines), bytes: 120)
         update {
-            $0.customName = name.isEmpty ? nil : name
+            $0.group.rename(id, name, now: (Date().timeIntervalSince1970 * 1000).rounded())
             $0.describe()
         }
     }

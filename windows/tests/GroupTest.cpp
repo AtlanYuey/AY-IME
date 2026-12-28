@@ -49,10 +49,27 @@ int main() {
     Member old{"old", "PC", "pc", "", {}, 0, "", 1, 0, 0};
     heard = Member{"old", "PC", "pc", "K9", {"10.0.0.2"}, 47321, "AY-IME PC", 500, 0, 500};
     Check("a device paired earlier brings its key", Merge(old, heard, true) && old.key == "K9" && old.joined == 1);
+    Member a1{"a1", "iPhone 17 Pro", "phone", "K", {}, 0, "", 100, 0, 100}, a2 = a1, a3 = a1;
+    a2.id = "a2", a2.joined = 200, a3.id = "a3", a3.joined = 300;
+    auto labels = Labels({&a3, &a2, &a1});
+    Check("same names are numbered", labels["a1"] == "iPhone 17 Pro" && labels["a2"] == "iPhone 17 Pro 2" && labels["a3"] == "iPhone 17 Pro 3");
+    heard = a1;
+    heard.given = "工作手机", heard.named = 500;
+    Check("a name given on another device", Merge(a1, heard, false) && a1.Shown() == "工作手机" && !Merge(a1, heard, false));
+    heard.given = "", heard.named = 0, heard.updated = 900;
+    Check("the device itself does not undo it", Merge(a1, heard, true) && a1.Shown() == "工作手机");
+    heard.named = 600;
+    Check("its own name again", Merge(a1, heard, false) && a1.Shown() == "iPhone 17 Pro");
+    a1.given = "iPhone 17 Pro 2", a1.named = 700;
+    a3.joined = 150;
+    labels = Labels({&a1, &a2, &a3});
+    Check("no number twice", labels["a1"] == "iPhone 17 Pro 2" && labels["a3"] == "iPhone 17 Pro" && labels["a2"] == "iPhone 17 Pro 3");
+    heard = Member{"old", "PC", "pc", "K9", {"10.0.0.2"}, 47321, "AY-IME PC", 500, 0, 500, "书房", 510};
     json::Value v = ToJson(heard);
     Member back;
     v.object["key"] = json::Str(std::string(87, 'A') + "=");
-    Check("as JSON", FromJson(v, back) && back.port == 47321 && back.addresses.size() == 1 && back.key.size() == 88);
+    Check("as JSON", FromJson(v, back) && back.port == 47321 && back.addresses.size() == 1 && back.key.size() == 88 &&
+                         back.given == "书房" && back.named == 510);
     v.object["id"] = json::Str("..\\x");
     Check("bad id", !FromJson(v, back));
 

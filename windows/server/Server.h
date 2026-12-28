@@ -19,6 +19,7 @@
 #include "Firewall.h"
 #include "Grammar.h"
 #include "Hotwords.h"
+#include "MenuWindow.h"
 #include "RimeHost.h"
 #include "Settings.h"
 #include "Sync.h"
@@ -44,6 +45,7 @@ public:
         WM_APP_GRAMMAR,              // wParam: grammar model downloaded
         WM_APP_FONTS,                // user Fonts folder changed
         WM_APP_TRANSLATE,            // what is being typed for translation changed
+        WM_APP_MENU,                 // the menu of the input indicator, at menuAt_
     };
 
 private:
@@ -124,7 +126,7 @@ private:
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
     void AddTrayIcon();
     void UpdateTrayIcon();
-    void ShowTrayMenu();
+    void ShowMenu(POINT at, bool fromIcon);
     void Notify(const std::wstring& title, const std::wstring& text);
     void SelectByMouse(int index);
     void PageByMouse(bool backward);
@@ -159,6 +161,7 @@ private:
     std::mutex uiMutex_;  // pending state for the UI thread
     CandidateState pendingState_;
     RECT pendingCaret_{};
+    POINT menuAt_{};
 
     std::mutex workerMutex_;
     std::condition_variable workerCv_;
@@ -184,6 +187,8 @@ private:
     std::atomic<bool> running_{true};
     std::atomic<bool> notifyHotwords_{false};
     CandidateWindow candidates_;
+    MenuWindow menu_;
+    bool menuDrawn_ = false;   // UI thread
 
     std::unique_ptr<Ai> ai_;
     std::unique_ptr<SyncService> sync_;

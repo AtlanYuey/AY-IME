@@ -37,6 +37,11 @@ struct Member {
     double joined = 0;
     double removed = 0;
     double updated = 0;                   // when it last changed name, kind or address
+    std::string given;                    // the name a person gave it, on any device; empty: `name`
+    double named = 0;                     // when that was
+    std::string Shown() const {
+        return !given.empty() ? given : !name.empty() ? name : kind == "pc" ? "电脑" : kind == "pad" ? "平板" : "手机";
+    }
     bool Active() const { return joined > removed; }
 };
 
@@ -60,6 +65,10 @@ inline json::Value ToJson(const Member& m) {
     v.object["joined"] = json::Num(m.joined);
     v.object["removed"] = json::Num(m.removed);
     v.object["updated"] = json::Num(m.updated);
+    if (m.named > 0) {
+        v.object["given"] = json::Str(m.given);
+        v.object["named"] = json::Num(m.named);
+    }
     return v;
 }
 
@@ -80,7 +89,17 @@ inline bool FromJson(const json::Value& v, Member& m) {
     m.joined = Time(v, "joined");
     m.removed = Time(v, "removed");
     m.updated = Time(v, "updated");
+    m.given = json::Text(v, "given").substr(0, 160);
+    m.named = Time(v, "named");
     return ValidId(m.id);
+}
+
+// Whoever gave a name last is right, whichever device it was on.
+inline bool MergeName(Member& known, const Member& heard) {
+    if (heard.named <= known.named) return false;
+    known.given = heard.given;
+    known.named = heard.named;
+    return true;
 }
 
 // What `sender` says about a device. A removed device stays out until somebody pairs with it
@@ -109,7 +128,29 @@ inline bool Merge(Member& known, const Member& heard, bool fromItself) {
         known.updated = heard.updated;
         changed = true;
     }
-    return changed;
+    return MergeName(known, heard) || changed;
+}
+
+// The names to show, by id. Of devices with the same name, the one that joined second gets a 2,
+// and so on; every device comes to the same result.
+inline std::map<std::string, std::string> Labels(std::vector<const Member*> members) {
+    std::sort(members.begin(), members.end(), [](const Member* a, const Member* b) {
+        return a->joined != b->joined ? a->joined < b->joined : a->id < b->id;
+    });
+    std::map<std::string, std::string> labels;
+    std::map<std::string, int> used;
+    for (const Member* m : members) ++used[m->Shown()];
+    std::map<std::string, int> count;
+    for (const Member* m : members) {
+        const std::string name = m->Shown();
+        std::string label = name;
+        if (int& n = count[name]; ++n > 1) {
+            do label = name + " " + std::to_string(n);
+            while (used.count(label) && ++n);
+        }
+        labels[m->id] = label;
+    }
+    return labels;
 }
 
 struct Clip {

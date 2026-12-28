@@ -554,9 +554,10 @@ void HandleMessage(const std::wstring& raw) {
         if (fs::is_directory(logs, ec)) OpenExternal(logs.wstring(), L"explore");
     } else if (cmd == "sync") {
         const std::string op = str("op");
-        if (op != "status" && op != "pair" && op != "cancelPair" && op != "remove") return;
+        if (op != "status" && op != "pair" && op != "cancelPair" && op != "remove" && op != "rename") return;
         std::string request = "{\"cmd\":" + json::Quote("sync." + op);
-        if (op == "remove") request += ",\"id\":" + json::Quote(str("id"));
+        if (op == "remove" || op == "rename") request += ",\"id\":" + json::Quote(str("id"));
+        if (op == "rename") request += ",\"name\":" + json::Quote(str("name"));
         request += "}";
         const HWND hwnd = g.hwnd;
         std::thread([hwnd, op, request] {

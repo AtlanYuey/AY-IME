@@ -13,6 +13,7 @@ const DEFAULTS = {
   input: {
     fuzzy: { zh_z: false, ch_c: false, sh_s: false, n_l: false, f_h: false, r_l: false, an_ang: false, en_eng: false, in_ing: false },
     spaceSelectsFirst: true,
+    directCapitals: true,
     traditional: false,
   },
   hotwords: { autoUpdate: true },
@@ -372,6 +373,7 @@ let syncStatus = null;      // last answer from the engine (null: engine not rea
 let syncPoll = 0;
 let armedRemoveId = "";
 let armedRemoveTimer = 0;
+let renaming = null;        // { id, row }: the row whose name is being typed
 const pair = { open: false, requested: false, started: false, url: "", deadline: 0, done: false };
 
 const syncCall = (op, extra = {}) => send({ cmd: "sync", op, ...extra });
@@ -390,16 +392,75 @@ const glyphs = {
   pc: `<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>`,
 };
 
+// The name of a device turns into a field; Enter or a click elsewhere keeps it, Esc does not.
+// Without a name of its own a device goes by what it calls itself.
+function startRename(d, row) {
+  if (renaming) return;
+  const field = document.createElement("input");
+  field.className = "field rename";
+  field.maxLength = 40;
+  field.spellcheck = false;
+  field.value = d.given || d.name;
+  field.placeholder = d.auto || d.name;
+  field.setAttribute("aria-label", "设备名称");
+  renaming = { id: d.id, row };
+  $(".name", row).replaceWith(field);
+  row.classList.add("renaming");
+  field.focus();
+  field.select();
+  let over = false;
+  const finish = (keep) => {
+    if (over) return;
+    over = true;
+    renaming = null;
+    const typed = field.value.trim();
+    // Left as it was, also a number that only tells two of the same name apart.
+    const same = typed === (d.given || d.name);
+    if (keep && !same) {
+      syncCall("rename", { id: d.id, name: typed });
+      const name = typed || d.auto;
+      if (d.id) Object.assign(d, { name, given: typed });
+      else Object.assign(syncStatus, { name, given: typed });
+    }
+    renderSync();
+  };
+  field.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;   // typing pinyin into it
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") { e.stopPropagation(); finish(false); }
+  });
+  field.addEventListener("blur", () => finish(true));
+}
+
+const pencil = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4.2L16.3 4.5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.2 19 4 20Z"/><path d="M14.5 6.5l3 3"/></svg>`;
+
+function setName(row, name, d) {
+  $(".name span", row).textContent = name;
+  $(".name", row).title = "点击改名，所有设备上都会显示新名称";
+  $(".name", row).addEventListener("click", () => startRename(d, row));
+}
+
+const nameButton = `<button class="name"><span></span>${pencil}</button>`;
+const glyphOf = (kind) => `<span class="device-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${glyphs[kind]}</svg></span>`;
+
+function ownRow(st) {
+  const row = document.createElement("div");
+  row.className = "row device-row";
+  row.innerHTML = `${glyphOf("pc")}<div class="text"><div class="title">${nameButton}</div><div class="detail">这台电脑</div></div>`;
+  setName(row, st.name, { id: "", name: st.name, given: st.given, auto: st.auto });
+  return row;
+}
+
 function deviceRow(d) {
   const row = document.createElement("div");
   row.className = "row device-row";
   const recent = d.lastSeen && Date.now() / 1000 - d.lastSeen < 120;
   const kind = glyphs[d.kind] ? d.kind : "phone";
   const name = d.name || (kind === "pc" ? "电脑" : "手机");
-  row.innerHTML = `<span class="device-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${glyphs[kind]}</svg></span>
-    <div class="text"><div class="title"></div><div class="detail"></div></div>
+  row.innerHTML = `${glyphOf(kind)}
+    <div class="text"><div class="title">${nameButton}</div><div class="detail"></div></div>
     <button class="button destructive">移除</button>`;
-  $(".title", row).textContent = name;
+  setName(row, name, d);
   if (d.online) $(".detail", row).innerHTML = `<span class="online"></span>已连接`;
   else if (recent) $(".detail", row).innerHTML = `<span class="online"></span>刚刚连接过`;
   else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "由其他设备介绍加入，还没有直接连接过";
@@ -411,7 +472,7 @@ function deviceRow(d) {
       : kind === "pc" ? "词库还没有备份，两台电脑连上后自动进行" : "词库还没有备份，下次打开它的键盘时自动进行";
     $(".text", row).append(backup);
   }
-  const button = $("button", row);
+  const button = $(".button", row);
   if (armedRemoveId === d.id) {
     button.textContent = "确认移除";
     button.classList.add("confirm");
@@ -451,8 +512,9 @@ function renderSync() {
   const list = $("#sync-devices");
   const add = $("#sync-add");
   const rows = [];
+  if (st && st.name && st.listening) rows.push(ownRow(st));
   for (const d of (st && st.devices) || []) rows.push(deviceRow(d));
-  list.replaceChildren(...rows, add);
+  if (!renaming) list.replaceChildren(...rows, add);   // the row somebody types in stays
   add.classList.toggle("disabled", !st || !st.listening);
   $("#sync-address").textContent = st && st.listening && st.addresses && st.addresses.length
     ? st.addresses.length > 1

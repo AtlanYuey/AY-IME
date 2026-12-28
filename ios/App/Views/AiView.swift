@@ -43,7 +43,7 @@ struct AiView: View {
                 }
                 if data.account {
                     AiServiceRow(provider: AiCatalog.shared.provider("openAI"), title: "ChatGPT",
-                                 detail: "通过「\(model.syncState.group.peers.first(where: \.account)?.name ?? "电脑")」使用你的 ChatGPT 套餐",
+                                 detail: "通过「\(model.syncState.group.peers.first(where: \.account)?.member.shown ?? "电脑")」使用你的 ChatGPT 套餐",
                                  selected: data.activeID == AiData.chatGPT,
                                  onUse: { model.ai.use(AiData.chatGPT) }, onEdit: nil)
                 }

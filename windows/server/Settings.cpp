@@ -114,6 +114,7 @@ std::optional<Settings> Settings::TryLoad() {
             b("an_ang", s.fuzzy_an_ang); b("en_eng", s.fuzzy_en_eng); b("in_ing", s.fuzzy_in_ing);
         }
         if (auto v = in->get("spaceSelectsFirst")) s.spaceSelectsFirst = v->asBool(s.spaceSelectsFirst);
+        if (auto v = in->get("directCapitals")) s.directCapitals = v->asBool(s.directCapitals);
         if (auto v = in->get("traditional")) s.traditional = v->asBool(s.traditional);
     }
     if (auto h = root.get("hotwords")) {
@@ -203,6 +204,7 @@ void Settings::Save() const {
     boo(f, "n_l", s.fuzzy_n_l); boo(f, "f_h", s.fuzzy_f_h); boo(f, "r_l", s.fuzzy_r_l);
     boo(f, "an_ang", s.fuzzy_an_ang); boo(f, "en_eng", s.fuzzy_en_eng); boo(f, "in_ing", s.fuzzy_in_ing);
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
+    boo(in, "directCapitals", s.directCapitals);
     boo(in, "traditional", s.traditional);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");

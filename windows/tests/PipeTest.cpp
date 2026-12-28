@@ -122,15 +122,15 @@ bool SaveScreen(const RECT& area, const wchar_t* path) {
     return true;
 }
 
-// Captures the candidate window (with room for its shadow) into `path`.
-void ShotCandidates(const std::wstring& path) {
-    HWND window = FindWindowW(L"AYIME.Candidates", nullptr);
+// Captures the candidate window or the menu (with room for its shadow) into `path`.
+void ShotWindow(const std::wstring& path, const wchar_t* name = L"AYIME.Candidates") {
+    HWND window = FindWindowW(name, nullptr);
     RECT rect{};
     if (!window || !GetWindowRect(window, &rect)) {
-        std::printf("screenshot: no candidate window\n");
+        std::printf("screenshot: no such window\n");
         return;
     }
-    std::printf("candidate window: visible %d, %ld,%ld %ldx%ld\n", IsWindowVisible(window) ? 1 : 0, rect.left,
+    std::printf("window: visible %d, %ld,%ld %ldx%ld\n", IsWindowVisible(window) ? 1 : 0, rect.left,
                 rect.top, rect.right - rect.left, rect.bottom - rect.top);
     const RECT area{std::max(0L, rect.left - 40), std::max(0L, rect.top - 40), rect.right + 40, rect.bottom + 40};
     std::printf(SaveScreen(area, path.c_str()) ? "screenshot saved\n" : "screenshot failed\n");
@@ -190,26 +190,92 @@ int wmain(int argc, wchar_t** argv) {
         const RECT caret{240, 200, 242, 222};
         if (!pipe.Send(proto::Command::SetCaretRect, 0, 0, r, &caret)) return 1;
         Sleep(1500);
-        ShotCandidates(argv[2]);
+        ShotWindow(argv[2]);
 
         std::wstring dark = argv[2];
-        const size_t dot = dark.rfind(L'.');
-        dark.insert(dot == std::wstring::npos ? dark.size() : dot, L"-dark");
+        auto variant = [&](const wchar_t* suffix) {
+            std::wstring name = argv[2];
+            const size_t dot = name.rfind(L'.');
+            return name.insert(dot == std::wstring::npos ? name.size() : dot, suffix);
+        };
+        dark = variant(L"-dark");
         SetDarkTheme(true);
         Sleep(1500);
-        ShotCandidates(dark);
+        ShotWindow(dark);
+        // The menu of the input indicator, then the one of the notification icon.
+        const RECT at{260, 420, 260, 420};
+        if (!pipe.Send(proto::Command::ShowMenu, 0, 0, r, &at)) return 1;
+        std::printf("menu %s\n", r.eaten() ? "shown" : "not shown");
+        Sleep(700);
+        ShotWindow(variant(L"-menu-dark"), L"AYIME.Menu");
+        pipe.Send(proto::Command::ShowMenu, 0, 0, r, &at);   // once more closes it
         SetDarkTheme(false);
-        Sleep(500);
+        Sleep(700);
+        pipe.Send(proto::Command::ShowMenu, 0, 0, r, &at);
+        Sleep(700);
+        ShotWindow(variant(L"-menu"), L"AYIME.Menu");
+        pipe.Send(proto::Command::ShowMenu, 0, 0, r, &at);
+        Sleep(300);
+        SetCursorPos(300, 560);
+        if (HWND server = FindWindowW(L"AYIME.Server", nullptr)) PostMessageW(server, WM_APP + 6, 1, WM_CONTEXTMENU);
+        Sleep(700);
+        SetCursorPos(360, 400);
+        Sleep(300);
+        ShotWindow(variant(L"-menu-icon"), L"AYIME.Menu");
+        pipe.Send(proto::Command::ShowMenu, 0, 0, r, &at);
+        Sleep(300);
     }
     if (!pipe.Send(proto::Command::ProcessKey, proto::key::Space, 0, r)) return 1;
     const std::wstring commit = r.commit;
     std::printf("commit: %s\n", Utf8(commit).c_str());
-    pipe.Send(proto::Command::EndSession, 0, 0, r);
-
     if (commit != L"你好") {
         std::printf("FAILED: expected 你好\n");
         return 1;
     }
     std::printf("OK: typed 你好\n");
-    return 0;
+
+    // Capitals. Windows reports Caps Lock as it is after the key.
+    namespace k = proto::key;
+    int failed = 0;
+    auto check = [&](const char* name, bool ok) {
+        failed += !ok;
+        std::printf("%s %s (eaten %d, English %d, composing %d, commit \"%s\")\n", ok ? "ok    " : "FAILED", name, r.eaten(),
+                    r.asciiMode(), r.composing(), Utf8(r.commit).c_str());
+    };
+    auto press = [&](uint32_t key, uint32_t mask = 0) { return pipe.Send(proto::Command::ProcessKey, key, mask, r); };
+    auto type = [&](const char* keys) {
+        for (; *keys; ++keys) press(uint32_t(*keys));
+    };
+    auto lock = [&](bool on) {
+        press(k::Caps_Lock, on ? k::LockMask : 0);
+        press(k::Caps_Lock, (on ? k::LockMask : 0) | k::ReleaseMask);
+    };
+    auto typed = [&] { return !r.eaten() && !r.composing() && r.commit.empty(); };   // the application types it
+    lock(true);
+    press('A', k::LockMask);
+    check("a capital is typed as it is", typed());
+    press('B', k::LockMask);
+    check("and the next one", typed());
+    lock(false);
+    check("still in Chinese after the capitals", !r.asciiMode());
+    type("nihao");
+    check("pinyin again", r.composing());
+    press(k::Space);
+    check("你好 again", r.commit == L"你好");
+    type("wo");
+    lock(true);
+    check("Caps Lock leaves the pinyin alone", r.composing());
+    press('A', k::LockMask);
+    check("the word, then the capital", r.eaten() && r.commit == L"我A" && !r.composing());
+    lock(false);
+    press('C', k::ShiftMask);
+    check("Shift + letter", typed());
+    type("nihao");
+    press('D', k::ShiftMask);
+    check("Shift + letter after pinyin", r.eaten() && r.commit == L"你好D" && !r.composing());
+    press('n');
+    check("and pinyin goes on", r.composing() && !r.asciiMode());
+    press(k::Escape);
+    pipe.Send(proto::Command::EndSession, 0, 0, r);
+    return failed ? 1 : 0;
 }

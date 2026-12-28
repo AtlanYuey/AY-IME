@@ -16,7 +16,12 @@ struct Member: Codable, Equatable, Sendable, Identifiable {
     var joined: Double = 0
     var removed: Double = 0
     var updated: Double = 0     // when it last changed name, kind or address
+    var given = ""              // the name a person gave it, on any device; empty: `name`
+    var named: Double = 0       // when that was
 
+    var shown: String {
+        !given.isEmpty ? given : !name.isEmpty ? name : kind == "pc" ? "电脑" : kind == "pad" ? "平板" : "手机"
+    }
     var isActive: Bool { joined > removed }
     var isComputer: Bool { kind == "pc" }
 
@@ -51,6 +56,13 @@ struct Member: Codable, Equatable, Sendable, Identifiable {
         joined = time(.joined)
         removed = time(.removed)
         updated = time(.updated)
+        given = text(.given, 160)
+        named = time(.named)
+    }
+
+    /// Whoever gave a name last is right, whichever device it was on.
+    mutating func mergeName(_ heard: Member) {
+        if heard.named > named { (given, named) = (heard.given, heard.named) }
     }
 
     static func cut(_ s: String, bytes limit: Int) -> String {
@@ -80,6 +92,7 @@ struct Member: Codable, Equatable, Sendable, Identifiable {
         if heard.updated > updated {
             (name, kind, a, p, sn, updated) = (heard.name, heard.kind, heard.a, heard.p, heard.sn, heard.updated)
         }
+        mergeName(heard)
         return self != before
     }
 }
@@ -94,7 +107,6 @@ struct Peer: Codable, Equatable, Sendable, Identifiable {
     var refused = false                 // it says that this device was removed
 
     var id: String { member.id }
-    var name: String { member.name.isEmpty ? (member.isComputer ? "电脑" : "手机") : member.name }
 }
 
 struct DeviceGroup: Codable, Equatable, Sendable {
@@ -111,6 +123,39 @@ struct DeviceGroup: Codable, Equatable, Sendable {
 
     subscript(_ id: String) -> Peer? { all.first { $0.id == id } }
 
+    /// The names to show, by id. Of devices with the same name, the one that joined second gets a 2,
+    /// and so on; every device comes to the same result.
+    var labels: [String: String] {
+        let members = ([me] + peers.map(\.member)).sorted { ($0.joined, $0.id) < ($1.joined, $1.id) }
+        let used = Set(members.map(\.shown))
+        var count: [String: Int] = [:]
+        var labels: [String: String] = [:]
+        for member in members {
+            let name = member.shown
+            var n = count[name, default: 0] + 1
+            var label = n > 1 ? "\(name) \(n)" : name
+            while n > 1, used.contains(label) {
+                n += 1
+                label = "\(name) \(n)"
+            }
+            count[name] = n
+            labels[member.id] = label
+        }
+        return labels
+    }
+
+    func label(_ id: String) -> String? { labels[id] ?? self[id]?.member.shown }
+
+    /// `name` empty: its own one again.
+    mutating func rename(_ id: String, _ name: String, now: Double) {
+        func apply(_ member: inout Member) {
+            guard member.given != name else { return }
+            member.given = name
+            member.named = max(now, member.named + 1)
+        }
+        if id == me.id { apply(&me) } else { change(id) { apply(&$0.member) } }
+    }
+
     mutating func change(_ id: String, _ body: (inout Peer) -> Void) {
         if let i = all.firstIndex(where: { $0.id == id }) { body(&all[i]) }
     }
@@ -122,6 +167,7 @@ struct DeviceGroup: Codable, Equatable, Sendable {
         for heard in members {
             if heard.id == me.id {
                 me.joined = max(me.joined, heard.joined)
+                me.mergeName(heard)
             } else if let i = all.firstIndex(where: { $0.id == heard.id }) {
                 all[i].member.merge(heard, fromItself: heard.id == sender)
             } else if all.count < Self.limit, !heard.key.isEmpty || !heard.isActive {
@@ -138,6 +184,7 @@ struct DeviceGroup: Codable, Equatable, Sendable {
         member.joined = max(now, (old?.removed ?? 0) + 1, member.joined)
         member.removed = 0
         if member.key.isEmpty { member.key = old?.key ?? "" }
+        if let old { member.mergeName(old) }
         all.removeAll { $0.id == member.id }
         all.append(Peer(member: member))
     }

@@ -98,7 +98,7 @@ final class KeyboardSync {
     func origin(of clip: Clip) -> String? {
         guard !clip.from.isEmpty else { return nil }
         let state = SyncStore.load()
-        return clip.from == state.deviceID ? nil : state.group[clip.from]?.name ?? "其他设备"
+        return clip.from == state.deviceID ? nil : state.group.label(clip.from) ?? "其他设备"
     }
 
     /// The user wants the clipboard in the list, and with the others if there are any.
@@ -126,13 +126,13 @@ final class KeyboardSync {
     /// One line on the connections, for the list. nil: there are no other devices.
     var summary: String? {
         guard isSharing else { return nil }
-        let peers = SyncStore.load().group.peers
-        let online = peers.filter { node.status[$0.id] == .online }
+        let group = SyncStore.load().group, peers = group.peers, labels = group.labels
+        let online = peers.compactMap { node.status[$0.id] == .online ? labels[$0.id] : nil }
         if !online.isEmpty {
-            return "已连接 " + (online.count <= 2 ? online.map(\.name).joined(separator: "、") : "\(online.count) 台设备")
+            return "已连接 " + (online.count <= 2 ? online.joined(separator: "、") : "\(online.count) 台设备")
         }
         if peers.contains(where: { node.status[$0.id] == .connecting }) { return "正在连接其他设备…" }
-        if peers.count == 1, case .offline(let why) = node.status[peers[0].id] { return "\(peers[0].name)：\(why)" }
+        if peers.count == 1, case .offline(let why) = node.status[peers[0].id] { return "\(peers[0].member.shown)：\(why)" }
         return "其他设备都不在线"
     }
 

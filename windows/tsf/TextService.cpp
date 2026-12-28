@@ -1117,6 +1117,14 @@ void TextService::OpenSettings() {
     pipe_.Call(proto::Command::OpenSettings, r);
 }
 
+bool TextService::ShowMenu(POINT at) {
+    // The indicator belongs to whoever types: the menu acts on the program in use.
+    if (focused_ && (!pipe_.Connected() || pipe_.Generation() != focusedGeneration_)) FocusIn();
+    const RECT rect{at.x, at.y, at.x, at.y};
+    proto::Response r;
+    return pipe_.Call(proto::Command::ShowMenu, r, 0, 0, &rect) && r.eaten();
+}
+
 STDMETHODIMP TextService::OnChange(REFGUID guid) {
     if (guid == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
         if (ReadCompartment(guid) == 0 && (composing_ || composition_)) {

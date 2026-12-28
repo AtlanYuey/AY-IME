@@ -67,7 +67,7 @@ struct HomeView: View {
                     NavigationLink { SyncView() } label: {
                         let peers = model.syncState.group.peers
                         SettingsRow(title: "设备互联", symbol: "arrow.triangle.2.circlepath", color: .teal,
-                                    detail: peers.count > 1 ? "\(peers.count) 台设备" : peers.first?.name ?? "未添加")
+                                    detail: peers.count > 1 ? "\(peers.count) 台设备" : peers.first.flatMap { model.syncState.group.label($0.id) } ?? "未添加")
                     }
                     NavigationLink { DictionaryView() } label: {
                         SettingsRow(title: "词库与热词", symbol: "books.vertical.fill", color: .pink,

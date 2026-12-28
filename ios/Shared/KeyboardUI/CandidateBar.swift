@@ -58,7 +58,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
 
     static func preferredHeight(style: KeyboardStyle, showPinyin: Bool) -> CGFloat {
         let candidateRow = ceil(style.candidateFont.lineHeight) + 10
-        return max(52, (showPinyin ? preeditHeight : 0) + candidateRow)
+        return max(showPinyin ? 52 : 48, (showPinyin ? preeditHeight : 0) + candidateRow)
     }
 
     init(style: KeyboardStyle) {
@@ -268,7 +268,10 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         super.layoutSubviews()
         let b = bounds
         let expandWidth: CGFloat = 46
-        let top = (showPinyin && composing) ? Self.preeditHeight : 0
+        // The keys begin a little below the bar: that space counts too, or a single row looks
+        // pushed up, with more room below it than above.
+        let below = style.topInset
+        let top = (showPinyin && composing) ? Self.preeditHeight : below
         preeditLabel.frame = CGRect(x: 14, y: 1, width: max(0, b.width - 28), height: Self.preeditHeight - 1)
         let newCollectionFrame = CGRect(x: 0, y: top, width: max(0, b.width - expandWidth), height: max(0, b.height - top))
         collection.frame = newCollectionFrame
@@ -280,7 +283,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
             flow.invalidateLayout()
         }
 
-        toolbar.frame = b
+        toolbar.frame = b.offsetBy(dx: 0, dy: below / 2)
         let edge: CGFloat = 10
         let buttons = [layoutButton, traditionalButton, translateButton, clipboardButton, editButton]
         let available = max(0, b.width - edge * 2 - 2 * Self.toolSize - 2 * 10)

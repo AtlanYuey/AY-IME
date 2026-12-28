@@ -78,9 +78,10 @@ enum SyncClient {
     }
 
     static func connect(to peer: Peer, timeout: TimeInterval = 4) async throws -> SyncConnection {
+        let mine = SyncStore.identity()   // first of all: the other one has to hear the public key, too
         let me = SyncStore.load().deviceID
         var links: [SyncConnection.Link] = []
-        if !peer.member.key.isEmpty, let mine = SyncStore.identity(), let key = SyncCrypto.memberKey(mine, me: me, peer: peer.member) {
+        if !peer.member.key.isEmpty, let mine, let key = SyncCrypto.memberKey(mine, me: me, peer: peer.member) {
             links.append(.init(me: me, peer: peer.id, key: key, isMemberKey: true))
         }
         if let key = SyncStore.pairKey(for: peer.id) { links.append(.init(me: me, peer: peer.id, key: key)) }

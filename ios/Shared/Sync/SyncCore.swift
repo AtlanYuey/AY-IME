@@ -314,6 +314,8 @@ struct SyncState: Codable, Equatable, Sendable {
 enum SyncStore {
     static let maxClipboardBytes = 1024 * 1024
     private static let identityAccount = "identity"
+    /// Several connections read and write at the same time.
+    private static let lock = NSRecursiveLock()
 
     // The app and the keyboard are separate processes; every write replaces the
     // file atomically and is preceded by a fresh read.
@@ -329,6 +331,8 @@ enum SyncStore {
     }
 
     static func load() -> SyncState {
+        lock.lock()
+        defer { lock.unlock() }
         let (state, isNew) = read()
         if isNew { write(state) }
         return state
@@ -337,6 +341,8 @@ enum SyncStore {
     /// Reads, changes and writes back; the other process is told when the devices changed.
     @discardableResult
     static func update(_ change: (inout SyncState) -> Void) -> SyncState {
+        lock.lock()
+        defer { lock.unlock() }
         let (before, isNew) = read()
         var state = before
         change(&state)
@@ -355,6 +361,8 @@ enum SyncStore {
 
     /// The key pair of this device, made when it is first needed. nil: the keychain is locked.
     static func identity() -> P256.KeyAgreement.PrivateKey? {
+        lock.lock()
+        defer { lock.unlock() }
         let state = load()
         var stored: Data?
         switch SyncKeychain.load(account: identityAccount) {
@@ -409,6 +417,8 @@ enum SyncStore {
 
     /// This device leaves the group: new id, new key.
     static func leaveGroup() {
+        lock.lock()
+        defer { lock.unlock() }
         for peer in load().group.all { SyncKeychain.delete(account: peer.id) }
         SyncKeychain.delete(account: identityAccount)
         update { $0.renew() }

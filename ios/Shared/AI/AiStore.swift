@@ -8,6 +8,9 @@ enum AiStore {
     /// Only used when the keychain is not available (a build without the entitlement).
     private static var fallbackURL: URL { AppGroup.root.appendingPathComponent("ai.json") }
 
+    /// Several connections read and write at the same time.
+    private static let lock = NSRecursiveLock()
+
     static func load() -> AiData {
         guard let data = read(), let value = try? JSONDecoder().decode(AiData.self, from: data) else { return AiData() }
         return value
@@ -16,6 +19,8 @@ enum AiStore {
     /// Reads, changes and writes back; the other process is told if anything changed.
     @discardableResult
     static func update(_ change: (inout AiData) -> Void) -> AiData {
+        lock.lock()
+        defer { lock.unlock() }
         let before = load()
         var value = before
         change(&value)

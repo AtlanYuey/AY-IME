@@ -1,6 +1,7 @@
 // Tests of the parts that need no Apple framework. Runs on Linux too:
 //   swiftc -swift-version 6 ios/CoreTests/main.swift ios/Shared/Predict/*.swift ios/Shared/Sync/LocalNetwork.swift \
-//     -o /tmp/core && /tmp/core <folder with next_words.tsv and letters.bin>
+//     ios/Shared/Sync/Group.swift ios/Shared/Sync/CloudWords.swift ios/Shared/Sync/CloudSeal.swift \
+//     -o /tmp/core && /tmp/core <folder with next_words.tsv and letters.bin> tools/cloud/cases.txt
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -408,6 +409,117 @@ check("the app is right in the end", typing.word == "cos" && typing.front == "Ot
 typing.reset()
 typing.told("a", now: 3.1)
 check("moved", typing.line == "a")
+
+// MARK: the personal words in cloud storage (docs/CLOUD.md), with the cases of windows/tests/CloudTest.cpp
+
+if CommandLine.arguments.count > 2 {
+    var cases: [String: String] = [:], part = ""
+    for line in try! String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8).components(separatedBy: "\n") {
+        if line.hasPrefix("== ") { part = String(line.dropFirst(3)) } else if !part.isEmpty { cases[part, default: ""] += line + "\n" }
+    }
+    func lines(_ name: String) -> [String] { (cases[name] ?? "").split(separator: "\n").map(String.init) }
+    func bytes(_ name: String) -> Data { Data((cases[name] ?? "").utf8) }
+    func uses(_ rows: [CloudRow]) -> String { rows.map { "\($0.key)\t\($0.commits)\n" }.joined() }
+
+    var own = CloudWords(snapshot: bytes("snapshot"))!
+    check("cloud: snapshot", own.rows.count == 5 && own.tick == 1000)
+    (own.name, own.time) = ("书房的\"电脑\"", 1_767_000_000_000)
+    check("cloud: written", own.written() == bytes("written"), String(decoding: own.written(), as: UTF8.self))
+    let read = CloudWords(written: bytes("written"))!
+    check("cloud: read", read.name == own.name && read.time == own.time && uses(read.rows) == uses(own.rows))
+    var known = CloudKnown()
+    known.remember(lines("known").map { line in
+        let end = line.lastIndex(of: "\t")!
+        return CloudRow(key: String(line[..<end]), commits: Int(line[line.index(after: end)...])!)
+    })
+    check("cloud: known is kept", CloudKnown(known.data) == known && known.uses.count == 5)
+    check("cloud: changed", uses(own.changed(against: known)) == cases["changed"], uses(own.changed(against: known)))
+    check("cloud: news", uses(read.news(against: known)) == cases["news"], uses(read.news(against: known)))
+    check("cloud: junk", CloudWords(written: Data("x".utf8)) == nil && CloudWords(written: Data("{\"v\":2}\n".utf8)) == nil && CloudKnown(Data([1, 2])) == nil)
+
+    let shown = lines("password").first ?? ""
+    let password = CloudPassword.clean(shown) ?? ""
+    check("cloud: password", lines("password").count == 2 && lines("password").allSatisfy { CloudPassword.clean($0) == password }
+        && CloudPassword.shown(password) == shown && lines("no password").allSatisfy { CloudPassword.clean($0) == nil })
+    let made = CloudPassword.make((0..<19).map { UInt8($0 * 13) })
+    check("cloud: made password", CloudPassword.clean(made) == made)
+
+    let text = own.written() + Data((0..<4000).map { UInt8(97 + $0 % 7) })
+    check("cloud: packed", CloudPack.unsqueeze(CloudPack.squeeze(text)) == text && CloudPack.unsqueeze(Data([1, 9, 0, 0, 0, 1])) == nil)
+    #if canImport(CryptoKit)
+    let sealed = lines("sealed")
+    func hex(_ s: String) -> Data { Data(stride(from: 0, to: s.count, by: 2).map { UInt8(s.dropFirst($0).prefix(2), radix: 16)! }) }
+    check("cloud: sealed", CloudSeal.seal(hex(sealed[2]), password: password, name: sealed[0], nonce: hex(sealed[1])) == hex(sealed[3]))
+    check("cloud: opened", CloudSeal.open(hex(sealed[3]), password: password, name: sealed[0]) == .opened(hex(sealed[2])))
+    check("cloud: not opened", CloudSeal.open(hex(sealed[3]), password: password, name: "x") == .damaged
+        && CloudSeal.open(hex(sealed[3]), password: made, name: sealed[0]) == .otherPassword)
+    #endif
+
+    // Three devices, typing and deleting at the same time, often without the storage.
+    struct Device {
+        var words: [String: Int] = [:], tick = 0.0, known = CloudKnown(), mine = CloudWords(), hasBase = false, have: [String: Int] = [:]
+        var own: CloudWords {
+            var w = CloudWords()
+            w.tick = tick
+            w.rows = words.sorted { $0.key < $1.key }.map { CloudRow(key: $0.key, commits: $0.value) }
+            return w
+        }
+    }
+    var storage: [String: (version: Int, data: Data)] = [:], sent = 0
+    func round(_ d: inout Device, _ id: String, upload: Bool) {
+        for (name, file) in storage where !name.hasPrefix(id) && d.have[name] != file.version {
+            var theirs = CloudWords(written: file.data)!
+            let all = theirs.rows
+            theirs.rows = theirs.news(against: d.known)
+            for row in CloudWords(snapshot: theirs.snapshot(from: "x"))!.rows where abs(row.commits) > abs(d.words[row.key] ?? 0) { d.words[row.key] = row.commits }
+            d.tick = max(d.tick, theirs.tick)
+            d.known.remember(all)
+            d.have[name] = file.version
+        }
+        guard upload else { return }
+        func put(_ kind: String, _ words: CloudWords) {
+            storage[id + kind] = ((storage[id + kind]?.version ?? 0) + 1, words.written())
+            sent += 1
+        }
+        let own = d.own, changed = own.changed(against: d.known)
+        if !d.hasBase || d.mine.rows.count > 40 {
+            put(".all", own.full(with: d.mine, changed))
+            d.mine = CloudWords()
+            d.mine.tick = own.tick
+            put(".new", d.mine)
+            d.hasBase = true
+        } else if !changed.isEmpty {
+            d.mine.overlay(changed, tick: own.tick)
+            put(".new", d.mine)
+        }
+        d.known.remember(changed)
+    }
+    var random = SystemRandomNumberGenerator()
+    var (agree, counts) = (true, true)
+    for _ in 0..<12 {
+        var devices = [Device(), Device(), Device()], most: [String: Int] = [:]
+        storage = [:]
+        for _ in 0..<400 {
+            let who = Int.random(in: 0..<3, using: &random), key = "code\(Int.random(in: 0..<90, using: &random)) \tw"
+            switch Int.random(in: 0..<20, using: &random) {
+            case 0..<13:
+                devices[who].words[key] = abs(devices[who].words[key] ?? 0) + 1
+                devices[who].tick += 1
+                most[key] = max(most[key] ?? 0, devices[who].words[key]!)
+            case 13: if let n = devices[who].words[key] { devices[who].words[key] = min(-1, -abs(n)) }
+            case let what: round(&devices[who], "abc".map(String.init)[who], upload: what < 19)
+            }
+        }
+        for i in 0..<12 { round(&devices[i % 3], "abc".map(String.init)[i % 3], upload: true) }
+        let before = sent
+        for i in 0..<6 { round(&devices[i % 3], "abc".map(String.init)[i % 3], upload: true) }
+        agree = agree && sent == before
+        for d in devices { agree = agree && d.words.count == devices[0].words.count && d.words.allSatisfy { ($0.value < 0) == (devices[0].words[$0.key] ?? 0 < 0) } }
+        for (key, n) in most { counts = counts && devices.map { abs($0.words[key] ?? 0) }.max()! >= n }
+    }
+    check("cloud: three devices agree, then stay quiet", agree)
+    check("cloud: no use of a word is lost", counts)
+}
 
 print(failures == 0 ? "OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

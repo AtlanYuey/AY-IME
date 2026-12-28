@@ -10,6 +10,7 @@ final class KeyboardViewController: UIInputViewController {
     private var root: KeyboardRootView?
     private let engine = KeyboardEngine()
     private let sync = KeyboardSync()
+    private let cloud = KeyboardCloud()
     private let translator = KeyboardTranslator()
     private let feedback = KeyFeedback()
     private var heightConstraint: NSLayoutConstraint?
@@ -134,9 +135,12 @@ final class KeyboardViewController: UIInputViewController {
         sync.onChange = { [weak self] in self?.syncChanged() }
         sync.onNotice = { [weak self] text in self?.toast(text) }
         sync.mergeDictionary = { [weak self] in
-            guard let self else { return false }
-            return await self.mergeDictionaryWhenIdle()
+            guard let self, await self.mergeDictionaryWhenIdle() else { return false }
+            self.cloud.changed()
+            return true
         }
+        cloud.merge = { [weak self] in await self?.mergeDictionaryWhenIdle() ?? false }
+        cloud.pause = { [weak self] in CACurrentMediaTime() - (self?.lastKeyTime ?? 0) }
 
         translator.onChange = { [weak self] in self?.translatorChanged() }
         translator.onCommit = { [weak self] text in self?.insertIntoDocument(text) }
@@ -190,6 +194,7 @@ final class KeyboardViewController: UIInputViewController {
         if engine.isStale { engine.reload(hasAccess: hasAccess) }
         else { engine.start(schema: schemaID, hasAccess: hasAccess) }
         sync.keyboardAppeared(settings: settings, hasAccess: hasAccess)
+        cloud.appeared(hasAccess: hasAccess)
         if page == .numbers { showCandidates() }
         deliverTouchesAtOnce()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
@@ -245,6 +250,7 @@ final class KeyboardViewController: UIInputViewController {
         root?.keys.cancelAllTouches()
         edits.finish()
         sync.keyboardDisappeared()
+        cloud.disappeared()
         translator.stopWaiting()
         root?.setChoosing(false, animated: false)
         pendingKeys.removeAll()
@@ -930,15 +936,18 @@ final class KeyboardViewController: UIInputViewController {
     private func mergeDictionaryWhenIdle() async -> Bool {
         let isIdle = { [weak self] in
             guard let self else { return false }
-            return !self.isComposing && self.engine.isReady && CACurrentMediaTime() - self.lastKeyTime > 5
+            return !self.isComposing && self.engine.isReady && (CACurrentMediaTime() - self.lastKeyTime > 5 || self.viewIfLoaded?.window == nil)
         }
         let end = CACurrentMediaTime() + 90
         while !isIdle() {
             guard CACurrentMediaTime() < end else { return false }
             try? await Task.sleep(for: .milliseconds(250))
         }
+        let merged = RimeSyncFiles.others()
         let ok = await engine.syncUserData()
         refreshSnapshot()
+        // They are in the dictionary now; merging them every time again would only take time.
+        if ok { for folder in merged { try? FileManager.default.removeItem(at: folder) } }
         return ok
     }
 
@@ -1238,6 +1247,7 @@ final class KeyboardViewController: UIInputViewController {
 
     /// A Chinese word was typed: remember what it followed and offer what may come next.
     private func committed(_ text: String) {
+        cloud.changed()
         nextWords = []
         guard settings.input.nextWords, chinese, !isSecureField else { return }
         if hasAccess, WordHistory.isWord(text), !lastWord.isEmpty {

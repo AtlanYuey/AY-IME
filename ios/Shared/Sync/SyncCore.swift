@@ -116,6 +116,7 @@ struct SyncRequest: Codable, Sendable {
     var files: [DictFile]?
     var services: [AiService]?
     var prefs: AiPrefs?
+    var cloud: CloudAccount?
     var service: String?
     var target: String?
     var member: Member?             // pair: the device that asks
@@ -136,6 +137,7 @@ struct SyncResponse: Codable, Sendable {
     var ai: Bool?
     var services: [AiService]?
     var prefs: AiPrefs?
+    var cloud: CloudAccount?
     var account: Bool?
     var name: String?
     var addresses: [String]?
@@ -522,6 +524,12 @@ enum RimeSyncFiles {
             out.append(DictFile(name: name, data: data))
         }
         return out
+    }
+
+    /// What librime will merge next.
+    static func others() -> [URL] {
+        guard let own = installationID() else { return [] }
+        return ((try? FileManager.default.contentsOfDirectory(at: syncDir, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != own }
     }
 
     /// Stores the snapshots of another device where librime merges them from.

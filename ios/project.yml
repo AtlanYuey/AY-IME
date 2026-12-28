@@ -65,6 +65,11 @@ targets:
         NSBonjourServices: [_ayime._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true   # http:// only to models on the user's own network
+        NSUbiquitousContainers:
+          iCloud.com.atlanyuey.ayime:
+            NSUbiquitousContainerIsDocumentScopePublic: true   # or iCloud for Windows does not show it
+            NSUbiquitousContainerName: 月影输入法
+            NSUbiquitousContainerSupportedFolderLevels: Any
         BGTaskSchedulerPermittedIdentifiers: [com.atlanyuey.ayime.hotwords]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
@@ -77,6 +82,9 @@ targets:
       properties:
         com.apple.security.application-groups: [group.com.atlanyuey.ayime]
         keychain-access-groups: ["$(AppIdentifierPrefix)com.atlanyuey.ayime.sync"]
+        com.apple.developer.icloud-services: [CloudDocuments]
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.atlanyuey.ayime]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.com.atlanyuey.ayime]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atlanyuey.ayime
@@ -85,7 +93,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: [KeyboardViewController.swift, KeyboardEngine.swift, KeyboardSync.swift, KeyboardTranslator.swift]
+          EXCLUDED_SOURCE_FILE_NAMES: [KeyboardViewController.swift, KeyboardEngine.swift, KeyboardSync.swift, KeyboardCloud.swift, KeyboardTranslator.swift]
 
   AYIMEKeyboard:
     type: app-extension
@@ -133,6 +141,9 @@ targets:
       properties:
         com.apple.security.application-groups: [group.com.atlanyuey.ayime]
         keychain-access-groups: ["$(AppIdentifierPrefix)com.atlanyuey.ayime.sync"]
+        com.apple.developer.icloud-services: [CloudDocuments]
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.atlanyuey.ayime]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.com.atlanyuey.ayime]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atlanyuey.ayime.keyboard

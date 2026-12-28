@@ -418,6 +418,7 @@ std::unique_ptr<Drive> OpenDrive(const Account& a) {
 namespace google {
 
 const char* const kDesktopClient = "349900787908-i1dnvl00mdgmuvf0aohph8mh7mqbp86n.apps.googleusercontent.com";
+const char* const kDesktopSecret = AYIME_GOOGLE_SECRET;
 
 bool CanSignIn() { return AYIME_GOOGLE_SECRET[0] != '\0'; }
 

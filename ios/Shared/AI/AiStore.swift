@@ -3,16 +3,13 @@ import Security
 
 /// The services and their keys, in the keychain group that the app and the keyboard share.
 enum AiStore {
-    private static let service = "com.atlanyuey.ayime.ai"
-    private static let account = "data"
-    /// Only used when the keychain is not available (a build without the entitlement).
-    private static var fallbackURL: URL { AppGroup.root.appendingPathComponent("ai.json") }
+    private static let file = KeychainFile(service: "com.atlanyuey.ayime.ai", account: "data", fallback: "ai.json")
 
     /// Several connections read and write at the same time.
     private static let lock = NSRecursiveLock()
 
     static func load() -> AiData {
-        guard let data = read(), let value = try? JSONDecoder().decode(AiData.self, from: data) else { return AiData() }
+        guard let data = file.read(), let value = try? JSONDecoder().decode(AiData.self, from: data) else { return AiData() }
         return value
     }
 
@@ -26,26 +23,31 @@ enum AiStore {
         change(&value)
         guard value != before else { return value }
         value.forgetOldMarkers()
-        if let data = try? JSONEncoder().encode(value) { write(data) }
+        if let data = try? JSONEncoder().encode(value) { file.write(data) }
         CrossProcessNotification.aiChanged.post()
         return value
     }
+}
 
-    // MARK: keychain
+/// One entry of the keychain, in the group that the app and the keyboard share. It never leaves this
+/// device, not even with a backup.
+struct KeychainFile {
+    let service: String, account: String
+    /// Only used when the keychain is not available (a build without the entitlement).
+    let fallback: String
+    private var fallbackURL: URL { AppGroup.root.appendingPathComponent(fallback) }
 
-    private static func query(_ group: String?) -> [String: Any] {
-        var q: [String: Any] = [
+    private var query: [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecUseDataProtectionKeychain as String: true,
         ]
-        if let group { q[kSecAttrAccessGroup as String] = group }
-        return q
     }
 
-    private static func read() -> Data? {
-        var q = query(nil)
+    func read() -> Data? {
+        var q = query
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
@@ -53,14 +55,14 @@ enum AiStore {
         return try? Data(contentsOf: fallbackURL)
     }
 
-    private static func write(_ data: Data) {
+    func write(_ data: Data) {
         let values: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        var status = SecItemUpdate(query(nil) as CFDictionary, values as CFDictionary)
+        var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
-            status = SecItemAdd(query(nil).merging(values) { $1 } as CFDictionary, nil)
+            status = SecItemAdd(query.merging(values) { $1 } as CFDictionary, nil)
         }
         if status == errSecSuccess {
             try? FileManager.default.removeItem(at: fallbackURL)

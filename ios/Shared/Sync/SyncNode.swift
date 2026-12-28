@@ -98,7 +98,7 @@ final class SyncNode {
                 defer { conn.close() }
                 if members { _ = try? await SyncClient.ping(on: conn, peer.id) }
                 if clips { try? await self?.give(on: conn, to: peer) }
-                if ai { _ = try? await SyncClient.syncAi(on: conn, peer.id, info: SyncResponse(ai: true)) }
+                if ai { _ = try? await SyncClient.syncAi(on: conn, peer.id, info: SyncResponse(ai: true, dictionary: true), settings: self?.settings ?? .init()) }
             }
         }
     }
@@ -164,12 +164,13 @@ final class SyncNode {
                 set(.online, id)
                 connect()   // it may know others
             }
-            if settings.ai, toldAi != AiStore.load().version {
-                let before = AiStore.load()
-                theirAi = try await SyncClient.syncAi(on: conn, id, info: info) ?? 0
-                let after = AiStore.load()
-                toldAi = after.version
-                if after != before { revision += 1; onChange?() }
+            if settings.ai || settings.dictionary, toldAi != SharedSettings.version {
+                let before = SharedSettings.version
+                theirAi = try await SyncClient.syncAi(on: conn, id, info: info, settings: settings) ?? 0
+                let after = SharedSettings.version
+                toldAi = after
+                if after != before { revision += 1 }
+                onChange?()
             }
             if settings.dictionary, info.dictionary != false { try await syncDictionary(on: conn, id) }
             guard settings.clipboard, info.clipboard != false else {
@@ -382,11 +383,14 @@ final class SyncNode {
             onChange?()
             return SyncResponse(ok: true)   // merged with the next exchange of our own
         case "ai.sync":
-            guard settings.ai else { return .error("disabled") }
-            let before = AiStore.load()
-            let data = AiStore.update { $0.merge(services: request.services ?? [], prefs: request.prefs) }
-            if data != before { revision += 1; onChange?() }
-            return SyncResponse(ok: true, services: data.services, prefs: data.prefs, account: false, av: data.version)
+            guard settings.ai || settings.dictionary else { return .error("disabled") }
+            let before = SharedSettings.version
+            let data = settings.ai ? AiStore.update { $0.merge(services: request.services ?? [], prefs: request.prefs) } : nil
+            if settings.dictionary { CloudStore.merge(request.cloud) }
+            let after = SharedSettings.version
+            if after != before { revision += 1; onChange?() }
+            return SyncResponse(ok: true, services: data?.services, prefs: data?.prefs, cloud: settings.dictionary ? CloudStore.shared : nil,
+                                account: false, av: after)
         default:
             return .error("unknown-op")
         }
@@ -406,7 +410,7 @@ final class SyncNode {
                 answer.items = log.news(for: known, now: SyncClient.nowMs).map(\.item)
                 answer.want = log.wanted(from: have)
                 answer.mv = SyncStore.load().group.version
-                answer.av = AiStore.load().version
+                answer.av = SharedSettings.version
                 if answer.items?.isEmpty == false || answer.want?.isEmpty == false { break }
                 if let mv = request.mv, mv > 0, mv != answer.mv { break }
                 if let av = request.av, av > 0, av != answer.av { break }
@@ -482,10 +486,15 @@ extension DeviceGroup {
     var version: Double { fingerprint(members) }
 }
 
-extension AiData {
-    private struct Shared: Encodable {
+/// What `ai.sync` exchanges, as one number that changes with it.
+private enum SharedSettings {
+    private struct All: Encodable {
         var services: [AiService]
         var prefs: AiPrefs
+        var cloud: Double
     }
-    var version: Double { fingerprint(Shared(services: services, prefs: prefs)) }
+    static var version: Double {
+        let ai = AiStore.load()
+        return fingerprint(All(services: ai.services, prefs: ai.prefs, cloud: CloudStore.load().account.modified))
+    }
 }

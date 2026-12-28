@@ -118,15 +118,27 @@ enum SyncClient {
         return answer
     }
 
-    /// Exchanges services and preferences; `info` is the answer to `ping`. Returns the version there.
+    /// Exchanges the AI services with their preferences, and the cloud storage of the personal
+    /// dictionary, as far as both devices share them; `info` is the answer to `ping`. Returns the
+    /// version there.
     @discardableResult
-    static func syncAi(on conn: SyncConnection, _ id: String, info: SyncResponse) async throws -> Double? {
-        guard info.ai == true else {   // switched off there, or an older version
-            setAccount(false, of: id)
-            return nil
+    static func syncAi(on conn: SyncConnection, _ id: String, info: SyncResponse, settings: AYSettings.Sync) async throws -> Double? {
+        let ai = settings.ai && info.ai == true
+        if !ai { setAccount(false, of: id) }
+        guard ai || (settings.dictionary && info.dictionary == true) else { return nil }
+        let mine = ai ? AiStore.load() : nil
+        let request = SyncRequest(op: "ai.sync", services: mine?.services, prefs: mine?.prefs, cloud: settings.dictionary ? CloudStore.shared : nil)
+        let answer: SyncResponse
+        do {
+            answer = try await conn.request(request)
+        } catch let error as SyncError where !ai {   // an earlier version has nothing to say then
+            switch error {
+            case .server, .message: return nil
+            default: throw error
+            }
         }
-        let mine = AiStore.load()
-        let answer = try await conn.request(SyncRequest(op: "ai.sync", services: mine.services, prefs: mine.prefs))
+        if settings.dictionary { CloudStore.merge(answer.cloud) }
+        guard ai else { return answer.av }
         AiStore.update { $0.merge(services: answer.services ?? [], prefs: answer.prefs) }
         setAccount(answer.account ?? false, of: id)
         return answer.av

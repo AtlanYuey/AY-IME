@@ -41,6 +41,8 @@ final class AppModel {
     /// Set when a pairing QR code opened the app; drives the confirmation sheet.
     var pendingPairing: PairingLink?
 
+    let cloud = CloudModel()
+
     private let node = SyncNode()
     private var isActive = false
     private var showsCode = false
@@ -57,9 +59,11 @@ final class AppModel {
         refreshKeyboardStatus()
         node.onChange = { [weak self] in self?.nodeChanged() }
         ai.onChange = { [weak self] in self?.node.push(ai: true) }
+        cloud.onChange = { [weak self] in self?.node.push(ai: true) }
         DarwinNotificationBridge.observe(.devicesChanged)
         DarwinNotificationBridge.observe(.aiChanged)
-        for name in [CrossProcessNotification.devicesChanged.name, CrossProcessNotification.aiChanged.name] {
+        DarwinNotificationBridge.observe(.cloudChanged)
+        for name in [CrossProcessNotification.devicesChanged.name, CrossProcessNotification.aiChanged.name, CrossProcessNotification.cloudChanged.name] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sharedStateChanged() }
             }
@@ -87,6 +91,7 @@ final class AppModel {
         ai.reload()
         node.start(settings.sync)
         nodeChanged()
+        cloud.carry()
         refreshKeyboardStatus()
         if needsDeploy, deployState != .deploying {
             Task { await deploy() }
@@ -204,6 +209,7 @@ final class AppModel {
 
     /// Background refresh without UI: download new hot words and redeploy.
     nonisolated static func backgroundRefresh() async {
+        try? await ICloudMirror.sync()
         let settings = AYSettings.load()
         let state = EngineState.load()
         guard settings.hotwords.autoUpdate,
@@ -233,6 +239,7 @@ final class AppModel {
         syncState = SyncStore.load()
         deviceStatus = node.status
         ai.reload()
+        cloud.reload()
         guard showsCode else { return }
         if let id = node.paired {
             if ownCodeUsedBy == nil { ownCodeUsedBy = syncState.group.label(id) ?? "另一台设备" }

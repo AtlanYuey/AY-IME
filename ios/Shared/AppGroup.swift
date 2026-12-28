@@ -27,6 +27,8 @@ enum AppGroup {
     static var stateURL: URL { root.appendingPathComponent("state.json") }
     /// Which word the user typed after which (`WordHistory`); stays on this device.
     static var nextWordsURL: URL { root.appendingPathComponent("next-words.json") }
+    /// What this device knows of the words in cloud storage (`CloudMemory`).
+    static var cloudDir: URL { root.appendingPathComponent("Cloud", isDirectory: true) }
     static var hotwordsStagingDir: URL { root.appendingPathComponent("HotwordsStaging", isDirectory: true) }
 
     /// True when the container can actually be read and written.
@@ -43,7 +45,7 @@ enum AppGroup {
     }
 
     static func ensureDirectories() {
-        for dir in [rimeUserDir, rimeSharedDir, fontsDir, logsDir, hotwordsStagingDir] {
+        for dir in [rimeUserDir, rimeSharedDir, fontsDir, logsDir, cloudDir, hotwordsStagingDir] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }
@@ -92,6 +94,7 @@ enum CrossProcessNotification: String, Hashable, Sendable {
     case aiChanged = "com.atlanyuey.ayime.ai-changed"
     case devicesChanged = "com.atlanyuey.ayime.devices-changed"
     case clipsChanged = "com.atlanyuey.ayime.clips-changed"
+    case cloudChanged = "com.atlanyuey.ayime.cloud-changed"
 
     func post() {
         CFNotificationCenterPostNotification(

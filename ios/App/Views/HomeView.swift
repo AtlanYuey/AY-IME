@@ -69,6 +69,10 @@ struct HomeView: View {
                         SettingsRow(title: "设备互联", symbol: "arrow.triangle.2.circlepath", color: .teal,
                                     detail: peers.count > 1 ? "\(peers.count) 台设备" : peers.first.flatMap { model.syncState.group.label($0.id) } ?? "未添加")
                     }
+                    NavigationLink { CloudView() } label: {
+                        SettingsRow(title: "网盘同步", symbol: "icloud.fill", color: .blue,
+                                    detail: model.cloud.kind.isEmpty ? "未设置" : CloudModel.name(model.cloud.kind))
+                    }
                     NavigationLink { DictionaryView() } label: {
                         SettingsRow(title: "词库与热词", symbol: "books.vertical.fill", color: .pink,
                                     detail: model.engineState.hotwordsVersion.isEmpty ? nil : model.engineState.hotwordsVersion)

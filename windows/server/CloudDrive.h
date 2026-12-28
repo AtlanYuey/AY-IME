@@ -52,6 +52,7 @@ std::vector<Entry> ParsePropfind(const std::string& xml);
 // Google sign-in
 namespace google {
 extern const char* const kDesktopClient;
+extern const char* const kDesktopSecret;   // empty: this build cannot sign in
 bool CanSignIn();   // this build has what Google asks a desktop program for
 std::string AuthorizeUrl(const std::string& redirect, const std::string& state, const std::string& verifier);
 // Trades the code for the lasting token; returns what went wrong, for the user.

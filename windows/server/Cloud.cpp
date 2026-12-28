@@ -82,6 +82,8 @@ json::Value Cloud::ToJson(const Account& a) {
                                                                  {"refresh", &a.refresh}, {"email", &a.email}, {"password", &a.password}};
     for (const auto& [name, text] : fields)
         if (!text->empty()) v.object[name] = json::Str(*text);
+    // Google asks a phone for it as well when that goes on with a sign-in made here.
+    if (!a.client.empty() && a.client == google::kDesktopClient && *google::kDesktopSecret) v.object["secret"] = json::Str(google::kDesktopSecret);
     return v;
 }
 
@@ -525,7 +527,6 @@ std::string Cloud::Round(const Account& account, bool words) {
             memory_ = Memory();
             memory_.account = print;
             memory_.devices = devices;
-            memory_.uploaded = true;   // nothing is overwritten before it was read
             SaveMemory(true);
             return "again";
         }

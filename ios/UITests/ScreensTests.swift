@@ -245,6 +245,104 @@ final class ScreensTests: XCTestCase {
         save("clipboard")
     }
 
+    // MARK: cloud storage
+
+    /// Connects to the WebDAV server that the workflow runs next to the simulator (cloud.py). A word
+    /// of the other device has to come up here, and what is typed here has to arrive there.
+    func testCloud() async throws {
+        let parts = (ProcessInfo.processInfo.environment["CLOUD"] ?? "").split(separator: " ").map(String.init)
+        guard parts.count == 2, let server = URL(string: parts[0])?.deletingLastPathComponent() else { throw XCTSkip("no server") }
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launch()
+        pause(1)
+        let row = app.staticTexts["网盘同步"].firstMatch
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        pause(1)
+        save("cloud-choices")
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'WebDAV'")).firstMatch.tap()
+        func fill(_ id: String, _ text: String) {
+            let field = app.descendants(matching: .any)[id].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "no field \(id)")
+            field.tap()
+            pause(0.5)
+            field.typeText(text)
+        }
+        fill("cloudUrl", parts[0])
+        fill("cloudUser", "ayu")
+        fill("cloudPass", "wrong")
+        pause(0.5)
+        save("cloud-webdav")
+        app.buttons["连接"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["账号或密码不对，或者登录已失效"].waitForExistence(timeout: 10), "a wrong password goes unnoticed")
+        save("cloud-refused")
+        let pass = app.descendants(matching: .any)["cloudPass"].firstMatch
+        pass.tap()
+        pass.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "gutes pass")
+        app.buttons["连接"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["输入同步密码"].waitForExistence(timeout: 10), "the password of the words is not asked for")
+        pause(1)
+        fill("cloudPassword", parts[1].lowercased())
+        pause(0.5)
+        save("cloud-password")
+        app.buttons["继续"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["断开网盘"].waitForExistence(timeout: 10), "not connected")
+        pause(1)
+        save("cloud-connected")
+
+        guard let text = openTestPage(app) else { return XCTFail("no keyboard") }
+        pause(12)   // the keyboard takes the words of the other device over in the first pause
+        letters("yueyingdieyi", in: app)
+        pause(1)
+        save("cloud-word")
+        print("VALUE: from the other device: \(element("月影蝶衣", in: app).exists)")
+        XCTAssertTrue(element("月影蝶衣", in: app).exists, "the word did not arrive")
+        press("空格", in: app)
+        expect(text, "月影蝶衣", "and is typed")
+        press("关闭联想", in: app)
+        letters("mingtian", in: app)
+        press("空格", in: app)
+        let started = Date()
+        var there = ""
+        while Date().timeIntervalSince(started) < 60, !there.contains("明天") {
+            pause(2)
+            there = await words(server, "words")
+        }
+        print("VALUE: told after \(Int(Date().timeIntervalSince(started))) s: \(there.split(separator: "\n").filter { $0.contains("明天") || $0.contains("月影蝶衣") })")
+        XCTAssertTrue(there.contains("明天"), "what was typed did not arrive there")
+        _ = await words(server, "say?code=" + "yuè yǐng chá shì ".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+                        + "&word=" + "月影茶室".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
+        pause(45)
+        press("关闭联想", in: app)
+        letters("yueyingchashi", in: app)
+        pause(1)
+        print("VALUE: a new word of the other device: \(element("月影茶室", in: app).exists)")
+        XCTAssertTrue(element("月影茶室", in: app).exists, "the second word did not arrive")
+        save("cloud-second-word")
+        press("空格", in: app)
+        pause(20)
+        app.launchArguments = []
+        app.launch()
+        pause(1)
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        pause(2)
+        save("cloud-status")
+        XCTAssertTrue(app.staticTexts["书房电脑"].exists, "the other device is not in the list")
+        app.swipeUp()
+        app.buttons["断开网盘"].firstMatch.tap()
+        pause(1)
+        save("cloud-disconnect")
+        app.buttons["断开"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["选择网盘"].waitForExistence(timeout: 5), "still connected")
+    }
+
+    private func words(_ server: URL, _ path: String) async -> String {
+        guard let url = URL(string: path, relativeTo: server), let (data, _) = try? await URLSession.shared.data(from: url) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     // MARK: the real keyboard, on the test page of the app
 
     private func element(_ label: String, in app: XCUIApplication) -> XCUIElement {

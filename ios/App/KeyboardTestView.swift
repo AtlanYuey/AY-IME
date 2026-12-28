@@ -30,11 +30,11 @@ struct KeyboardTestView: View {
                 TestField(multiline: false).frame(height: 40)
                 SendField().frame(height: 40)
             }
-            TouchLog().frame(height: 20)
             Spacer()
         }
         .padding()
         .preferredColorScheme(model.settings.appearance.theme == .dark ? .dark : .light)
+        .onAppear { TouchPlayer.watch() }
     }
 }
 
@@ -53,23 +53,163 @@ struct KeyboardTestView: View {
         height.isActive = true
     }
     view.addGestureRecognizer(TouchRecorder(target: nil, action: nil))
+    TouchPlayer.keyboards.append { [weak view] in view }
     return keyboard
 }
 
-/// What the system reports about the fingers on the keyboard: a test plays them, and this tells
-/// whether they arrive the way they were meant.
-private struct TouchLog: UIViewRepresentable {
-    @MainActor static let label = UILabel()
+/// Plays the fingers of a test. XCTest can do it too, but when the first of two fingers lifts, it
+/// swaps them: the keyboard sees the second one jump. Here every finger keeps its number, as on a
+/// phone. The test (ScreensTests.swift) leaves its plan in a file, one finger a line, each point as
+/// time,x,y and the last one where the finger lifts.
+@MainActor
+private enum TouchPlayer {
+    static var keyboards: [() -> UIView?] = []
+    private static var timer: Timer?
+    private static let plan = "/tmp/ayime-touches.txt"
 
-    func makeUIView(context: Context) -> UILabel {
-        Self.label.accessibilityIdentifier = "touches"
-        Self.label.font = .systemFont(ofSize: 8)
-        return Self.label
+    static func watch() {
+        guard timer == nil else { return }
+        try? FileManager.default.removeItem(atPath: plan)
+        let timer = Timer(timeInterval: 0.03, repeats: true) { _ in MainActor.assumeIsolated { look() } }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
-    func updateUIView(_ view: UILabel, context: Context) {}
+    private static func look() {
+        guard let text = try? String(contentsOfFile: plan, encoding: .utf8) else { return }
+        try? FileManager.default.removeItem(atPath: plan)
+        guard let window = keyboards.compactMap({ $0()?.window }).last, let hid = Hid(window) else {
+            TouchRecorder.leave("no way to play touches")
+            return
+        }
+        let fingers = text.split(separator: "\n").map { line in
+            line.split(separator: " ").map { point in point.split(separator: ",").compactMap { Double($0) } }
+        }
+        guard fingers.allSatisfy({ $0.count > 1 && $0.allSatisfy { $0.count == 3 } }) else {
+            TouchRecorder.leave("a plan that cannot be read")
+            return
+        }
+        // Off the main thread, as on a phone: the fingers do not wait until the keyboard is ready.
+        let thread = Thread { play(fingers, hid) }
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    private nonisolated static func place(_ finger: [[Double]], _ t: Double) -> CGPoint {
+        for (a, b) in zip(finger, finger.dropFirst()) where t < b[0] {
+            let part = max(0, (t - a[0]) / (b[0] - a[0]))
+            return CGPoint(x: a[1] + (b[1] - a[1]) * part, y: a[2] + (b[2] - a[2]) * part)
+        }
+        return CGPoint(x: finger.last![1], y: finger.last![2])
+    }
+
+    private nonisolated static func play(_ fingers: [[[Double]]], _ hid: Hid) {
+        let end = fingers.map { $0.last![0] }.max()!
+        let start = CACurrentMediaTime()
+        var numbers: [Int: UInt32] = [:]
+        var places: [Int: CGPoint] = [:]
+        while true {
+            let t = CACurrentMediaTime() - start
+            var touches: [Hid.Touch] = []
+            for (i, finger) in fingers.enumerated() {
+                let p = place(finger, t)
+                if let number = numbers[i] {
+                    let lifts = t >= finger.last![0]
+                    touches.append(.init(number: number, place: p, phase: lifts ? .up : p == places[i] ? .rests : .moves))
+                } else if t >= finger[0][0], t < finger.last![0] {
+                    let number = (UInt32(2)...).first { !numbers.values.contains($0) }!
+                    numbers[i] = number
+                    touches.append(.init(number: number, place: p, phase: .down))
+                }
+                places[i] = p
+            }
+            if touches.contains(where: { $0.phase != .rests }) { hid.send(touches) }
+            for (i, finger) in fingers.enumerated() where t >= finger.last![0] { numbers[i] = nil }
+            if t >= end { break }
+            Thread.sleep(forTimeInterval: 1.0 / 60)
+        }
+    }
 }
 
+/// Touches the way the system hands them to an app. Private functions, for the simulator only.
+private struct Hid: @unchecked Sendable {
+    enum Phase { case down, moves, rests, up }
+    struct Touch {
+        var number: UInt32
+        var place: CGPoint
+        var phase: Phase
+    }
+
+    private typealias Hand = @convention(c) (
+        UnsafeRawPointer?, UInt64, UInt32, UInt32, UInt32, UInt32, UInt32, Double, Double, Double, Double, Double, UInt8, UInt8, UInt32
+    ) -> OpaquePointer?
+    private typealias Finger = @convention(c) (
+        UnsafeRawPointer?, UInt64, UInt32, UInt32, UInt32, Double, Double, Double, Double, Double, UInt8, UInt8, UInt32
+    ) -> OpaquePointer?
+    private typealias Append = @convention(c) (OpaquePointer, OpaquePointer, UInt32) -> Void
+    private typealias SetInteger = @convention(c) (OpaquePointer, UInt32, Int) -> Void
+    private typealias Address = @convention(c) (OpaquePointer, UInt32, UInt8, UInt8, UnsafeRawPointer?, Double, Float) -> Void
+    private typealias Context = @convention(c) (NSObject, Selector) -> UInt32
+    private typealias Enqueue = @convention(c) (NSObject, Selector, OpaquePointer) -> Void
+
+    private let hand: Hand
+    private let finger: Finger
+    private let append: Append
+    private let set: SetInteger
+    private let address: Address
+    private let context: UInt32
+    private static var enqueue: Selector { NSSelectorFromString("_enqueueHIDEvent:") }
+
+    @MainActor init?(_ window: UIWindow) {
+        func find<T>(_ name: String, _: T.Type) -> T? {
+            dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: T.self) }
+        }
+        let id = NSSelectorFromString("_contextId")
+        guard let hand = find("IOHIDEventCreateDigitizerEvent", Hand.self),
+              let finger = find("IOHIDEventCreateDigitizerFingerEvent", Finger.self),
+              let append = find("IOHIDEventAppendEvent", Append.self),
+              let set = find("IOHIDEventSetIntegerValue", SetInteger.self),
+              let address = find("BKSHIDEventSetDigitizerInfo", Address.self),
+              window.responds(to: id), UIApplication.shared.responds(to: Self.enqueue) else { return nil }
+        self.hand = hand
+        self.finger = finger
+        self.append = append
+        self.set = set
+        self.address = address
+        context = unsafeBitCast(window.method(for: id), to: Context.self)(window, id)
+    }
+
+    func send(_ touches: [Touch]) {
+        let range: UInt32 = 1, touch: UInt32 = 2, position: UInt32 = 4, identity: UInt32 = 32
+        func mask(_ phase: Phase) -> UInt32 {
+            switch phase {
+            case .down, .up: range | touch | identity
+            case .moves: position
+            case .rests: 0
+            }
+        }
+        let now = mach_absolute_time()
+        let down: UInt8 = touches.contains { $0.phase != .up } ? 1 : 0
+        guard let event = hand(nil, now, 3, 0, 0, touches.reduce(0) { $0 | mask($1.phase) }, 0, 0, 0, 0, 0, 0, down, down, 0) else { return }
+        set(event, 11 << 16 | 25, 1)   // on the display
+        for t in touches {
+            let on: UInt8 = t.phase == .up ? 0 : 1
+            guard let child = finger(nil, now, t.number, t.number, mask(t.phase), t.place.x, t.place.y, 0, 0, 0, on, on, 0) else { continue }
+            append(event, child, 0)
+            Unmanaged<AnyObject>.fromOpaque(UnsafeRawPointer(child)).release()
+        }
+        nonisolated(unsafe) let sent = event
+        DispatchQueue.main.async {
+            address(sent, context, 0, 0, nil, 0, 0)
+            let app = UIApplication.shared
+            unsafeBitCast(app.method(for: Self.enqueue), to: Enqueue.self)(app, Self.enqueue, sent)
+            Unmanaged<AnyObject>.fromOpaque(UnsafeRawPointer(sent)).release()
+        }
+    }
+}
+
+/// What the system reports about the fingers on the keyboard: it tells the test whether they
+/// arrived the way they were meant.
 private final class TouchRecorder: UIGestureRecognizer {
     private var known: [ObjectIdentifier: Int] = [:]
     private var count = 0
@@ -99,10 +239,17 @@ private final class TouchRecorder: UIGestureRecognizer {
             let p = t.location(in: view)
             text += "\(what)\(known[ObjectIdentifier(t)] ?? 0)(\(Int(p.x)),\(Int(p.y)))@\(Int((t.timestamp - first) * 1000)) "
         }
-        TouchLog.label.text = text
-        TouchLog.label.accessibilityLabel = text
         let all = event.touches(for: self) ?? []
-        if all.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) { state = .failed }
+        if all.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) {
+            state = .failed
+            Self.leave(text)
+        }
+    }
+
+    static func leave(_ text: String) {
+        DispatchQueue.global().async {
+            try? text.write(toFile: "/tmp/ayime-touched.txt", atomically: true, encoding: .utf8)
+        }
     }
 }
 

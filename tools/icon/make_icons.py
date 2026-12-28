@@ -2,8 +2,8 @@
 """Draws every picture of the app icon (mark.py) into the repository: python3 tools/icon/make_icons.py
 
 iOS: light, dark and tinted, 1024 px, opaque. Windows: ayime.ico (dark; the programs, the installer
-and the list of input methods, where it cannot change), ayime-light.ico (the settings window on a
-light taskbar) and the notification icon for dark and light taskbars, without a background.
+and the list of input methods, where it cannot change) and the notification icon for dark and
+light taskbars, without a background.
 Needs Pillow and shapely."""
 import io
 import struct
@@ -67,10 +67,10 @@ def write_ico(path: Path, images: list[Image.Image]) -> None:
     path.write_bytes(out)
 
 
-def windows(px: int, colours) -> Image.Image:
+def windows(px: int) -> Image.Image:
     if px <= 40:
-        return tile(px, SMALL, colours, radius=0.225)
-    return tile(px, LARGE, colours, inset=0.05, radius=0.2)
+        return tile(px, SMALL, DARK, radius=0.225)
+    return tile(px, LARGE, DARK, inset=0.05, radius=0.2)
 
 
 def main() -> None:
@@ -78,8 +78,7 @@ def main() -> None:
     for name, colours in (("AppIcon", LIGHT), ("AppIcon-Dark", DARK), ("AppIcon-Tinted", TINTED)):
         tile(1024, LARGE, colours).convert("L" if colours is TINTED else "RGB").save(ios / f"{name}.png", optimize=True)
     res = ROOT / "windows/resources"
-    write_ico(res / "ayime.ico", [windows(s, DARK) for s in SIZES])
-    write_ico(res / "ayime-light.ico", [windows(s, LIGHT) for s in SIZES])
+    write_ico(res / "ayime.ico", [windows(s) for s in SIZES])
     for name, colours in (("dark", DARK), ("light", LIGHT)):
         write_ico(res / f"tray-{name}.ico", [mark(s, TINY if s <= 20 else SMALL, colours, 1.06) for s in TRAY])
 

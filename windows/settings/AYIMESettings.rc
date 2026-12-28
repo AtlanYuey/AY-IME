@@ -2,7 +2,6 @@
 #include "resource.h"
 
 IDI_AYIME ICON "..\\resources\\ayime.ico"
-IDI_AYIME_LIGHT ICON "..\\resources\\ayime-light.ico"
 1 RT_MANIFEST "AYIMESettings.manifest"
 
 VS_VERSION_INFO VERSIONINFO

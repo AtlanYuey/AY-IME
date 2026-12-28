@@ -166,20 +166,6 @@ bool SystemIsDark() {
     return value == 0;
 }
 
-// In the taskbar the app icon is light or dark like the taskbar itself.
-void ApplyIcon(HWND hwnd) {
-    DWORD light = 0, size = sizeof(light);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS)
-        light = 0;
-    for (const WPARAM kind : {WPARAM(ICON_BIG), WPARAM(ICON_SMALL)}) {
-        const int width = GetSystemMetrics(kind == ICON_BIG ? SM_CXICON : SM_CXSMICON);
-        const HANDLE icon = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(light ? IDI_AYIME_LIGHT : IDI_AYIME),
-                                       IMAGE_ICON, width, width, LR_SHARED);
-        if (icon) SendMessageW(hwnd, WM_SETICON, kind, reinterpret_cast<LPARAM>(icon));
-    }
-}
-
 std::string AccentJson() {
     const AccentPalette p = ReadAccentPalette();
     auto hex = [](uint32_t c) {
@@ -802,7 +788,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:
             if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
                 ApplyFrame();
-                ApplyIcon(hwnd);
                 Post(std::string("{\"type\":\"theme\",\"dark\":") + (g.dark ? "true" : "false") + ",\"mica\":" +
                      (g.mica ? "true" : "false") + "," + AccentJson() + "}");
             }
@@ -930,7 +915,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int show) {
         if (single) CloseHandle(single);
         return 1;
     }
-    ApplyIcon(hwnd);
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
 

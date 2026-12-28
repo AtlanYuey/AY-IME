@@ -116,6 +116,7 @@ std::optional<Settings> Settings::TryLoad() {
         if (auto v = in->get("spaceSelectsFirst")) s.spaceSelectsFirst = v->asBool(s.spaceSelectsFirst);
         if (auto v = in->get("directCapitals")) s.directCapitals = v->asBool(s.directCapitals);
         if (auto v = in->get("faces")) s.faces = v->asBool(s.faces);
+        if (auto v = in->get("fixTypos")) s.fixTypos = v->asBool(s.fixTypos);
         if (auto v = in->get("traditional")) s.traditional = v->asBool(s.traditional);
     }
     if (auto h = root.get("hotwords")) {
@@ -208,6 +209,7 @@ void Settings::Save() const {
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
     boo(in, "directCapitals", s.directCapitals);
     boo(in, "faces", s.faces);
+    boo(in, "fixTypos", s.fixTypos);
     boo(in, "traditional", s.traditional);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");
@@ -392,6 +394,18 @@ static std::string Sha256Hex(const std::string& data) {
     return out;
 }
 
+// nijao → 你好 (data/rime/lua/ay_fix.lua). The words of the corrected letters come from a translator of
+// its own that learns nothing; what is chosen is learned by the main one.
+static constexpr const char* kTypoPatch =
+    "  engine/filters/@before 1: lua_filter@*ay_fix*F\n"
+    "  ay_fix:\n"
+    "    dictionary: wanxiang\n"
+    "    prism: wanxiang\n"
+    "    enable_user_dict: false\n"
+    "    contextual_suggestions: true\n"
+    "    max_homophones: 8\n"
+    "    initial_quality: 3\n";
+
 RimeConfig RenderRimeConfig(const Settings& in) {
     Settings s = in.Sanitized();
     RimeConfig c;
@@ -418,7 +432,7 @@ RimeConfig RenderRimeConfig(const Settings& in) {
                                       "  engine/processors/@before 0: lua_processor@*ay_modes*P\n"
                                       "  recognizer/patterns/ay_v: \"^v([-+(.0-9].*|[a-z]+[(].*|u[+]?[0-9a-f]*[0-9][0-9a-f]*|u[+])$\"\n"
                                       "  ay_symbols/faces: " + (s.faces ? "true" : "false") + "\n"
-                                      "  ay_symbols/face_at: 5\n" + FuzzyPatch(s) + KeyPatch(s);
+                                      "  ay_symbols/face_at: 5\n" + (s.fixTypos ? kTypoPatch : "") + FuzzyPatch(s) + KeyPatch(s);
     c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;
     for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";

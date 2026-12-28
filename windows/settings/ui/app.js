@@ -15,6 +15,7 @@ const DEFAULTS = {
     spaceSelectsFirst: true,
     directCapitals: true,
     faces: true,
+    fixTypos: true,
     traditional: false,
   },
   hotwords: { autoUpdate: true },

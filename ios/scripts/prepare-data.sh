@@ -36,7 +36,7 @@ rm -rf "$OUT"/.github "$OUT"/custom "$OUT"/简纯+.trime.yaml 2>/dev/null || tru
 
 echo "==> language model"
 cp "$ROOT"/data/rime/lua/*.lua "$OUT/lua/"
-cp "$ROOT"/data/rime/*.txt "$OUT/"
+cp "$ROOT"/data/rime/*.txt "$ROOT"/data/rime/*.bin "$OUT/"
 curl -fsSL --retry 3 -o "$WORK/full.gram" \
   "https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram"
 curl -fsSL --retry 3 -o "$WORK/darts.h" "https://raw.githubusercontent.com/rime/librime/1.18.0/include/darts.h"

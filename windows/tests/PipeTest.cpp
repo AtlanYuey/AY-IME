@@ -298,6 +298,13 @@ int wmain(int argc, wchar_t** argv) {
     }
     press(k::Space);
     check("two trees", r.commit == L"林");
+    type("nijao");
+    check("a key beside the right one", r.composing());
+    press(k::Space);
+    check("你好 all the same", r.commit == L"你好");
+    type("jintiantisnqi");
+    press(k::Space);
+    check("in a longer one", r.commit == L"今天天气");
     type("video");
     press(k::Space);
     check("v also begins English words", r.commit.find(L"video") != std::wstring::npos);

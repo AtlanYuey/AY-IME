@@ -845,6 +845,11 @@ final class ScreensTests: XCTestCase {
         save("mode-u")
         press("空格", in: app)
         expect(text, "56088壹佰贰拾叁林", "two trees")
+        letters("nijao", in: app)
+        pause(0.8)
+        save("typo")
+        press("空格", in: app)
+        expect(text, "56088壹佰贰拾叁林你好", "a key beside the right one")
     }
 
     private func type(_ text: String, in app: XCUIApplication) {

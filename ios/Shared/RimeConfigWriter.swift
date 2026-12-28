@@ -32,6 +32,7 @@ enum RimeConfigWriter {
             + backspacePatch
             + contextPatch
             + modePatch
+            + typoPatch(settings.input.fixTypos)
             + symbolPatch(faces: settings.input.faces, modes: true)
             + fuzzyPatch(settings.input.fuzzy)
         files["wanxiang_t9.custom.yaml"] = header + "patch:\n"
@@ -71,6 +72,23 @@ enum RimeConfigWriter {
       recognizer/patterns/ay_v: "^v([-+(.0-9].*|[a-z]+[(].*|u[+]?[0-9a-f]*[0-9][0-9a-f]*|u[+])$"
 
     """
+
+    /// nijao → 你好, 26 keys only: data/rime/lua/ay_fix.lua. The words of the corrected letters come from
+    /// a translator of its own that learns nothing; what is chosen is learned by the main one.
+    static func typoPatch(_ on: Bool) -> String {
+        guard on else { return "" }
+        return """
+          engine/filters/@before 1: lua_filter@*ay_fix*F
+          ay_fix:
+            dictionary: wanxiang
+            prism: wanxiang
+            enable_user_dict: false
+            contextual_suggestions: true
+            max_homophones: 8
+            initial_quality: 3
+
+        """
+    }
 
     /// ℃ behind 度 when a number is in front of it, faces behind 哈哈: data/rime/lua/ay_symbols.lua.
     static func symbolPatch(faces: Bool, modes: Bool) -> String {

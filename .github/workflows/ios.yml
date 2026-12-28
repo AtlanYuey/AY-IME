@@ -186,8 +186,12 @@ jobs:
       - name: Walk through the app
         run: |
           mkdir -p shots
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install cryptography
+          "$RUNNER_TEMP/venv/bin/python" ios/UITests/computer.py 47999 shots > "$RUNNER_TEMP/link" 2> shots/computer-errors.txt &
+          until [ -s "$RUNNER_TEMP/link" ]; do sleep 0.5; done
           cd ios
-          TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
+          TEST_RUNNER_PAIR_URL="$(cat "$RUNNER_TEMP/link")" \
+            TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
             test-without-building 2>&1 | grep -E 'error:|KEYS:|VALUE:|NO KEY|Test Case|\*\* ' || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact \

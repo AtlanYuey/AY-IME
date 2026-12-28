@@ -48,6 +48,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
   "sync": {                     // 局域网同步（docs/SYNC.md）
     "enabled": false,           // Windows 默认关闭（打开后才监听端口）；iOS 默认开启，配对后才生效
     "clipboard": true,          // 剪贴板
+    "sendCopies": true,         // 仅 iOS：键盘显示时，把这台设备上复制的内容发给其他设备
     "dictionary": true,         // 用户词库（自造词与词频）
     "ai": true                  // AI 翻译的服务、密钥、模型与目标语言
   },
@@ -96,7 +97,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 | `Logs\` | Rime 日志 |
 | `ai.dat` | AI 翻译的服务、密钥、模型与目标语言，用 DPAPI 加密（只有当前 Windows 用户能解开） |
 | `chatgpt.dat` | ChatGPT 登录凭证，用 DPAPI 加密，不会同步到其他设备 |
-| `sync\devices.json` | 局域网同步：本机 ID 与已配对设备，设备密钥用 DPAPI 加密 |
+| `sync\devices.json` | 局域网同步：本机 ID、私钥与设备组成员，密钥用 DPAPI 加密 |
 
 ## iOS 端的其他文件
 
@@ -104,4 +105,5 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 
 | 文件 | 内容 |
 | --- | --- |
-| `sync.json` | 局域网同步：本机 ID、已配对电脑与地址、剪贴板和词库同步进度。设备密钥存在钥匙串里 |
+| `sync.json` | 设备互联：本机 ID、设备组成员与地址、词库同步进度。私钥存在钥匙串里 |
+| `clips.json` | 剪贴板列表：本机和其他设备复制的内容 |

@@ -153,6 +153,64 @@ final class ScreensTests: XCTestCase {
         print("VALUE:", String(describing: field.value))
     }
 
+    // MARK: other devices
+
+    /// Pairs with the computer that the workflow runs next to the simulator (computer.py); what is
+    /// copied there has to show up here, and the other way round.
+    func testDevices() throws {
+        guard let link = ProcessInfo.processInfo.environment["PAIR_URL"], let url = URL(string: link) else { throw XCTSkip("no computer") }
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launch()
+        pause(1)
+        app.open(url)
+        let pair = app.buttons["配对"].firstMatch
+        XCTAssertTrue(pair.waitForExistence(timeout: 8), "no pairing sheet")
+        save("pairing")
+        pair.tap()
+        XCTAssertTrue(app.staticTexts["配对成功"].waitForExistence(timeout: 20), "not paired")
+        save("paired")
+        app.buttons["完成"].firstMatch.tap()
+        pause(1)
+        let row = app.staticTexts["设备互联"].firstMatch
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        XCTAssertTrue(app.staticTexts["书房电脑"].waitForExistence(timeout: 5), "no device")
+        pause(2)
+        save("devices")
+        app.swipeUp()
+        pause(1)
+        save("devices-more")
+        app.swipeDown()
+        app.swipeDown()
+        app.buttons["添加设备"].firstMatch.tap()
+        pause(1)
+        save("add-computer")
+        app.buttons["添加手机或平板"].firstMatch.tap()
+        XCTAssertTrue(app.images["配对二维码"].waitForExistence(timeout: 8), "no QR code")
+        pause(1)
+        save("add-phone")
+        app.buttons["完成"].firstMatch.tap()
+
+        guard let text = openTestPage(app) else { return XCTFail("no keyboard") }
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '粘贴另一台设备上复制的'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 12), "nothing offered")
+        save("copied-elsewhere")
+        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        expect(text, "电脑上刚复制的一句话", "one tap types it")
+        text.press(forDuration: 1.2)
+        pause(1)
+        save("long-press")
+        for name in ["全选", "Select All"] where app.menuItems[name].exists { app.menuItems[name].tap(); break }
+        pause(1)
+        for name in ["拷贝", "Copy"] where app.menuItems[name].exists { app.menuItems[name].tap(); break }
+        pause(3)
+        save("copied-here")
+        press("剪贴板", in: app)
+        pause(2)
+        save("clipboard")
+    }
+
     // MARK: the real keyboard, on the test page of the app
 
     private func element(_ label: String, in app: XCUIApplication) -> XCUIElement {

@@ -180,6 +180,7 @@ final class KeyboardViewController: UIInputViewController {
         sync.keyboardAppeared(settings: settings, hasAccess: hasAccess)
         if page == .numbers { showCandidates() }
         deliverTouchesAtOnce()
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
     }
 
     /// Only now the keyboard knows whether it is dark: before, it still has the light look it was
@@ -210,13 +211,16 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// iOS holds touches near the left and right edge back until it knows that they are no edge
-    /// swipe: Q, A, P or the arrows would answer late.
+    /// swipe, and may keep them: Q, A, P or the arrows would answer late or not at all. These
+    /// gestures are the system's, on the views around the keyboard, and come back at any time.
     private func deliverTouchesAtOnce() {
         var next: UIView? = view.superview
         while let above = next {
-            for gesture in above.gestureRecognizers ?? [] where gesture.delaysTouchesBegan || gesture.delaysTouchesEnded {
+            for gesture in above.gestureRecognizers ?? []
+            where gesture.delaysTouchesBegan || gesture.delaysTouchesEnded || gesture is UIScreenEdgePanGestureRecognizer {
                 gesture.delaysTouchesBegan = false
                 gesture.delaysTouchesEnded = false
+                gesture.cancelsTouchesInView = false
             }
             next = above.superview
         }
@@ -291,6 +295,7 @@ final class KeyboardViewController: UIInputViewController {
         root.keys.onAction = { [weak self] action in self?.handle(action) }
         root.keys.onKeyDown = { [weak self] model in self?.feedback.keyDown(model) }
         root.keys.onPress = { [weak self] model in
+            self?.deliverTouchesAtOnce()   // for the next finger
             if model.action == .backspace { self?.deletedThisPress = "" }
         }
         root.keys.onDisabledKey = { [weak self] in self?.refreshLayout() }   // apps tell late that there is text

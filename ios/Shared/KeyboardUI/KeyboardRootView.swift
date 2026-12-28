@@ -42,7 +42,7 @@ final class KeyboardRootView: UIView {
         strip = TranslateStrip(style: style)
         choices = TranslateChoices(style: style)
         super.init(frame: .zero)
-        backgroundColor = .clear
+        backgroundColor = style.ground
         overrideUserInterfaceStyle = style.isDark ? .dark : .light
         addSubview(bar)
         addSubview(keys)
@@ -102,6 +102,7 @@ final class KeyboardRootView: UIView {
     func update(style: KeyboardStyle, layout: KeyboardLayout, showPinyin: Bool) {
         self.style = style
         self.showPinyin = showPinyin
+        backgroundColor = style.ground
         overrideUserInterfaceStyle = style.isDark ? .dark : .light
         panel.headerHeight = barHeight
         clipboard.headerHeight = barHeight

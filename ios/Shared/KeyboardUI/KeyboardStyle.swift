@@ -63,6 +63,10 @@ struct KeyboardStyle: Equatable {
     var separator: UIColor { isDark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.11) }
     var pressedCandidate: UIColor { isDark ? UIColor(white: 1, alpha: 0.2) : UIColor(white: 0, alpha: 0.13) }
     var popupFill: UIColor { isDark ? UIColor(white: Self.isModernDesign ? 0.32 : 0.42, alpha: 1) : .white }
+    /// Under the whole keyboard, too faint to see. Developers report (developer.apple.com/forums/thread/702798)
+    /// that iOS keeps touches from a keyboard that land on a transparent place. Between the keys, a
+    /// third of the letter rows, there was nothing drawn; no test inside an app shows this.
+    var ground: UIColor { UIColor(white: isDark ? 0 : 1, alpha: 0.02) }
     /// Approximates the system keyboard backdrop, for previews inside the app.
     var previewBackground: UIColor {
         guard Self.isModernDesign else {

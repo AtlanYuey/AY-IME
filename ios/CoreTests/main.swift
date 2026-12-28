@@ -97,7 +97,7 @@ check("an empty pair", Pairs.isEmpty(before: "看《", after: "》。") && !Pair
 func first(_ text: String, _ n: Int = 1, chinese: Bool = true) -> [String] {
     Array(SymbolGuess.row(before: text, chinese: chinese, pairs: true).prefix(n))
 }
-for (text, wanted) in [("打了8", "%"), ("3+5", "="), ("2026", "-"), ("2026-12", "-"), ("下午3", ":"), ("12.5", "%"),
+for (text, wanted) in [("打了8", "%"), ("3+5", "="), ("2026", "年"), ("2026-12", "-"), ("下午3", "点"), ("12.5", "%"),
                        ("你好", "，"), ("你在干什么", "？"), ("今天天气不错，我们去公园", "。"), ("太好啦", "！"), ("他说", "："),
                        ("苹果、香蕉", "、"), ("（见上文", "）"), ("《红楼梦", "》"), ("他说：", "“”"), ("", "“”"), ("价格¥99", "."),
                        ("me@example", ".")] {
@@ -341,6 +341,21 @@ check("deleted: as the app says", front.begin(told: "今天，你", now: 21.5) =
 check("no more than the model reads", front.begin(told: "一二三四五六七八九十", now: 30) == "三四五六七八九十")
 check("numbers and Latin letters end it", front.begin(told: "第3个", now: 40) == "个" && front.begin(told: "用iPhone", now: 41).isEmpty)
 check("nothing there", front.begin(told: nil, now: 50).isEmpty)
+
+
+// MARK: units behind numbers
+
+check("temperature", UnitGuess.after("今天气温30").prefix(2) == ["℃", "度"])
+check("alcohol", UnitGuess.after("这个酒精是30").first == "°")
+check("angle", UnitGuess.after("向左旋转45").first == "°")
+check("price", UnitGuess.after("这件衣服卖120").first == "元")
+check("the nearest word counts", UnitGuess.after("天气热，买了3").first == "元" && UnitGuess.after("买了温度计，现在36.5").first == "℃")
+check("year, month, day", UnitGuess.known("2026") == ["年"] && UnitGuess.known("2026年12").first == "月" && UnitGuess.known("12月5").first == "日")
+check("only this sentence", UnitGuess.known("今天很热。我有3").isEmpty)
+check("no units", UnitGuess.after("iPhone17").isEmpty && UnitGuess.after("度").isEmpty && UnitGuess.after("3+5").isEmpty && UnitGuess.after("13800138000").isEmpty)
+check("number page", first("气温30") == ["℃"] && first("30") == ["%"] && first("30", chinese: false) == ["%"])
+let faces = Faces(text: "# x\n哈哈 笑死\t😂\t(≧▽≦)\n猫\t🐱")
+check("faces", faces.after("笑死") == ["😂", "(≧▽≦)"] && faces.after("猫") == ["🐱"] && faces.after("狗").isEmpty)
 
 print(failures == 0 ? "OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

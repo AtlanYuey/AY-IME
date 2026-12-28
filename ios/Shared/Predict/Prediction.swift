@@ -6,6 +6,8 @@ enum Prediction {
     static let words: NextWords? = find("next_words.tsv").flatMap { NextWords(url: $0) }
     static let letters: LetterModel? = find("letters.bin").flatMap { try? Data(contentsOf: $0) }.flatMap { LetterModel(data: $0) }
 
+    static let faces: Faces? = find("ay_faces.txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map { Faces(text: $0) }
+
     private static func find(_ file: String) -> URL? {
         let own = Bundle.main.bundleURL
         return [own.appendingPathComponent("Predict/\(file)"),

@@ -14,6 +14,7 @@ const DEFAULTS = {
     fuzzy: { zh_z: false, ch_c: false, sh_s: false, n_l: false, f_h: false, r_l: false, an_ang: false, en_eng: false, in_ing: false },
     spaceSelectsFirst: true,
     directCapitals: true,
+    faces: true,
     traditional: false,
   },
   hotwords: { autoUpdate: true },

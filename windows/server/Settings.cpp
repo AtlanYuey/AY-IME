@@ -115,6 +115,7 @@ std::optional<Settings> Settings::TryLoad() {
         }
         if (auto v = in->get("spaceSelectsFirst")) s.spaceSelectsFirst = v->asBool(s.spaceSelectsFirst);
         if (auto v = in->get("directCapitals")) s.directCapitals = v->asBool(s.directCapitals);
+        if (auto v = in->get("faces")) s.faces = v->asBool(s.faces);
         if (auto v = in->get("traditional")) s.traditional = v->asBool(s.traditional);
     }
     if (auto h = root.get("hotwords")) {
@@ -205,6 +206,7 @@ void Settings::Save() const {
     boo(f, "an_ang", s.fuzzy_an_ang); boo(f, "en_eng", s.fuzzy_en_eng); boo(f, "in_ing", s.fuzzy_in_ing);
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
     boo(in, "directCapitals", s.directCapitals);
+    boo(in, "faces", s.faces);
     boo(in, "traditional", s.traditional);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");
@@ -404,7 +406,12 @@ RimeConfig RenderRimeConfig(const Settings& in) {
                                       // Words are chosen by the one written before them, too, and one that fits
                                       // goes ahead of one that was once chosen (data/rime/lua/ay_rank.lua).
                                       "  engine/filters/@before 0: lua_filter@*ay_rank\n"
-                                      "  translator/contextual_suggestions: true\n" + FuzzyPatch(s) + KeyPatch(s);
+                                      "  translator/contextual_suggestions: true\n"
+                                      // Signs behind numbers, faces behind 哈哈 (data/rime/lua/ay_symbols.lua).
+                                      "  engine/filters/+:\n"
+                                      "    - lua_filter@*ay_symbols\n"
+                                      "  ay_symbols/faces: " + (s.faces ? "true" : "false") + "\n"
+                                      "  ay_symbols/face_at: 5\n" + FuzzyPatch(s) + KeyPatch(s);
     c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;
     for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";

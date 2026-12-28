@@ -25,9 +25,14 @@ struct Preceding {
     /// A word begins, and the app says that `told` is in front of it. Returns the Chinese characters
     /// right in front of the caret, none behind a comma, a number or a Latin word.
     mutating func begin(told: String?, now: Double) -> String {
+        String(line(told: told, now: now).reversed().prefix(Self.length).prefix(while: Self.isChinese).reversed())
+    }
+
+    /// Everything known to be in front of the caret, up to 64 characters.
+    mutating func line(told: String?, now: Double) -> String {
         let told = told ?? ""
         if now - time >= Self.patience || last.isEmpty || told.hasSuffix(last) { text = String(told.suffix(64)) }
-        return String(text.reversed().prefix(Self.length).prefix(while: Self.isChinese).reversed())
+        return text
     }
 
     private static func isChinese(_ c: Character) -> Bool {

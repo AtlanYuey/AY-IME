@@ -29,6 +29,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var traditional = false            // 繁体输出 (toolbar 繁 button)
         var nextWords = true               // 联想: after a word, the words that often follow it
         var pairSymbols = true             // 《 gives 《》 with the caret in between
+        var faces = true                   // 哈哈 also offers 😂 and (≧▽≦)
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -39,6 +40,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             traditional = (try? c.decode(Bool.self, forKey: .traditional)) ?? false
             nextWords = (try? c.decode(Bool.self, forKey: .nextWords)) ?? true
             pairSymbols = (try? c.decode(Bool.self, forKey: .pairSymbols)) ?? true
+            faces = (try? c.decode(Bool.self, forKey: .faces)) ?? true
         }
     }
 

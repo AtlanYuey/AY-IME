@@ -1,0 +1,102 @@
+# What a word can also be written as behind a number. Read by lua/ay_symbols.lua while a word is typed,
+# and by the iPhone keyboard (UnitGuess.swift) for what it offers after a number.
+#
+# word <TAB> signs, the likely one first <TAB> optional: other signs if one of these words is in front:
+# "words: signs", several separated by ";". Words by "|".
+度	℃ °	酒|啤|葡萄: ° %vol; 角|转|旋|倾|斜|弯|纬|经|方位|坡|仰|俯: ° ℃; 华氏: ℉ °F; 电|千瓦|近视|散光|镜片: °
+摄氏度	℃
+华氏度	℉
+个百分点	%
+百分比	%
+米	m
+厘米	cm
+公分	cm
+毫米	mm
+微米	μm
+纳米	nm
+分米	dm
+千米	km
+公里	km	速|每小时|时速: km/h km
+英里	mi
+英尺	ft
+英寸	″ in
+寸	″
+平方	㎡ ²
+平	㎡
+平米	㎡
+平方米	㎡
+平方公里	km²
+平方千米	km²
+平方厘米	cm²
+立方	m³ ³
+立方米	m³
+立方厘米	cm³
+升	L
+毫升	mL
+加仑	gal
+克	g
+千克	kg
+公斤	kg
+毫克	mg
+微克	μg
+吨	t
+磅	lb
+小时	h
+分钟	min
+秒	s
+秒钟	s
+毫秒	ms
+微秒	μs
+瓦	W
+千瓦	kW
+千瓦时	kWh
+度电	kWh
+伏	V
+伏特	V
+毫伏	mV
+安	A
+安培	A
+毫安	mA
+毫安时	mAh
+欧姆	Ω
+赫兹	Hz
+千赫	kHz
+兆赫	MHz
+分贝	dB
+帕	Pa
+千帕	kPa
+兆帕	MPa
+牛	N
+牛顿	N
+焦	J
+焦耳	J
+千焦	kJ
+卡路里	cal
+千卡	kcal
+大卡	kcal
+兆	MB M
+吉	GB
+吉字节	GB
+倍	× x
+到	～ -
+至	～ -
+比	:
+点	. :	上午|下午|早上|晚上|中午|凌晨|今晚|明早|今早|明天|今天: :
+乘	×
+乘以	×
+除	÷
+除以	÷
+加	+
+加上	+
+减	-
+减去	-
+等于	=
+大于	> ≥
+小于	< ≤
+约等于	≈
+不等于	≠
+次方	^
+平方根	√
+页	P
+加减	±
+正负	±

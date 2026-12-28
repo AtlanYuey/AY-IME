@@ -189,9 +189,11 @@ final class KeyboardEngine {
         rime.setOption(s, "s2tw", false)
     }
 
-    /// The text that the next word follows on (see data/rime/lua/ay_context.lua).
-    func follow(on text: String) {
+    /// The text that the next word follows on: `text` for the language model (data/rime/lua/ay_context.lua),
+    /// the whole `line` for signs behind numbers (ay_symbols.lua).
+    func follow(on text: String, line: String) {
         guard isReady else { return }
+        rime.setProperty(session, "ay_line", line)
         rime.setProperty(session, "ay_before", text)
     }
 

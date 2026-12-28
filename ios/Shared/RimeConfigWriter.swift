@@ -31,11 +31,13 @@ enum RimeConfigWriter {
             + hotwordPatch(prism: "ay_hotwords")
             + backspacePatch
             + contextPatch
+            + symbolPatch(faces: settings.input.faces)
             + fuzzyPatch(settings.input.fuzzy)
         files["wanxiang_t9.custom.yaml"] = header + "patch:\n"
             + hotwordPatch(prism: "ay_hotwords_t9")
             + backspacePatch
             + contextPatch
+            + symbolPatch(faces: settings.input.faces)
         files["ay_hotwords.schema.yaml"] = hotwordSchema(id: "ay_hotwords", t9: false, fuzzy: fuzzyRules(settings.input.fuzzy))
         files["ay_hotwords_t9.schema.yaml"] = hotwordSchema(id: "ay_hotwords_t9", t9: true, fuzzy: [])
 
@@ -61,6 +63,17 @@ enum RimeConfigWriter {
       translator/contextual_suggestions: true
 
     """
+
+    /// ℃ behind 度 when a number is in front of it, faces behind 哈哈: data/rime/lua/ay_symbols.lua.
+    static func symbolPatch(faces: Bool) -> String {
+        """
+          engine/filters/+:
+            - lua_filter@*ay_symbols
+          ay_symbols/faces: \(faces)
+          ay_symbols/face_at: 4
+
+        """
+    }
 
     static func hotwordPatch(prism: String) -> String {
         """

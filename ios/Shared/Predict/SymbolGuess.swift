@@ -28,7 +28,9 @@ enum SymbolGuess {
         let comma = chinese ? "，" : ",", stop = chinese ? "。" : ".", colon = chinese ? "：" : ":"
         guard let last = line.last else { return chinese ? ["“”", "《》", "（）", "#", "@", "-"] : ["\"\"", "(", "#", "@", "-"] }
 
-        if last.isASCII, last.isNumber { return afterNumber(line, comma, stop, colon) }
+        if last.isASCII, last.isNumber {
+            return (chinese ? Array(UnitGuess.known(line).prefix(3)) : []) + afterNumber(line, comma, stop, colon)
+        }
         if "+-×÷*/=".contains(last), line.dropLast().last(where: { $0 != " " })?.isNumber == true {
             return ["-", chinese ? "（）" : "()", ".", "¥", "$"]
         }

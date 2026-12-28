@@ -36,6 +36,7 @@ rm -rf "$OUT"/.github "$OUT"/custom "$OUT"/简纯+.trime.yaml 2>/dev/null || tru
 
 echo "==> language model"
 cp "$ROOT"/data/rime/lua/*.lua "$OUT/lua/"
+cp "$ROOT"/data/rime/*.txt "$OUT/"
 curl -fsSL --retry 3 -o "$WORK/full.gram" \
   "https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram"
 curl -fsSL --retry 3 -o "$WORK/darts.h" "https://raw.githubusercontent.com/rime/librime/1.18.0/include/darts.h"
@@ -46,6 +47,7 @@ rm -f "$WORK/full.gram"
 echo "==> next words and letter statistics"
 rm -rf "$IOS_DIR/Keyboard/Predict"
 python3 "$ROOT/tools/predict/build_predict.py" "$OUT" "$IOS_DIR/Keyboard/Predict"
+cp "$ROOT/data/rime/ay_faces.txt" "$IOS_DIR/Keyboard/Predict/"
 
 echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"

@@ -30,8 +30,9 @@ struct InputSettingsView: View {
                         if !on { try? FileManager.default.removeItem(at: AppGroup.nextWordsURL) }
                     }))
                 Toggle("成对输入符号", isOn: $model.settings.input.pairSymbols)
+                Toggle("推荐表情和颜表情", isOn: $model.settings.input.faces)
             } footer: {
-                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。\n联想会记住你常连着输入的词，只保存在这台手机上，关闭时一并删除。\n成对输入时，按一下「《」就出现「《》」，光标停在中间；再按「》」会跳到后面。")
+                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。\n联想会记住你常连着输入的词，只保存在这台手机上，关闭时一并删除。\n成对输入时，按一下「《」就出现「《》」，光标停在中间；再按「》」会跳到后面。\n打「哈哈」「无语」这类词时，候选里会带上 😂 和 (≧▽≦)。")
             }
 
             Section {

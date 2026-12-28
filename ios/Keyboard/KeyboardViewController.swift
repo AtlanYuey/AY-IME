@@ -136,6 +136,7 @@ final class KeyboardViewController: UIInputViewController {
         Task.detached(priority: .utility) {   // ready before the first key
             _ = Prediction.letters
             _ = Prediction.words
+            _ = Prediction.faces
         }
 
         DarwinNotificationBridge.observe(.settingsChanged)
@@ -1229,6 +1230,9 @@ final class KeyboardViewController: UIInputViewController {
             words.append(word)
         }
         nextWords = Array(words.prefix(16))
+        if settings.input.faces, let faces = Prediction.faces?.after(text), !faces.isEmpty {
+            nextWords.insert(contentsOf: faces, at: min(2, nextWords.count))
+        }
     }
 
     private func typeNextWord(_ word: String) {
@@ -1303,6 +1307,15 @@ final class KeyboardViewController: UIInputViewController {
         let word = chinese && !isSecureField ? takeWord() : ""
         endRun()
         typeSymbol(text, after: word)
+        // Behind a number: its unit, by what the number is about.
+        guard page == .letters, settings.input.nextWords, chinese, !isSecureField, text.last?.isNumber == true else { return }
+        nextWords = UnitGuess.after(lineBefore())
+        if !nextWords.isEmpty { showCandidates() }
+    }
+
+    /// The text in front of the caret as far as the keyboard knows, also right after typing.
+    private func lineBefore() -> String {
+        preceding.line(told: hasDraft ? translator.draft : textDocumentProxy.documentContextBeforeInput, now: CACurrentMediaTime())
     }
 
     /// The engine is not ready and letters wait for it: what is typed behind them has to wait, too.
@@ -1471,8 +1484,8 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         if !isComposing, (0x21..<0x7f).contains(code) {   // a word begins
-            engine.follow(on: preceding.begin(told: hasDraft ? translator.draft : textDocumentProxy.documentContextBeforeInput,
-                                              now: CACurrentMediaTime()))
+            let line = lineBefore()
+            engine.follow(on: preceding.begin(told: line, now: CACurrentMediaTime()), line: line)
         }
         let handled = engine.process(code, mask: mask)
         if let commit = engine.takeCommit() {

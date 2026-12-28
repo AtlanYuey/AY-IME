@@ -24,6 +24,7 @@ struct Settings {
     bool fuzzy_an_ang = false, fuzzy_en_eng = false, fuzzy_in_ing = false;
     bool spaceSelectsFirst = true;
     bool directCapitals = true;   // Shift + letter types the capital; off: it looks for English words
+    bool faces = true;                   // 哈哈 also offers 😂 and (≧▽≦)
     bool pairSymbols = true;             // windows.pairSymbols: 《 gives 《》 with the caret in between
     bool traditional = false;
     // hot words

@@ -297,12 +297,14 @@ AiService* Ai::Find(const std::string& id) {
     return nullptr;
 }
 
+bool Ai::HasChatGpt() const { return chatgpt_->SignedIn() || (accountElsewhere && accountElsewhere()); }
+
 std::string Ai::ActiveId() {
-    if (prefs_.service == "chatgpt" && chatgpt_->SignedIn()) return "chatgpt";
+    if (prefs_.service == "chatgpt" && HasChatGpt()) return "chatgpt";
     if (Find(prefs_.service)) return prefs_.service;
     for (const auto& s : services_)
         if (!s.deleted) return s.id;
-    return chatgpt_->SignedIn() ? "chatgpt" : "";
+    return HasChatGpt() ? "chatgpt" : "";
 }
 
 bool Ai::Ready() {
@@ -457,7 +459,21 @@ AiResult Ai::Translate(const std::string& text, const std::string& service, cons
     for (size_t at = 0; (at = system.find("{language}", at)) != std::string::npos; at += language.size())
         system.replace(at, 10, language);
 
-    if (id == "chatgpt") return chatgpt_->Ask(system, text);
+    if (id == "chatgpt") {
+        if (chatgpt_->SignedIn() || !translateElsewhere) return chatgpt_->Ask(system, text);
+        std::string wanted;
+        {
+            std::lock_guard lock(mutex_);
+            wanted = target.empty() ? prefs_.target : target;
+        }
+        json::Value answer;
+        const std::string elsewhere = translateElsewhere(text, wanted);
+        if (elsewhere.empty() || !json::Parse(elsewhere, answer)) return chatgpt_->Ask(system, text);   // says what is missing
+        result.text = json::Text(answer, "text");
+        result.ok = !result.text.empty();
+        if (!result.ok) result.error = json::Text(answer, "message").empty() ? "登录了 ChatGPT 的电脑没有给出译文" : json::Text(answer, "message");
+        return result;
+    }
     if (chosen.id.empty()) {
         result.error = "还没有添加 AI 服务";
         return result;

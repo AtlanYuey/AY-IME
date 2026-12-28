@@ -31,6 +31,14 @@ Bytes Hkdf(const Bytes& ikm, const Bytes& salt, std::string_view info, size_t le
 bool Seal(const Bytes& key, const uint8_t (&nonce)[kNonceSize], const uint8_t* plain, size_t size, Bytes& out);
 bool Open(const Bytes& key, const uint8_t (&nonce)[kNonceSize], const uint8_t* sealed, size_t size, Bytes& out);
 
+// The P-256 key pair of this device. The public key is 04‖X‖Y (65 bytes); the private one is
+// the CNG blob BCRYPT_ECCPRIVATE_BLOB, which also contains the public one.
+constexpr size_t kPointSize = 65;
+Bytes NewPrivateKey();
+Bytes PublicKey(const Bytes& privateKey);
+// SHA-256 of the ECDH secret (big-endian X) with another device; empty when its key is no good.
+Bytes Agree(const Bytes& privateKey, const Bytes& theirs);
+
 std::string Base64(const uint8_t* data, size_t size, bool url = false);
 inline std::string Base64(const Bytes& b, bool url = false) { return Base64(b.data(), b.size(), url); }
 // Accepts the standard and URL-safe alphabets, with or without padding.

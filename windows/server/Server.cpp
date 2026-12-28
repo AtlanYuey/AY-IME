@@ -50,7 +50,6 @@ enum MenuId : UINT {
 
 struct RemoteClip {
     std::wstring text;
-    std::string fromId;
     std::string fromName;
 };
 
@@ -213,7 +212,14 @@ int Server::Run() {
 
     ai_ = std::make_unique<Ai>(installDir_ / L"settings" / L"ai" / L"catalog.json");
     ai_->Load();
-    ai_->onChange = [this] { PostMessageW(hwnd_, WM_APP_TRANSLATE, 1, 0); };
+    ai_->onChange = [this] {
+        PostMessageW(hwnd_, WM_APP_TRANSLATE, 1, 0);
+        if (sync_) sync_->AiChanged();
+    };
+    ai_->accountElsewhere = [this] { return sync_ && sync_->AccountElsewhere(); };
+    ai_->translateElsewhere = [this](const std::string& text, const std::string& target) {
+        return sync_ ? sync_->TranslateElsewhere(text, target) : std::string();
+    };
     sync_ = std::make_unique<SyncService>(static_cast<SyncHost&>(*this));
     ApplySync(settings_);
 
@@ -978,8 +984,8 @@ void Server::ApplySync(const Settings& s) {
     clipboardListening_ = listen;
 }
 
-void Server::SetClipboardText(const std::wstring& text, const std::string& fromId, const std::string& fromName) {
-    auto clip = new RemoteClip{text, fromId, fromName};
+void Server::SetClipboardText(const std::wstring& text, const std::string& fromName) {
+    auto clip = new RemoteClip{text, fromName};
     if (!PostMessageW(hwnd_, WM_APP_CLIPSET, 0, reinterpret_cast<LPARAM>(clip))) delete clip;
 }
 
@@ -995,7 +1001,10 @@ void Server::OnClipboardUpdate() {
     static const UINT viewerIgnore = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
     static const UINT history = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
     static const UINT cloud = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        if (CountClipboardFormats() > 0) sync_->ClipboardTaken();
+        return;
+    }
     bool opened = false;
     for (int i = 0; i < 5 && !opened; ++i) {
         opened = OpenClipboard(hwnd_) != FALSE;
@@ -1026,12 +1035,11 @@ void Server::OnClipboardUpdate() {
         }
     }
     CloseClipboard();
-    std::string from;
-    if (!remoteClip_.empty() && text == remoteClip_) from = remoteClipFrom_;
+    const bool ours = !remoteClip_.empty() && text == remoteClip_;
     remoteClip_.clear();
-    remoteClipFrom_.clear();
-    if (text.empty() || text.size() > 512 * 1024) return;
-    sync_->AddClip(WideToUtf8(text), from);
+    if (ours) return;   // it came from another device
+    if (text.empty() || text.size() > 512 * 1024) sync_->ClipboardTaken();
+    else sync_->AddClip(WideToUtf8(text));
 }
 
 void Server::StartHotwordUpdate(bool userInitiated) {
@@ -1252,7 +1260,6 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     GlobalUnlock(mem);
                     if (SetClipboardData(CF_UNICODETEXT, mem)) {
                         remoteClip_ = clip->text;
-                        remoteClipFrom_ = clip->fromId;
                         placed = true;
                         mem = nullptr;   // owned by the clipboard now
                     }
@@ -1260,7 +1267,12 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 if (mem) GlobalFree(mem);
             }
             CloseClipboard();
-            if (placed) Notify(L"月影输入法", L"已收到「" + Utf8ToWide(clip->fromName) + L"」的剪贴板，可以直接粘贴。");
+            // Copied texts go around all the time: say it once.
+            if (placed && !clipNoticeShown_) {
+                clipNoticeShown_ = true;
+                const std::wstring from = clip->fromName.empty() ? L"另一台设备" : L"「" + Utf8ToWide(clip->fromName) + L"」";
+                Notify(L"月影输入法", from + L"上复制的文字已经在剪贴板里，直接粘贴就行。以后不再提示。");
+            }
             return 0;
         }
         case WM_APP_PAIRED: {

@@ -26,7 +26,6 @@ namespace {
 constexpr uint16_t kDefaultPort = 47321;
 constexpr size_t kMaxHandshakeFrame = 4 * 1024;
 constexpr size_t kMaxFrame = 64u * 1024 * 1024;
-constexpr size_t kMaxClips = 20;
 constexpr size_t kMaxClipBytes = 1024 * 1024;
 constexpr size_t kMaxDictFiles = 16;
 constexpr uintmax_t kMaxDictFileBytes = 40u * 1024 * 1024;
@@ -39,11 +38,20 @@ constexpr int kMaxFailuresPerMinute = 20;
 constexpr size_t kMaxTrackedPeers = 256;
 constexpr auto kPairingLifetime = std::chrono::minutes(5);
 constexpr char kPairSalt[] = "AY-IME pair v1";
+constexpr char kMemberSalt[] = "AY-IME member v1";
 constexpr char kSessionInfo[] = "AY-IME session v1";
+constexpr auto kDeviceWait = std::chrono::seconds(30);      // the longest a device may wait for news
+constexpr auto kPeerWait = std::chrono::seconds(8);         // another computer may only be reachable from here
+constexpr double kWordsEvery = 30 * 60, kWordsRetry = 5 * 60;
 
 double Now() {
     using namespace std::chrono;
     return double(duration_cast<seconds>(system_clock::now().time_since_epoch()).count());
+}
+
+double NowMs() {
+    using namespace std::chrono;
+    return double(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
 }
 
 std::string Num(double v) {
@@ -209,6 +217,45 @@ std::vector<std::string> LanAddresses() {
     return addresses;
 }
 
+std::string AddressList() {
+    std::string out;
+    for (const auto& a : LanAddresses()) out += (out.empty() ? "" : ",") + json::Quote(a);
+    return "[" + out + "]";
+}
+
+std::string ClipJson(const group::Clip& c) {
+    return "{\"id\":" + json::Quote(c.id) + ",\"text\":" + json::Quote(c.text) + ",\"time\":" + Num(c.time) +
+           ",\"from\":" + json::Quote(c.from) + "}";
+}
+
+// Connects to another computer of the local network.
+SOCKET Connect(const std::string& address, uint16_t port, int milliseconds) {
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    if (!port || inet_pton(AF_INET, address.c_str(), &to.sin_addr) != 1 ||
+        !IsLanV4(reinterpret_cast<const uint8_t*>(&to.sin_addr)))
+        return INVALID_SOCKET;
+    SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    if (s == INVALID_SOCKET) return s;
+    u_long nonBlocking = 1;
+    ioctlsocket(s, FIONBIO, &nonBlocking);
+    connect(s, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+    fd_set writable, failed;
+    FD_ZERO(&writable);
+    FD_ZERO(&failed);
+    FD_SET(s, &writable);
+    FD_SET(s, &failed);
+    timeval timeout{milliseconds / 1000, (milliseconds % 1000) * 1000};
+    if (select(0, nullptr, &writable, &failed, &timeout) != 1 || !FD_ISSET(s, &writable)) {
+        closesocket(s);
+        return INVALID_SOCKET;
+    }
+    nonBlocking = 0;
+    ioctlsocket(s, FIONBIO, &nonBlocking);
+    return s;
+}
+
 std::string HostName() {
     wchar_t name[256];
     DWORD size = DWORD(std::size(name));
@@ -299,14 +346,28 @@ struct SyncService::Session {
     bool pairing = false;
     bool authenticated = false;   // first encrypted frame verified
     Bytes pairSecret;
-    Bytes c2s, s2c;
+    Bytes incoming, outgoing;     // keys
     uint64_t recvCounter = 0, sendCounter = 0;
     bool authFailed = false;
 
     ~Session() {
         if (!pairSecret.empty()) SecureZeroMemory(pairSecret.data(), pairSecret.size());
-        if (!c2s.empty()) SecureZeroMemory(c2s.data(), c2s.size());
-        if (!s2c.empty()) SecureZeroMemory(s2c.data(), s2c.size());
+        if (!incoming.empty()) SecureZeroMemory(incoming.data(), incoming.size());
+        if (!outgoing.empty()) SecureZeroMemory(outgoing.data(), outgoing.size());
+    }
+
+    // The first half of the keys is for what the device that connected sends.
+    bool SetKeys(const Bytes& linkKey, const Bytes& clientNonce, const Bytes& serverNonce, bool client) {
+        Bytes salt = clientNonce;
+        salt.insert(salt.end(), serverNonce.begin(), serverNonce.end());
+        Bytes keys = crypto::Hkdf(linkKey, salt, kSessionInfo, 64);
+        if (keys.size() != 64) return false;
+        Bytes& first = client ? outgoing : incoming;
+        Bytes& second = client ? incoming : outgoing;
+        first.assign(keys.begin(), keys.begin() + 32);
+        second.assign(keys.begin() + 32, keys.end());
+        SecureZeroMemory(keys.data(), keys.size());
+        return true;
     }
 
     bool Read(std::string& plain) {
@@ -315,7 +376,7 @@ struct SyncService::Session {
             return false;
         uint8_t nonce[crypto::kNonceSize];
         CounterNonce(recvCounter++, nonce);
-        if (!crypto::Open(c2s, nonce, frame.data(), frame.size(), out)) {
+        if (!crypto::Open(incoming, nonce, frame.data(), frame.size(), out)) {
             authFailed = !authenticated;
             return false;
         }
@@ -328,10 +389,62 @@ struct SyncService::Session {
         Bytes sealed;
         uint8_t nonce[crypto::kNonceSize];
         CounterNonce(sendCounter++, nonce);
-        if (!crypto::Seal(s2c, nonce, reinterpret_cast<const uint8_t*>(plain.data()), plain.size(), sealed)) return false;
+        if (!crypto::Seal(outgoing, nonce, reinterpret_cast<const uint8_t*>(plain.data()), plain.size(), sealed)) return false;
         return WriteFrame(socket, sealed.data(), sealed.size());
     }
 };
+
+namespace {
+
+std::string ClipId(const std::string& text) { return crypto::Hex(crypto::Sha256(text)).substr(0, 16); }
+
+struct ResolveContext {
+    std::wstring name;
+    DNS_SERVICE_RESOLVE_REQUEST request{};
+    DNS_SERVICE_CANCEL cancel{};
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::vector<std::pair<std::string, uint16_t>> found;
+    std::atomic<int> refs{2};
+    void Release() {
+        if (refs.fetch_sub(1) != 1) return;
+        if (done) CloseHandle(done);
+        delete this;
+    }
+};
+
+void WINAPI OnResolved(DWORD status, PVOID context, PDNS_SERVICE_INSTANCE instance) {
+    auto* c = static_cast<ResolveContext*>(context);
+    if (status == ERROR_SUCCESS && instance && instance->ip4Address) {
+        char text[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, instance->ip4Address, text, sizeof text);
+        c->found.emplace_back(text, instance->wPort);
+    }
+    if (instance) DnsServiceFreeInstance(instance);
+    if (c->done) SetEvent(c->done);
+    c->Release();
+}
+
+// Where a computer is now, from its name in the local network.
+std::vector<std::pair<std::string, uint16_t>> Resolve(std::wstring name) {
+    auto* context = new ResolveContext();
+    context->name = std::move(name);
+    context->request.Version = DNS_QUERY_REQUEST_VERSION1;
+    context->request.QueryName = context->name.data();
+    context->request.pResolveCompletionCallback = OnResolved;
+    context->request.pQueryContext = context;
+    if (!context->done || DnsServiceResolve(&context->request, &context->cancel) != DNS_REQUEST_PENDING) {
+        context->refs = 1;
+        context->Release();
+        return {};
+    }
+    std::vector<std::pair<std::string, uint16_t>> found;
+    if (WaitForSingleObject(context->done, 3000) != WAIT_OBJECT_0) DnsServiceResolveCancel(&context->cancel);
+    if (WaitForSingleObject(context->done, 1000) == WAIT_OBJECT_0) found = context->found;
+    context->Release();
+    return found;
+}
+
+}  // namespace
 
 // ---------------------------------------------------------------- lifetime
 
@@ -350,9 +463,10 @@ void SyncService::Shutdown() {
         if (!pairing_.secret.empty()) SecureZeroMemory(pairing_.secret.data(), pairing_.secret.size());
         pairing_ = Pairing();
         for (auto& d : devices_) {
-            if (!d.key.empty()) SecureZeroMemory(d.key.data(), d.key.size());
+            if (!d.pairKey.empty()) SecureZeroMemory(d.pairKey.data(), d.pairKey.size());
         }
         devices_.clear();
+        if (!privateKey_.empty()) SecureZeroMemory(privateKey_.data(), privateKey_.size());
         if (winsock_ && active_ == 0) {
             WSACleanup();
             winsock_ = false;
@@ -363,10 +477,11 @@ void SyncService::Shutdown() {
 void SyncService::Apply(const Options& options) {
     std::unique_lock lock(mutex_);
     options_ = options;
-    if (!options.clipboard || !options.enabled) clips_.clear();
+    if (!options.clipboard || !options.enabled) clips_.Clear();
     if (options.enabled) {
         if (listener_ == kNoSocket && StartListening()) {
             const uint16_t port = port_;
+            StartPeers();
             lock.unlock();
             Register(port);   // outside the lock: the completion callback takes it
         }
@@ -394,41 +509,69 @@ void SyncService::Load() {
     json::Value root;
     const fs::path file = Settings::Directory() / L"sync" / L"devices.json";
     if (json::Parse(ReadTextFile(file), root)) {
-        if (auto v = root.get("pcId")) pcId_ = v->asString("");
+        pcId_ = json::Text(root, "pcId");
         if (auto v = root.get("words")) ownWords_ = v->asNumber(0);
-        if (auto list = root.get("devices"); list && list->type == json::Value::Type::Array) {
+        self_.joined = group::Time(root, "joined");
+        Bytes blob;
+        if (crypto::FromBase64(json::Text(root, "private"), blob)) crypto::Unprotect(blob, privateKey_);
+        if (auto list = root.get("devices")) {
             for (const auto& item : list->array) {
                 Device d;
-                if (auto v = item.get("id")) d.id = v->asString("");
-                if (auto v = item.get("name")) d.name = v->asString("");
-                if (auto v = item.get("installation")) d.installation = v->asString("");
+                if (!group::FromJson(item, d.m) || !ValidId(d.m.id)) continue;
+                d.installation = json::Text(item, "installation");
                 if (auto v = item.get("lastSeen")) d.lastSeen = v->asNumber(0);
                 if (auto v = item.get("dictTime")) d.dictTime = v->asNumber(0);
                 if (auto v = item.get("dictWords")) d.dictWords = v->asNumber(0);
-                Bytes blob;
-                if (auto v = item.get("key"); v && crypto::FromBase64(v->asString(""), blob)) crypto::Unprotect(blob, d.key);
-                if (ValidId(d.id) && d.key.size() == crypto::kKeySize) devices_.push_back(std::move(d));
+                const bool earlier = !item.get("joined");   // written by a version that only knew phones
+                const std::string secret = json::Text(item, earlier ? "key" : "secret");
+                if (!secret.empty() && crypto::FromBase64(secret, blob)) crypto::Unprotect(blob, d.pairKey);
+                if (d.pairKey.size() != crypto::kKeySize) d.pairKey.clear();
+                if (earlier) {
+                    if (d.pairKey.empty()) continue;
+                    d.m.kind = "phone";
+                    d.m.joined = 1;
+                }
+                devices_.push_back(std::move(d));
             }
         }
     }
+    bool save = false;
     if (!ValidId(pcId_)) {
         pcId_ = crypto::Hex(crypto::Random(16));
-        Save();
+        privateKey_.clear();
+        save = true;
     }
+    if (crypto::PublicKey(privateKey_).empty()) {
+        privateKey_ = crypto::NewPrivateKey();
+        save = true;
+    }
+    self_.id = pcId_;
+    self_.name = pcName_;
+    self_.kind = "pc";
+    if (const Bytes key = crypto::PublicKey(privateKey_); !key.empty()) self_.key = crypto::Base64(key);
+    if (self_.joined == 0 && !devices_.empty()) self_.joined = 1;
+    clipboardTime_ = NowMs();
+    if (save) Save();
 }
 
 void SyncService::Save() {
-    std::string out = "{\n  \"pcId\": " + json::Quote(pcId_) + ",\n  \"words\": " + Num(ownWords_) + ",\n  \"devices\": [";
+    Bytes blob;
+    if (!crypto::Protect(privateKey_, blob)) blob.clear();
+    std::string out = "{\n  \"pcId\": " + json::Quote(pcId_) + ",\n  \"private\": " + json::Quote(crypto::Base64(blob)) +
+                      ",\n  \"joined\": " + Num(self_.joined) + ",\n  \"words\": " + Num(ownWords_) + ",\n  \"devices\": [";
     bool first = true;
     for (const auto& d : devices_) {
-        Bytes blob;
-        if (!crypto::Protect(d.key, blob)) continue;
-        out += first ? "\n" : ",\n";
+        json::Value v = group::ToJson(d.m);
+        v.object["installation"] = json::Str(d.installation);
+        v.object["lastSeen"] = json::Num(d.lastSeen);
+        v.object["dictTime"] = json::Num(d.dictTime);
+        v.object["dictWords"] = json::Num(d.dictWords);
+        if (!d.pairKey.empty()) {
+            if (!crypto::Protect(d.pairKey, blob)) continue;
+            v.object["secret"] = json::Str(crypto::Base64(blob));
+        }
+        out += (first ? "\n    " : ",\n    ") + json::Dump(v);
         first = false;
-        out += "    {\"id\": " + json::Quote(d.id) + ", \"name\": " + json::Quote(d.name) +
-               ", \"installation\": " + json::Quote(d.installation) + ", \"lastSeen\": " + Num(d.lastSeen) +
-               ", \"dictTime\": " + Num(d.dictTime) + ", \"dictWords\": " + Num(d.dictWords) +
-               ", \"key\": " + json::Quote(crypto::Base64(blob)) + "}";
     }
     out += first ? "]\n}\n" : "\n  ]\n}\n";
 
@@ -453,7 +596,7 @@ void SyncService::Save() {
 // ---------------------------------------------------------------- listening
 
 namespace {
-SOCKET Listen(int family, uint16_t& port) {
+SOCKET Listen(int family, uint16_t wanted, uint16_t& port) {
     SOCKET s = WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
     if (s == INVALID_SOCKET) return s;
     DWORD off = 0, on = 1;
@@ -464,13 +607,8 @@ SOCKET Listen(int family, uint16_t& port) {
     addr.ss_family = ADDRESS_FAMILY(family);
     int len = family == AF_INET6 ? int(sizeof(sockaddr_in6)) : int(sizeof(sockaddr_in));
     auto* any = reinterpret_cast<sockaddr*>(&addr);
-    SS_PORT(&addr) = htons(kDefaultPort);
-    bool bound = bind(s, any, len) == 0;
-    if (!bound) {
-        SS_PORT(&addr) = 0;   // default port taken: let the system choose
-        bound = bind(s, any, len) == 0;
-    }
-    if (!bound || listen(s, 16) != 0) {
+    SS_PORT(&addr) = htons(wanted);
+    if (bind(s, any, len) != 0 || listen(s, 16) != 0) {
         closesocket(s);
         return INVALID_SOCKET;
     }
@@ -486,9 +624,11 @@ bool SyncService::StartListening() {
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
         winsock_ = true;
     }
-    // Both IP versions on one socket; IPv4 alone where IPv6 is switched off.
-    SOCKET s = Listen(AF_INET6, port_);
-    if (s == INVALID_SOCKET) s = Listen(AF_INET, port_);
+    // Both IP versions on one socket; IPv4 alone where IPv6 is switched off. Any port when ours is taken.
+    SOCKET s = INVALID_SOCKET;
+    for (uint16_t port : {kDefaultPort, uint16_t(0)})
+        for (int family : {AF_INET6, AF_INET})
+            if (s == INVALID_SOCKET) s = Listen(family, port, port_);
     if (s == INVALID_SOCKET) return false;
     listener_ = s;
     acceptThread_ = std::thread([this, s] { AcceptLoop(s); });
@@ -503,9 +643,12 @@ void SyncService::StopListening() {
         listener = listener_;
         listener_ = kNoSocket;
         thread = std::move(acceptThread_);
-        // Sockets in the map are still open: Serve() removes them before closing.
+        ++run_;
+        peers_.clear();
+        // Sockets in the map are still open: they leave it before they are closed.
         for (const auto& [sock, _] : connections_) shutdown(sock, SD_BOTH);
     }
+    changed_.notify_all();
     Deregister();
     if (listener != kNoSocket) closesocket(listener);
     if (thread.joinable()) thread.join();
@@ -647,10 +790,11 @@ SyncService::HandshakeResult SyncService::Handshake(Session& session) {
             session.pairSecret = pairing_.secret;
             deviceKey = crypto::Hkdf(pairing_.secret, crypto::BytesOf(kPairSalt), pcId_ + "|" + id, crypto::kKeySize);
         } else {
-            auto it = std::find_if(devices_.begin(), devices_.end(), [&](const Device& d) { return d.id == id; });
-            if (it == devices_.end()) return reject("unpaired");
-            deviceKey = it->key;
-            session.deviceName = it->name;
+            const Device* d = Find(id);
+            if (!d || !d->m.Active()) return reject("unpaired");
+            deviceKey = field("m") ? MemberKey(d->m) : d->pairKey;
+            if (deviceKey.empty()) return reject("unpaired");
+            session.deviceName = d->m.name;
         }
     }
     if (deviceKey.size() != crypto::kKeySize) return HandshakeResult::Failed;
@@ -662,14 +806,9 @@ SyncService::HandshakeResult SyncService::Handshake(Session& session) {
         return HandshakeResult::Failed;
     }
 
-    Bytes salt = nonceC;
-    salt.insert(salt.end(), nonceS.begin(), nonceS.end());
-    Bytes keys = crypto::Hkdf(deviceKey, salt, kSessionInfo, 64);
+    const bool keyed = session.SetKeys(deviceKey, nonceC, nonceS, false);
     SecureZeroMemory(deviceKey.data(), deviceKey.size());
-    if (keys.size() != 64) return HandshakeResult::Failed;
-    session.c2s.assign(keys.begin(), keys.begin() + 32);
-    session.s2c.assign(keys.begin() + 32, keys.end());
-    SecureZeroMemory(keys.data(), keys.size());
+    if (!keyed) return HandshakeResult::Failed;
     session.deviceId = id;
     session.pairing = pair;
     return HandshakeResult::Ok;
@@ -686,7 +825,7 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
         const std::string name = CleanName(req.get("name") ? req.get("name")->asString("") : "");
         Bytes key;
         uint16_t port = 0;
-        std::string serviceName;
+        std::string serviceName, members;
         {
             std::lock_guard lock(mutex_);
             if (pairing_.secret.empty() || !crypto::Equal(pairing_.secret, session.pairSecret) ||
@@ -696,23 +835,28 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
             SecureZeroMemory(pairing_.secret.data(), pairing_.secret.size());
             pairing_.secret.clear();   // one use only
             pairing_.pairedName = name;
-            devices_.erase(std::remove_if(devices_.begin(), devices_.end(),
-                                          [&](Device& d) {
-                                              if (d.id != session.deviceId) return false;
-                                              if (!d.key.empty()) SecureZeroMemory(d.key.data(), d.key.size());
-                                              return true;
-                                          }),
-                           devices_.end());
-            Device d;
-            d.id = session.deviceId;
-            d.name = name;
-            d.key = std::move(key);
-            d.lastSeen = Now();
-            devices_.push_back(std::move(d));
+            Device* d = Find(session.deviceId);
+            if (!d) d = &devices_.emplace_back();
+            group::Member theirs;   // devices with protocol 1 only tell their name
+            if (!req.get("member") || !group::FromJson(*req.get("member"), theirs)) theirs.kind = "phone";
+            const double joined = std::max(NowMs(), d->m.removed + 1);
+            d->m = theirs;
+            d->m.id = session.deviceId;
+            d->m.name = name;
+            d->m.joined = joined;
+            d->m.removed = 0;
+            d->pairKey = std::move(key);
+            d->lastSeen = Now();
+            if (self_.joined <= self_.removed || self_.joined <= 1) self_.joined = std::max(NowMs(), self_.removed + 1);
             port = port_;
             serviceName = ActiveServiceName();
+            ++membersVersion_;
+            if (req.get("members")) Hear(*req.get("members"), session.deviceId);
+            members = MembersJson();
+            StartPeers();
             Save();
         }
+        changed_.notify_all();
         if (!session.pairSecret.empty()) {
             SecureZeroMemory(session.pairSecret.data(), session.pairSecret.size());
             session.pairSecret.clear();
@@ -720,10 +864,8 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
         session.pairing = false;
         session.deviceName = name;
         host_.OnPaired(name);
-        std::string addresses;
-        for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + json::Quote(a);
-        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"port\":" + Num(port) +
-               ",\"serviceName\":" + json::Quote(serviceName) + ",\"addresses\":[" + addresses + "]}";
+        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"port\":" + Num(port) + ",\"serviceName\":" +
+               json::Quote(serviceName) + ",\"addresses\":" + AddressList() + ",\"members\":" + members + "}";
     }
 
     Options options;
@@ -731,22 +873,28 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
     std::string serviceName;
     {
         std::lock_guard lock(mutex_);
-        auto it = std::find_if(devices_.begin(), devices_.end(),
-                               [&](const Device& d) { return d.id == session.deviceId; });
-        if (it == devices_.end()) return {};   // device was revoked while connected
-        it->lastSeen = Now();
+        Device* d = Find(session.deviceId);
+        if (!d || !d->m.Active()) return {};   // removed while connected
+        d->lastSeen = Now();
         options = options_;
         port = port_;
         serviceName = ActiveServiceName();
     }
 
     if (op == "ping") {
-        std::string addresses;
-        for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + json::Quote(a);
-        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"port\":" + Num(port) +
+        std::string members;
+        if (req.get("members")) {
+            {
+                std::lock_guard lock(mutex_);
+                Hear(*req.get("members"), session.deviceId);
+                members = ",\"members\":" + MembersJson() + ",\"mv\":" + Num(double(membersVersion_));
+            }
+            changed_.notify_all();
+        }
+        return "{\"ok\":true,\"name\":" + json::Quote(pcName_) + ",\"port\":" + Num(port) + members +
                ",\"serviceName\":" + json::Quote(serviceName) + ",\"clipboard\":" + (options.clipboard ? "true" : "false") +
                ",\"dictionary\":" + (options.dictionary ? "true" : "false") + ",\"ai\":" + (options.ai ? "true" : "false") +
-               ",\"addresses\":[" + addresses + "]}";
+               ",\"addresses\":" + AddressList() + "}";
     }
 
     if (op == "clip.get") {
@@ -754,20 +902,34 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
         const double after = req.get("after") ? req.get("after")->asNumber(0) : 0;
         std::lock_guard lock(mutex_);
         std::string items;
-        for (const auto& c : clips_) {   // newest first
-            if (double(c.seq) <= after) break;
+        for (const auto& c : clips_.items()) {   // newest first
+            if (double(c.seq) <= after) continue;
             items += (items.empty() ? "" : ",");
-            items += "{\"seq\":" + Num(double(c.seq)) + ",\"text\":" + json::Quote(c.text) + ",\"time\":" + Num(c.time) +
-                     ",\"from\":" + json::Quote(c.from) + "}";
+            items += "{\"seq\":" + Num(double(c.seq)) + ",\"text\":" + json::Quote(c.text) + ",\"time\":" + Num(c.time / 1000) +
+                     ",\"from\":" + json::Quote(c.from == pcId_ ? "" : c.from) + "}";
         }
-        return "{\"ok\":true,\"seq\":" + Num(double(clipSeq_)) + ",\"items\":[" + items + "]}";
+        return "{\"ok\":true,\"seq\":" + Num(double(clips_.seq())) + ",\"items\":[" + items + "]}";
     }
+
+    if (op == "clip.sync") return options.clipboard ? HandleClipSync(req, session.deviceId) : Error("disabled");
 
     if (op == "clip.put") {
         if (!options.clipboard) return Error("disabled");
         const std::string clip = req.get("text") ? req.get("text")->asString("") : "";
         if (clip.empty() || clip.size() > kMaxClipBytes) return Error("bad-request");
-        host_.SetClipboardText(Utf8ToWide(clip), session.deviceId, session.deviceName);
+        json::Value item = json::Obj();
+        item.object["text"] = json::Str(clip);
+        item.object["from"] = json::Str(session.deviceId);
+        json::Value items = json::Arr();
+        group::Clip forClipboard;
+        {
+            std::lock_guard lock(mutex_);
+            item.object["time"] = json::Num(clips_.Next(std::max(NowMs(), clipboardTime_ + 1)));
+            items.array.push_back(std::move(item));
+            TakeClips(items, forClipboard);
+        }
+        changed_.notify_all();
+        if (!forClipboard.text.empty()) Deliver(forClipboard);
         return "{\"ok\":true}";
     }
 
@@ -778,26 +940,22 @@ std::string SyncService::HandleRequest(Session& session, const std::string& text
 
     if (op == "dict.put") {
         if (!options.dictionary) return Error("disabled");
-        const std::string installation = req.get("installation") ? req.get("installation")->asString("") : "";
-        std::vector<std::pair<std::string, Bytes>> files;
-        auto list = req.get("files");
-        if (!list || list->type != json::Value::Type::Array || list->array.size() > kMaxDictFiles) return Error("bad-request");
-        uintmax_t totalBytes = 0;
-        for (const auto& f : list->array) {
-            const std::string name = f.get("name") ? f.get("name")->asString("") : "";
-            Bytes data;
-            if (!ValidDictFileName(name) || !f.get("data") || !crypto::FromBase64(f.get("data")->asString(""), data) ||
-                data.size() > kMaxDictFileBytes || totalBytes + data.size() > kMaxDictTotalBytes)
-                return Error("bad-request");
-            totalBytes += data.size();
-            files.emplace_back(name, std::move(data));
-        }
-        return HandleDictPut(session, installation, files);
+        return HandleDictPut(session.deviceId, req, true);
     }
 
     if (op == "ai.sync" || op == "ai.translate") {
         if (!options.ai) return Error("disabled");
-        return op == "ai.sync" ? host_.AiSync(req) : host_.AiTranslate(req);
+        if (op == "ai.translate") return host_.AiTranslate(req);
+        {
+            std::lock_guard lock(mutex_);
+            if (Device* d = Find(session.deviceId); d && d->m.kind == "pc" && req.get("account")) {
+                d->account = req.get("account")->asBool(false);
+                accountElsewhere_ = std::any_of(devices_.begin(), devices_.end(), [](const Device& o) { return o.account && o.m.Active(); });
+            }
+        }
+        std::string answer = host_.AiSync(req);
+        std::lock_guard lock(mutex_);
+        return "{\"av\":" + Num(double(aiVersion_)) + "," + answer.substr(1);
     }
 
     return Error("unknown");
@@ -866,13 +1024,26 @@ std::string SyncService::HandleDictGet() {
     return "{\"ok\":true,\"installation\":" + json::Quote(installation) + ",\"files\":[" + files + "]}";
 }
 
-std::string SyncService::HandleDictPut(Session& session, const std::string& installation,
-                                       const std::vector<std::pair<std::string, Bytes>>& files) {
+std::string SyncService::HandleDictPut(const std::string& deviceId, const json::Value& request, bool mergeNow) {
+    const std::string installation = json::Text(request, "installation");
+    std::vector<std::pair<std::string, Bytes>> files;
+    auto list = request.get("files");
+    if (!list || list->type != json::Value::Type::Array || list->array.size() > kMaxDictFiles) return Error("bad-request");
+    uintmax_t totalBytes = 0;
+    for (const auto& f : list->array) {
+        const std::string name = json::Text(f, "name");
+        Bytes data;
+        if (!ValidDictFileName(name) || !f.get("data") || !crypto::FromBase64(f.get("data")->asString(""), data) ||
+            data.size() > kMaxDictFileBytes || totalBytes + data.size() > kMaxDictTotalBytes)
+            return Error("bad-request");
+        totalBytes += data.size();
+        files.emplace_back(name, std::move(data));
+    }
     if (!ValidId(installation) || installation == OwnInstallationId()) return Error("bad-request");
     {
         std::lock_guard lock(mutex_);
         for (const auto& d : devices_) {
-            if (d.id != session.deviceId && !d.installation.empty() && d.installation == installation)
+            if (d.m.id != deviceId && d.m.Active() && !d.installation.empty() && d.installation == installation)
                 return Error("bad-request");
         }
     }
@@ -900,27 +1071,439 @@ std::string SyncService::HandleDictPut(Session& session, const std::string& inst
     for (const auto& file : files) words += CountWords(reinterpret_cast<const char*>(file.second.data()), file.second.size());
     {
         std::lock_guard lock(mutex_);
-        for (auto& d : devices_) {
-            if (d.id != session.deviceId) continue;
-            d.installation = installation;
-            d.dictTime = Now();
-            d.dictWords = words;
+        if (Device* d = Find(deviceId)) {
+            d->installation = installation;
+            d->dictTime = Now();
+            d->dictWords = words;
         }
         Save();
     }
-    host_.RequestUserSync();
+    if (mergeNow) host_.RequestUserSync();
     return "{\"ok\":true}";
 }
 
 // ---------------------------------------------------------------- clipboard
 
-void SyncService::AddClip(const std::string& text, const std::string& fromId) {
+void SyncService::AddClip(const std::string& text) {
     if (text.empty() || text.size() > kMaxClipBytes) return;
+    {
+        std::lock_guard lock(mutex_);
+        if (!options_.enabled || !options_.clipboard) return;
+        const double now = NowMs();
+        // Programs often set the clipboard several times for one copy.
+        if (!clips_.items().empty() && clips_.items().front().text == text && now - clipboardTime_ < 2000) return;
+        clipboardTime_ = clips_.Next(now);
+        clips_.Put({ClipId(text), text, pcId_, clipboardTime_, 0});
+    }
+    changed_.notify_all();
+}
+
+void SyncService::ClipboardTaken() {
     std::lock_guard lock(mutex_);
-    if (!options_.enabled || !options_.clipboard) return;
-    if (!clips_.empty() && clips_.front().text == text) return;
-    clips_.push_front(Clip{++clipSeq_, text, Now(), fromId});
-    while (clips_.size() > kMaxClips) clips_.pop_back();
+    clipboardTime_ = clips_.Next(NowMs());
+}
+
+// Requires mutex_. `forClipboard`: a text from elsewhere that is newer than what the Windows clipboard has.
+bool SyncService::TakeClips(const json::Value& items, group::Clip& forClipboard) {
+    bool news = false;
+    for (const auto& item : items.array) {
+        group::Clip c;
+        c.text = json::Text(item, "text");
+        c.from = json::Text(item, "from");
+        c.time = group::Time(item, "time");
+        if (c.text.empty() || c.text.size() > kMaxClipBytes || !ValidId(c.from) || c.time <= 0) continue;
+        c.id = ClipId(c.text);
+        news = clips_.Put(std::move(c)) || news;
+    }
+    if (!news) return false;
+    const group::Clip& newest = clips_.items().front();
+    if (newest.from != pcId_ && newest.time > clipboardTime_) {
+        clipboardTime_ = newest.time;
+        forClipboard = newest;
+    }
+    return true;
+}
+
+void SyncService::Deliver(const group::Clip& clip) {
+    std::string name;
+    {
+        std::lock_guard lock(mutex_);
+        if (const Device* d = Find(clip.from)) name = d->m.name;
+    }
+    host_.SetClipboardText(Utf8ToWide(clip.text), name);
+}
+
+// Both sides tell what they have, give what the other lacks, and wait for something new.
+std::string SyncService::HandleClipSync(const json::Value& request, const std::string& deviceId) {
+    group::Have have, seen;   // seen: known there, but not to be had
+    for (auto [field, list] : {std::pair{"have", &have}, std::pair{"seen", &seen}}) {
+        const json::Value* v = request.get(field);
+        if (!v) continue;
+        for (const auto& [id, time] : v->object)
+            if (list->size() < 2 * group::kMaxShared && time.asNumber(0) > 0) (*list)[id] = time.asNumber(0);
+    }
+    const auto wait = std::min<std::chrono::milliseconds>(
+        std::chrono::milliseconds(int64_t(1000 * std::clamp(request.get("wait") ? request.get("wait")->asNumber(0) : 0, 0.0, 60.0))), kDeviceWait);
+
+    group::Clip forClipboard;
+    std::unique_lock lock(mutex_);
+    if (request.get("items") && TakeClips(*request.get("items"), forClipboard)) changed_.notify_all();
+    if (!forClipboard.text.empty()) {
+        lock.unlock();
+        Deliver(forClipboard);
+        lock.lock();
+    }
+    group::Have known = have;
+    known.insert(seen.begin(), seen.end());
+    const uint64_t run = run_;
+    // What it knows of the members and the AI settings here; it asks for them when that is old.
+    auto version = [&](const char* field) { return request.get(field) ? uint64_t(std::max(0.0, request.get(field)->asNumber(0))) : 0; };
+    const uint64_t mv = version("mv"), av = version("av");
+    std::string items, wanted;
+    auto answer = [&] {
+        items.clear();
+        wanted.clear();
+        for (const group::Clip* c : clips_.News(known)) items += (items.empty() ? "" : ",") + ClipJson(*c);
+        for (const std::string& id : clips_.Wanted(have)) wanted += (wanted.empty() ? "" : ",") + json::Quote(id);
+        const Device* d = Find(deviceId);
+        return !items.empty() || !wanted.empty() || run_ != run || !options_.clipboard || !d || !d->m.Active() ||
+               (mv && mv != membersVersion_) || (av && av != aiVersion_);
+    };
+    if (!answer() && wait.count() > 0) changed_.wait_for(lock, wait, answer);
+    return "{\"ok\":true,\"items\":[" + items + "],\"want\":[" + wanted + "],\"mv\":" + Num(double(membersVersion_)) +
+           ",\"av\":" + Num(double(aiVersion_)) + "}";
+}
+
+// ---------------------------------------------------------------- the group
+
+SyncService::Device* SyncService::Find(const std::string& id) {
+    auto it = std::find_if(devices_.begin(), devices_.end(), [&](const Device& d) { return d.m.id == id; });
+    return it == devices_.end() ? nullptr : &*it;
+}
+
+Bytes SyncService::MemberKey(const group::Member& m) const {
+    Bytes theirs;
+    if (m.key.empty() || !crypto::FromBase64(m.key, theirs)) return {};
+    Bytes secret = crypto::Agree(privateKey_, theirs);
+    if (secret.empty()) return {};
+    const std::string ids = std::min(pcId_, m.id) + "|" + std::max(pcId_, m.id);
+    Bytes key = crypto::Hkdf(secret, crypto::BytesOf(kMemberSalt), ids, crypto::kKeySize);
+    SecureZeroMemory(secret.data(), secret.size());
+    return key;
+}
+
+void SyncService::RefreshSelf() {
+    const std::vector<std::string> addresses = LanAddresses();
+    const std::string service = ActiveServiceName();
+    if (self_.updated > 0 && self_.name == pcName_ && self_.addresses == addresses && self_.port == port_ && self_.service == service)
+        return;
+    self_.name = pcName_;
+    self_.addresses = addresses;
+    self_.port = port_;
+    self_.service = service;
+    self_.updated = std::max(NowMs(), self_.updated + 1);
+}
+
+std::string SyncService::MembersJson() {
+    RefreshSelf();
+    std::string out = "[" + json::Dump(group::ToJson(self_));
+    for (const auto& d : devices_)
+        if (!d.m.key.empty() || !d.m.Active()) out += "," + json::Dump(group::ToJson(d.m));
+    return out + "]";
+}
+
+void SyncService::Hear(const json::Value& members, const std::string& sender) {
+    bool changed = false;
+    for (const auto& item : members.array) {
+        group::Member heard;
+        if (!group::FromJson(item, heard)) continue;
+        if (!heard.name.empty()) heard.name = CleanName(heard.name);
+        if (heard.id == pcId_) {
+            if (heard.joined > self_.joined) {
+                self_.joined = heard.joined;
+                changed = true;
+            }
+            continue;
+        }
+        Device* d = Find(heard.id);
+        if (!d) {
+            if (devices_.size() >= group::kMaxMembers || (heard.key.empty() && heard.Active())) continue;
+            d = &devices_.emplace_back();
+            d->m = heard;
+            changed = true;
+            continue;
+        }
+        const bool was = d->m.Active();
+        changed = group::Merge(d->m, heard, heard.id == sender) || changed;
+        if (was && !d->m.Active()) Forget(*d);
+    }
+    if (!changed) return;
+    ++membersVersion_;
+    Save();
+    StartPeers();
+}
+
+void SyncService::Forget(Device& d) {
+    if (!d.pairKey.empty()) SecureZeroMemory(d.pairKey.data(), d.pairKey.size());
+    d.pairKey.clear();
+    d.account = false;
+    for (const auto& [sock, id] : connections_)
+        if (id == d.m.id) shutdown(sock, SD_BOTH);
+}
+
+// ---------------------------------------------------------------- other computers
+
+// Phones come to us; the other computers are always there, so we go to them.
+void SyncService::StartPeers() {
+    if (listener_ == kNoSocket) return;
+    for (const auto& d : devices_) {
+        if (d.m.kind != "pc" || !d.m.Active() || d.m.key.empty() || peers_.count(d.m.id)) continue;
+        peers_.insert(d.m.id);
+        ++active_;
+        std::thread([this, id = d.m.id, run = run_] {
+            PeerLoop(id, run);
+            if (active_.fetch_sub(1) == 1) activeCv_.notify_all();
+        }).detach();
+    }
+}
+
+void SyncService::PeerLoop(std::string id, uint64_t run) {
+    int failures = 0;
+    std::unique_lock lock(mutex_);
+    while (run_ == run) {
+        const Device* d = Find(id);
+        if (d && d->m.Active()) {
+            lock.unlock();
+            const bool talked = TalkTo(id, run);
+            lock.lock();
+            failures = talked ? 0 : std::min(failures + 1, 5);
+        }
+        const uint64_t version = membersVersion_;
+        const auto pause = failures ? std::chrono::seconds(10 << (failures - 1)) : std::chrono::seconds(3);
+        changed_.wait_for(lock, pause, [&] { return run_ != run || membersVersion_ != version; });
+    }
+}
+
+bool SyncService::Ask(Session& session, const std::string& request, json::Value& answer) {
+    std::string text;
+    return session.Write(request) && session.Read(text) && json::Parse(text, answer) && answer.get("ok") &&
+           answer.get("ok")->type == json::Value::Type::Boolean;
+}
+
+std::unique_ptr<SyncService::Session> SyncService::Open(const std::string& id, uint64_t run) {
+    std::vector<std::string> addresses;
+    uint16_t port = 0;
+    std::wstring service;
+    Bytes key;
+    {
+        std::lock_guard lock(mutex_);
+        const Device* d = Find(id);
+        if (run_ != run || !d || !d->m.Active()) return nullptr;
+        addresses = d->m.addresses;
+        port = d->m.port;
+        service = Utf8ToWide(d->m.service);
+        key = MemberKey(d->m);
+    }
+    if (key.empty()) return nullptr;
+    auto attempt = [&](const std::string& address, uint16_t at) -> std::unique_ptr<Session> {
+        const SOCKET s = Connect(address, at, 1500);
+        if (s == INVALID_SOCKET) return nullptr;
+        auto session = std::make_unique<Session>();
+        session->socket = s;
+        session->peer = address;
+        session->deviceId = id;
+        {
+            std::lock_guard lock(mutex_);
+            if (run_ != run) {
+                closesocket(s);
+                return nullptr;
+            }
+            connections_[s] = id;
+        }
+        ++active_;
+        DWORD timeout = 5000, on = 1;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof timeout);
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof timeout);
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
+        const Bytes nonce = crypto::Random(16);
+        const std::string hello = "{\"v\":1,\"op\":\"hello\",\"id\":" + json::Quote(pcId_) + ",\"nonce\":" +
+                                  json::Quote(crypto::Base64(nonce)) + ",\"pair\":false,\"m\":1}";
+        Bytes frame, theirs;
+        json::Value reply;
+        if (WriteFrame(s, reinterpret_cast<const uint8_t*>(hello.data()), hello.size()) &&
+            ReadFrame(s, frame, kMaxHandshakeFrame, std::chrono::seconds(5)) == ReadStatus::Ok &&
+            json::Parse(std::string(frame.begin(), frame.end()), reply) && json::Text(reply, "id") == id &&
+            crypto::FromBase64(json::Text(reply, "nonce"), theirs) && theirs.size() == 16 &&
+            session->SetKeys(key, nonce, theirs, true)) {
+            timeout = 120000;
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof timeout);
+            return session;
+        }
+        Close(*session);
+        return nullptr;
+    };
+    std::unique_ptr<Session> session;
+    for (const auto& address : addresses)
+        if (!session) session = attempt(address, port);
+    // It moved: the network knows its name.
+    if (!session && !service.empty()) {
+        for (const auto& [address, at] : Resolve(service + L"._ayime._tcp.local"))
+            if (!session) session = attempt(address, at);
+    }
+    SecureZeroMemory(key.data(), key.size());
+    return session;
+}
+
+void SyncService::Close(Session& session) {
+    if (session.socket == INVALID_SOCKET) return;
+    {
+        std::lock_guard lock(mutex_);
+        connections_.erase(session.socket);
+    }
+    closesocket(session.socket);
+    session.socket = INVALID_SOCKET;
+    if (active_.fetch_sub(1) == 1) activeCv_.notify_all();
+}
+
+// Everything there is to exchange with another computer, for as long as the connection holds.
+bool SyncService::TalkTo(const std::string& id, uint64_t run) {
+    std::unique_ptr<Session> session = Open(id, run);
+    if (!session) return false;
+    uint64_t toldMembers = 0, toldAi = 0;
+    double theirMembers = 0, theirAi = 0;   // versions there
+    auto number = [](const json::Value& v, const char* field) { return v.get(field) ? v.get(field)->asNumber(0) : 0; };
+    bool clipboard = false, dictionary = false, ai = false, talked = false;
+    for (;;) {
+        json::Value answer;
+        uint64_t aiVersion = 0;
+        std::string members, clips;
+        Options options;
+        bool wordsDue = false;
+        {
+            std::lock_guard lock(mutex_);
+            Device* d = Find(id);
+            if (run_ != run || !d || !d->m.Active()) break;
+            options = options_;
+            if (toldMembers != membersVersion_) {
+                toldMembers = membersVersion_;
+                members = MembersJson();
+            }
+            aiVersion = aiVersion_;
+            if (talked) d->lastSeen = Now();
+            wordsDue = Now() - d->dictTime > kWordsEvery && Now() - d->dictTried > kWordsRetry;
+        }
+        if (!members.empty()) {
+            if (!Ask(*session, "{\"op\":\"ping\",\"members\":" + members + "}", answer)) break;
+            auto flag = [&](const char* name) { return answer.get(name) && answer.get(name)->asBool(false); };
+            clipboard = flag("clipboard");
+            dictionary = flag("dictionary");
+            ai = flag("ai");
+            theirMembers = number(answer, "mv");
+            talked = true;
+            if (answer.get("members")) {
+                std::lock_guard lock(mutex_);
+                const bool settled = toldMembers == membersVersion_;
+                Hear(*answer.get("members"), id);
+                if (settled) toldMembers = membersVersion_;   // it already knows what it told
+            }
+            changed_.notify_all();
+        }
+        if (options.ai && ai && toldAi != aiVersion) {
+            toldAi = aiVersion;
+            json::Value mine;
+            json::Parse(host_.AiSync(json::Obj()), mine);
+            mine.object["op"] = json::Str("ai.sync");
+            if (!Ask(*session, json::Dump(mine), answer)) break;
+            theirAi = number(answer, "av");
+            host_.AiSync(answer);
+            std::lock_guard lock(mutex_);
+            if (Device* d = Find(id)) d->account = answer.get("account") && answer.get("account")->asBool(false);
+            accountElsewhere_ = std::any_of(devices_.begin(), devices_.end(), [](const Device& o) { return o.account && o.m.Active(); });
+        }
+        if (options.dictionary && dictionary && wordsDue && !SyncWords(*session, id)) break;
+
+        if (!options.clipboard || !clipboard) {
+            std::unique_lock lock(mutex_);
+            changed_.wait_for(lock, std::chrono::seconds(20), [&] { return run_ != run || membersVersion_ != toldMembers || aiVersion_ != aiVersion; });
+            if (membersVersion_ == toldMembers) toldMembers = 0;   // also tells whether it is still there
+            continue;
+        }
+        json::Value wanted;
+        group::Clip forClipboard;
+        for (int round = 0; round < 2; ++round) {
+            std::string have, items;
+            {
+                std::lock_guard lock(mutex_);
+                for (const auto& c : clips_.items()) {
+                    have += (have.empty() ? "" : ",") + json::Quote(c.id) + ":" + Num(c.time);
+                    for (const auto& id : wanted.array)
+                        if (id.string == c.id) items += (items.empty() ? "" : ",") + ClipJson(c);
+                }
+            }
+            if (round && items.empty()) break;
+            const double wait = round ? 0 : double(kPeerWait.count());
+            if (!Ask(*session, "{\"op\":\"clip.sync\",\"have\":{" + have + "},\"items\":[" + items + "],\"wait\":" + Num(wait) + ",\"mv\":" + Num(theirMembers) + ",\"av\":" + Num(theirAi) + "}", answer)) {
+                Close(*session);
+                return talked;
+            }
+            if (answer.get("items")) {
+                std::lock_guard lock(mutex_);
+                TakeClips(*answer.get("items"), forClipboard);
+            }
+            changed_.notify_all();
+            wanted = answer.get("want") ? *answer.get("want") : json::Arr();
+            if (number(answer, "mv") != theirMembers) toldMembers = 0;
+            if (theirAi && number(answer, "av") != theirAi) toldAi = 0;
+        }
+        if (!forClipboard.text.empty()) Deliver(forClipboard);
+        if (answer.get("error")) clipboard = false;   // switched off there; asked again later
+    }
+    Close(*session);
+    return talked;
+}
+
+bool SyncService::SyncWords(Session& session, const std::string& id) {
+    {
+        std::lock_guard lock(mutex_);
+        if (Device* d = Find(id)) d->dictTried = Now();
+    }
+    json::Value answer;
+    if (!Ask(session, "{\"op\":\"dict.get\"}", answer)) return false;
+    if (answer.get("error") || HandleDictPut(id, answer, false) != "{\"ok\":true}") return true;
+    std::string mine = HandleDictGet();   // merges and exports
+    const std::string start = "{\"ok\":true,";
+    if (mine.compare(0, start.size(), start) != 0) return true;
+    mine.replace(0, start.size(), "{\"op\":\"dict.put\",");
+    return Ask(session, mine, answer);
+}
+
+void SyncService::AiChanged() {
+    {
+        std::lock_guard lock(mutex_);
+        ++aiVersion_;
+    }
+    changed_.notify_all();
+}
+
+std::string SyncService::TranslateElsewhere(const std::string& text, const std::string& target) {
+    std::vector<std::string> ids;
+    uint64_t run = 0;
+    {
+        std::lock_guard lock(mutex_);
+        run = run_;
+        for (const auto& d : devices_)
+            if (d.account && d.m.Active()) ids.push_back(d.m.id);
+    }
+    for (const auto& id : ids) {
+        std::unique_ptr<Session> session = Open(id, run);
+        if (!session) continue;
+        json::Value answer;
+        const bool answered = Ask(*session, "{\"op\":\"ai.translate\",\"service\":\"chatgpt\",\"target\":" + json::Quote(target) +
+                                                ",\"text\":" + json::Quote(text) + "}", answer);
+        Close(*session);
+        if (answered) return json::Dump(answer);
+    }
+    return {};
 }
 
 // ---------------------------------------------------------------- control channel
@@ -929,9 +1512,11 @@ std::string SyncService::StatusJson() {
     std::lock_guard lock(mutex_);
     std::string devices;
     for (const auto& d : devices_) {
+        if (!d.m.Active()) continue;
         devices += (devices.empty() ? "" : ",");
-        devices += "{\"id\":" + json::Quote(d.id) + ",\"name\":" + json::Quote(d.name) + ",\"lastSeen\":" + Num(d.lastSeen) +
-                   ",\"dictTime\":" + Num(d.dictTime) + ",\"dictWords\":" + Num(d.dictWords) + "}";
+        const bool online = std::any_of(connections_.begin(), connections_.end(), [&](const auto& c) { return c.second == d.m.id; });
+        devices += "{\"id\":" + json::Quote(d.m.id) + ",\"name\":" + json::Quote(d.m.name) + ",\"kind\":" + json::Quote(d.m.kind) +
+                   ",\"online\":" + (online ? "true" : "false") + ",\"lastSeen\":" + Num(d.lastSeen) + ",\"dictTime\":" + Num(d.dictTime) + ",\"dictWords\":" + Num(d.dictWords) + "}";
     }
     std::string addresses;
     for (const auto& a : LanAddresses()) addresses += (addresses.empty() ? "" : ",") + json::Quote(a);
@@ -980,17 +1565,14 @@ std::string SyncService::CancelPairing() {
 std::string SyncService::RemoveDevice(const std::string& id) {
     {
         std::lock_guard lock(mutex_);
-        auto it = std::find_if(devices_.begin(), devices_.end(), [&](const Device& d) { return d.id == id; });
-        if (it != devices_.end()) {
-            if (!it->key.empty()) SecureZeroMemory(it->key.data(), it->key.size());
-            devices_.erase(it);
+        if (Device* d = Find(id); d && d->m.Active()) {
+            d->m.removed = std::max(NowMs(), d->m.joined + 1);   // the others hear of it
+            Forget(*d);
+            ++membersVersion_;
             Save();
         }
-        // Immediately terminate any live sockets belonging to the revoked device.
-        for (const auto& [sock, devId] : connections_) {
-            if (devId == id) shutdown(sock, SD_BOTH);
-        }
     }
+    changed_.notify_all();
     return StatusJson();
 }
 

@@ -1,5 +1,6 @@
-// LAN sync hub: pairing, encrypted TCP service, clipboard history and
-// user-dictionary exchange with the iOS edition. Protocol: docs/SYNC.md.
+// LAN sync. This computer is one device of a group in which every device talks to every other
+// one: pairing, the encrypted TCP service, the connections to other computers, copied texts,
+// personal dictionaries and AI settings. Protocol: docs/SYNC.md.
 #pragma once
 
 #include <windows.h>
@@ -9,15 +10,17 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "Crypto.h"
+#include "Group.h"
 #include "Json.h"
 
 namespace ayime {
@@ -32,7 +35,7 @@ public:
     virtual void RequestUserSync() = 0;
     virtual std::filesystem::path RimeUserDir() const = 0;
     // Puts text on the Windows clipboard (called from a network thread).
-    virtual void SetClipboardText(const std::wstring& text, const std::string& fromId, const std::string& fromName) = 0;
+    virtual void SetClipboardText(const std::wstring& text, const std::string& fromName) = 0;
     // A new device finished pairing.
     virtual void OnPaired(const std::string& name) = 0;
     // AI translation: exchanges services and preferences, and translates for a device. JSON answers.
@@ -59,8 +62,16 @@ public:
     Options Current() const;
     void Shutdown();
 
-    // A new clipboard text on this PC (fromId: device that sent it, empty for local copies).
-    void AddClip(const std::string& text, const std::string& fromId);
+    // Text copied on this computer.
+    void AddClip(const std::string& text);
+    // Something else was copied: older texts of other devices must not replace it.
+    void ClipboardTaken();
+    // The AI settings of this computer changed.
+    void AiChanged();
+    // Another computer of the group translates with its ChatGPT account. JSON as from
+    // `ai.translate`; empty when there is none.
+    std::string TranslateElsewhere(const std::string& text, const std::string& target);
+    bool AccountElsewhere() const { return accountElsewhere_; }
 
     // Control channel (settings app). Each returns a JSON object.
     std::string StatusJson();
@@ -70,11 +81,12 @@ public:
 
 private:
     struct Device {
-        std::string id;
-        std::string name;
-        crypto::Bytes key;
+        group::Member m;
+        crypto::Bytes pairKey;      // from the QR code; empty: another device introduced it
         std::string installation;   // Rime installation id of the device
-        double lastSeen = 0;
+        bool account = false;       // a computer that is signed in to ChatGPT
+        double dictTried = 0;
+        double lastSeen = 0;        // seconds since 1970, as below
         double dictTime = 0;        // when its personal words last arrived here
         double dictWords = 0;
     };
@@ -83,12 +95,6 @@ private:
         std::chrono::steady_clock::time_point expires;
         std::string url;
         std::string pairedName;   // set once a device used it
-    };
-    struct Clip {
-        uint64_t seq = 0;
-        std::string text;
-        double time = 0;
-        std::string from;
     };
     struct PeerFailures {
         int count = 0;
@@ -108,8 +114,29 @@ private:
     void Serve(Socket s, std::string peer);
     HandshakeResult Handshake(Session& session);
     std::string HandleRequest(Session& session, const std::string& request);
+    std::string HandleClipSync(const json::Value& request, const std::string& deviceId);
     std::string HandleDictGet();
-    std::string HandleDictPut(Session& session, const std::string& installation, const std::vector<std::pair<std::string, crypto::Bytes>>& files);
+    std::string HandleDictPut(const std::string& deviceId, const json::Value& request, bool mergeNow);
+
+    // The group. All of these require mutex_.
+    Device* Find(const std::string& id);
+    crypto::Bytes MemberKey(const group::Member& m) const;   // shared with any device whose public key we know
+    void RefreshSelf();
+    std::string MembersJson();                               // "[…]", this computer included
+    void Hear(const json::Value& members, const std::string& sender);
+    void Forget(Device& d);                                  // drops its keys and connections
+    void StartPeers();
+    bool TakeClips(const json::Value& items, group::Clip& forClipboard);
+
+    void Deliver(const group::Clip& clip);                   // puts it on the Windows clipboard; mutex_ not held
+
+    // Connections to the other computers.
+    void PeerLoop(std::string id, uint64_t run);
+    bool TalkTo(const std::string& id, uint64_t run);
+    bool SyncWords(Session& session, const std::string& id);
+    std::unique_ptr<Session> Open(const std::string& id, uint64_t run);
+    void Close(Session& session);
+    static bool Ask(Session& session, const std::string& request, json::Value& answer);
     std::string ActiveServiceName() const;   // requires mutex_
 
     void Register(uint16_t port);
@@ -122,14 +149,22 @@ private:
     SyncHost& host_;
     mutable std::mutex mutex_;
     std::condition_variable activeCv_;
+    std::condition_variable changed_;    // copied texts, members, or the end of the service
     Options options_;
     std::string pcId_;
     std::string pcName_;
-    std::vector<Device> devices_;
+    crypto::Bytes privateKey_;
+    group::Member self_;
+    std::vector<Device> devices_;        // removed ones too, so that they stay out
+    uint64_t membersVersion_ = 1;
+    uint64_t aiVersion_ = 1;
+    std::atomic<bool> accountElsewhere_{false};
+    uint64_t run_ = 0;                   // another one since the service was last stopped
+    std::set<std::string> peers_;        // computers that a PeerLoop looks after
     double ownWords_ = 0;        // personal words in the last snapshot of this computer
     Pairing pairing_;
-    std::deque<Clip> clips_;
-    uint64_t clipSeq_ = 0;
+    group::ClipLog clips_;
+    double clipboardTime_ = 0;           // when the Windows clipboard got what it has, ms
 
     Socket listener_ = kNoSocket;
     uint16_t port_ = 0;

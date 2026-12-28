@@ -384,22 +384,31 @@ function scheduleSyncPoll() {
   syncPoll = setTimeout(() => { syncCall("status"); scheduleSyncPoll(); }, pair.open ? 1000 : 4000);
 }
 
+const glyphs = {
+  phone: `<rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.5h3"/>`,
+  pad: `<rect x="4" y="2.5" width="16" height="19" rx="2.6"/><path d="M10.5 18.5h3"/>`,
+  pc: `<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>`,
+};
+
 function deviceRow(d) {
   const row = document.createElement("div");
   row.className = "row device-row";
   const recent = d.lastSeen && Date.now() / 1000 - d.lastSeen < 120;
-  row.innerHTML = `<span class="device-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></svg></span>
+  const kind = glyphs[d.kind] ? d.kind : "phone";
+  const name = d.name || (kind === "pc" ? "电脑" : "手机");
+  row.innerHTML = `<span class="device-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${glyphs[kind]}</svg></span>
     <div class="text"><div class="title"></div><div class="detail"></div></div>
     <button class="button destructive">移除</button>`;
-  $(".title", row).textContent = d.name || "iPhone";
-  if (recent) $(".detail", row).innerHTML = `<span class="online"></span>刚刚连接过`;
-  else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "尚未连接";
+  $(".title", row).textContent = name;
+  if (d.online) $(".detail", row).innerHTML = `<span class="online"></span>已连接`;
+  else if (recent) $(".detail", row).innerHTML = `<span class="online"></span>刚刚连接过`;
+  else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "由其他设备介绍加入，还没有直接连接过";
   if (get("sync.dictionary")) {
     const backup = document.createElement("div");
     backup.className = "detail";
     backup.textContent = d.dictTime
       ? `已备份它的 ${d.dictWords.toLocaleString("zh-CN")} 个词 · ${relativeTime(d.dictTime)}`
-      : "词库还没有备份，下次打开它的键盘时自动进行";
+      : kind === "pc" ? "词库还没有备份，两台电脑连上后自动进行" : "词库还没有备份，下次打开它的键盘时自动进行";
     $(".text", row).append(backup);
   }
   const button = $("button", row);
@@ -418,7 +427,7 @@ function deviceRow(d) {
     clearTimeout(armedRemoveTimer);
     armedRemoveId = "";
     syncCall("remove", { id: d.id });
-    toast(`已移除「${d.name || "iPhone"}」`);
+    toast(`已移除「${name}」，其他设备也会断开它`);
   });
   return row;
 }
@@ -447,8 +456,8 @@ function renderSync() {
   add.classList.toggle("disabled", !st || !st.listening);
   $("#sync-address").textContent = st && st.listening && st.addresses && st.addresses.length
     ? st.addresses.length > 1
-      ? `这台电脑连着 ${st.addresses.length} 个网络：${st.addresses.join("、")}（端口 ${st.port}）。手机连着其中任何一个都行，会自己找到。`
-      : `本机地址：${st.addresses[0]}（端口 ${st.port}）。手机需要连接同一个网络。`
+      ? `这台电脑连着 ${st.addresses.length} 个网络：${st.addresses.join("、")}（端口 ${st.port}）。其他设备连着其中任何一个都行，会自己找到。`
+      : `本机地址：${st.addresses[0]}（端口 ${st.port}）。其他设备需要连接同一个网络。`
     : "";
   renderPair();
 }
@@ -466,7 +475,7 @@ function renderPair() {
     done.hidden = false;
     $("#pair-steps").hidden = true;
     title.textContent = `已与「${p.paired}」配对`;
-    note.textContent = "现在可以在两台设备之间同步了。";
+    note.textContent = "它和你的其他设备已经互相认识，可以直接同步。";
     $("#pair-close").textContent = "完成";
     return;
   }
@@ -485,7 +494,7 @@ function renderPair() {
       }
     }
     qr.classList.toggle("expired", false);
-    title.textContent = "用 iPhone 扫描二维码";
+    title.textContent = "用手机扫描二维码";
     const left = Math.max(0, Math.round((pair.deadline - Date.now()) / 1000));
     note.textContent = `二维码 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} 后失效，只能使用一次`;
   } else {

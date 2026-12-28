@@ -408,7 +408,7 @@
     <!-- ============================================================ 同步 -->
     <section class="page" id="page-sync">
       <h1>同步</h1>
-      <p class="lede">在同一个局域网内，与 iPhone、iPad 上的月影输入法互通剪贴板和个人词库。内容端到端加密，只在你的设备之间传输。</p>
+      <p class="lede">同一个局域网里的电脑、iPhone 和 iPad 两两直接相连，剪贴板、个人词库和 AI 设置处处一致，哪台关机都不影响其他设备。内容端到端加密，只在你的设备之间传输。</p>
 
       <div class="group">
         <div class="card">
@@ -417,7 +417,7 @@
             <label class="switch"><input type="checkbox" data-bind="sync.enabled"><span class="track"></span></label>
           </div>
           <div class="row firewall" hidden>
-            <div class="text"><div class="title">Windows 防火墙挡住了手机</div><div class="detail">允许之后手机才能连上这台电脑，只对局域网内的设备开放。</div></div>
+            <div class="text"><div class="title">Windows 防火墙挡住了其他设备</div><div class="detail">允许之后它们才能连上这台电脑，只对局域网内的设备开放。</div></div>
             <button class="button primary" data-firewall>允许</button>
           </div>
         </div>
@@ -427,15 +427,15 @@
         <div class="header">同步内容</div>
         <div class="card">
           <div class="row">
-            <div class="text"><div class="title">剪贴板</div><div class="detail">电脑上复制的文字会出现在 iPhone 键盘的剪贴板里，iPhone 也可以把剪贴板发到电脑。</div></div>
+            <div class="text"><div class="title">剪贴板</div><div class="detail">在任何一台设备上复制，到其他设备上直接粘贴。手机键盘的候选栏也会显示刚复制的文字，点一下就输入。</div></div>
             <label class="switch"><input type="checkbox" data-bind="sync.clipboard"><span class="track"></span></label>
           </div>
           <div class="row">
-            <div class="text"><div class="title">个人词库</div><div class="detail">自造词和常用词在每台设备上都存一份，互相合并、不会覆盖。换手机或重装后，配对一次就能找回。<span id="sync-words"></span></div></div>
+            <div class="text"><div class="title">个人词库</div><div class="detail">自造词和常用词在每台设备上都存一份，互相合并、不会覆盖。换设备或重装后，配对一次就能找回。<span id="sync-words"></span></div></div>
             <label class="switch"><input type="checkbox" data-bind="sync.dictionary"><span class="track"></span></label>
           </div>
           <div class="row">
-            <div class="text"><div class="title">AI 翻译</div><div class="detail">服务、密钥、模型和目标语言两边保持一致，手机还能借用这台电脑登录的 ChatGPT。</div></div>
+            <div class="text"><div class="title">AI 翻译</div><div class="detail">服务、密钥、模型和目标语言在所有设备上保持一致，还能借用其中一台电脑登录的 ChatGPT。</div></div>
             <label class="switch"><input type="checkbox" data-bind="sync.ai"><span class="track"></span></label>
           </div>
         </div>
@@ -446,7 +446,7 @@
         <div class="card" id="sync-devices">
           <div class="row link" id="sync-add" tabindex="0" role="button">
             <span class="device-glyph add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
-            <div class="text"><div class="title accent">添加 iPhone 或 iPad…</div></div>
+            <div class="text"><div class="title accent">添加设备…</div><div class="detail">只需配对一次，它就认识你的所有设备。要加入另一台电脑，用手机扫一下那台电脑的二维码。</div></div>
           </div>
         </div>
         <div class="footer" id="sync-address"></div>

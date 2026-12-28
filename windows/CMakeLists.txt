@@ -108,6 +108,7 @@ if(AYIME_BUILD_SERVER)
   add_executable(AYIMETypeTest tests/TypeTest.cpp)
   target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32 shell32 advapi32 ws2_32)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
+  add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)
 endif()
 
 # ---------------------------------------------------------------- settings app

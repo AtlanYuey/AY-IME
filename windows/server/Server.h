@@ -109,7 +109,7 @@ private:
     bool SyncUserData(std::chrono::seconds timeout) override;
     void RequestUserSync() override;
     std::filesystem::path RimeUserDir() const override { return userDir_; }
-    void SetClipboardText(const std::wstring& text, const std::string& fromId, const std::string& fromName) override;
+    void SetClipboardText(const std::wstring& text, const std::string& fromName) override;
     void OnPaired(const std::string& name) override;
     std::string AiSync(const json::Value& remote) override;
     std::string AiTranslate(const json::Value& request) override;
@@ -189,7 +189,7 @@ private:
     std::unique_ptr<SyncService> sync_;
     bool clipboardListening_ = false;
     std::wstring remoteClip_;        // text a device just put on the clipboard
-    std::string remoteClipFrom_;
+    bool clipNoticeShown_ = false;
 };
 
 }  // namespace ayime

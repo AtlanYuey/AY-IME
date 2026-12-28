@@ -196,6 +196,72 @@ bool Open(const Bytes& key, const uint8_t (&nonce)[kNonceSize], const uint8_t* s
     return Gcm(false, key, nonce, sealed, size - kTagSize, tag, out);
 }
 
+namespace {
+constexpr size_t kCoordinate = 32;
+
+struct Ecdh {
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    Ecdh() {
+        if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_ECDH_P256_ALGORITHM, nullptr, 0) != kSuccess) algorithm = nullptr;
+    }
+    ~Ecdh() {
+        if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    }
+};
+}  // namespace
+
+Bytes NewPrivateKey() {
+    Ecdh ecdh;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    if (!ecdh.algorithm || BCryptGenerateKeyPair(ecdh.algorithm, &key, 256, 0) != kSuccess) return {};
+    Bytes blob(sizeof(BCRYPT_ECCKEY_BLOB) + 3 * kCoordinate);
+    ULONG size = 0;
+    const bool ok = BCryptFinalizeKeyPair(key, 0) == kSuccess &&
+                    BCryptExportKey(key, nullptr, BCRYPT_ECCPRIVATE_BLOB, blob.data(), ULONG(blob.size()), &size, 0) == kSuccess &&
+                    size == blob.size();
+    BCryptDestroyKey(key);
+    if (!ok) blob.clear();
+    return blob;
+}
+
+Bytes PublicKey(const Bytes& privateKey) {
+    if (privateKey.size() != sizeof(BCRYPT_ECCKEY_BLOB) + 3 * kCoordinate) return {};
+    Bytes point{0x04};
+    point.insert(point.end(), privateKey.begin() + sizeof(BCRYPT_ECCKEY_BLOB),
+                 privateKey.begin() + sizeof(BCRYPT_ECCKEY_BLOB) + 2 * kCoordinate);
+    return point;
+}
+
+Bytes Agree(const Bytes& privateKey, const Bytes& theirs) {
+    if (theirs.size() != kPointSize || theirs[0] != 0x04 || PublicKey(privateKey).empty()) return {};
+    BCRYPT_ECCKEY_BLOB header{BCRYPT_ECDH_PUBLIC_P256_MAGIC, ULONG(kCoordinate)};
+    Bytes blob(sizeof(header));
+    std::memcpy(blob.data(), &header, sizeof(header));
+    blob.insert(blob.end(), theirs.begin() + 1, theirs.end());
+
+    Ecdh ecdh;
+    if (!ecdh.algorithm) return {};
+    BCRYPT_KEY_HANDLE mine = nullptr, other = nullptr;
+    BCRYPT_SECRET_HANDLE secret = nullptr;
+    Bytes out(32);
+    ULONG size = 0;
+    BCryptBuffer hash{ULONG(sizeof(BCRYPT_SHA256_ALGORITHM)), KDF_HASH_ALGORITHM, const_cast<wchar_t*>(BCRYPT_SHA256_ALGORITHM)};
+    BCryptBufferDesc parameters{BCRYPTBUFFER_VERSION, 1, &hash};
+    // Importing checks that the point is on the curve.
+    const bool ok = BCryptImportKeyPair(ecdh.algorithm, nullptr, BCRYPT_ECCPRIVATE_BLOB, &mine,
+                                        const_cast<PUCHAR>(privateKey.data()), ULONG(privateKey.size()), 0) == kSuccess &&
+                    BCryptImportKeyPair(ecdh.algorithm, nullptr, BCRYPT_ECCPUBLIC_BLOB, &other, blob.data(), ULONG(blob.size()),
+                                        0) == kSuccess &&
+                    BCryptSecretAgreement(mine, other, &secret, 0) == kSuccess &&
+                    BCryptDeriveKey(secret, BCRYPT_KDF_HASH, &parameters, out.data(), ULONG(out.size()), &size, 0) == kSuccess &&
+                    size == out.size();
+    if (secret) BCryptDestroySecret(secret);
+    if (other) BCryptDestroyKey(other);
+    if (mine) BCryptDestroyKey(mine);
+    if (!ok) out.clear();
+    return out;
+}
+
 std::string Base64(const uint8_t* data, size_t size, bool url) {
     const char* alphabet = url ? kUrlAlphabet : kAlphabet;
     std::string out;

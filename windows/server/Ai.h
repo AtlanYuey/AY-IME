@@ -49,6 +49,10 @@ public:
     // Called (on any thread) after the services, the target language or the account changed.
     std::function<void()> onChange;
 
+    // Another computer of the group is signed in to ChatGPT and translates for this one (Sync.h).
+    std::function<bool()> accountElsewhere;
+    std::function<std::string(const std::string& text, const std::string& target)> translateElsewhere;
+
     // Something can translate.
     bool Ready();
     // "英语 · DeepSeek", for the translation card.
@@ -70,6 +74,7 @@ private:
         double modified = 0;
     };
     AiService* Find(const std::string& id);      // requires mutex_; not deleted
+    bool HasChatGpt() const;                     // here, or on another computer
     std::string ActiveId();                      // requires mutex_; empty: nothing usable
     void Save();                                 // requires mutex_
     std::string State();

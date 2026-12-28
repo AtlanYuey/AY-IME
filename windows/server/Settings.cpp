@@ -400,7 +400,9 @@ RimeConfig RenderRimeConfig(const Settings& in) {
     // it sees the key released, so committed text could not be deleted. Delete like every
     // other IME instead. Same in ios/Shared/RimeConfigWriter.swift.
     c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + HotwordPatch("ay_hotwords") +
-                                      "  super_processor/enable_backspace_limit: false\n" + FuzzyPatch(s) + KeyPatch(s);
+                                      "  super_processor/enable_backspace_limit: false\n"
+                                      // Words are chosen by the one written before them, too.
+                                      "  translator/contextual_suggestions: true\n" + FuzzyPatch(s) + KeyPatch(s);
     c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;
     for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";

@@ -9,6 +9,27 @@ enum ShiftState: Sendable, Equatable {
     case off, on, locked
 }
 
+/// What the letter keys write.
+enum Language: Sendable, Equatable {
+    case chinese, english, spanish
+
+    var name: String {
+        switch self {
+        case .chinese: return "中文"
+        case .english: return "English"
+        case .spanish: return "Español"
+        }
+    }
+    /// On the language key.
+    var mark: String {
+        switch self {
+        case .chinese: return "中"
+        case .english: return "英"
+        case .spanish: return "西"
+        }
+    }
+}
+
 /// What a key does. The controller decides how an action reaches Rime or the text field.
 enum KeyAction: Sendable, Equatable {
     case character(String)      // letters, digits, punctuation
@@ -20,11 +41,18 @@ enum KeyAction: Sendable, Equatable {
     case shift
     case page(KeyboardPage)
     case toggleLanguage
+    case language(Language)     // chosen above the language key
     case nextKeyboard
     case reinput                // 九键 "重输": clear the composition
     case clearAll               // swipe up on delete: everything before the cursor
     case restoreDeleted         // swipe down on delete: bring back what was cleared
     case none
+}
+
+/// One of the things in the bubble above a key that is held, or pushed up if it has no `alternate`.
+struct KeyChoice: Sendable, Equatable {
+    var title: String
+    var action: KeyAction
 }
 
 struct KeyModel: Sendable, Equatable {
@@ -37,6 +65,8 @@ struct KeyModel: Sendable, Equatable {
     var subtitle = ""           // small text: digit on 九键 keys, swipe-up hint
     var symbol: String?         // SF Symbol name
     var alternate: String?      // character produced by swiping up or down (shown as a hint)
+    var alternateDown: String?  // … another one for swiping down
+    var choices: [KeyChoice] = []
     var role: Role = .character
     var callout = false         // balloon preview while pressed
     var repeats = false
@@ -66,7 +96,11 @@ struct KeyboardLayout: Sendable, Equatable {
 
 /// Context that changes what keys show.
 struct LayoutContext: Sendable, Equatable {
-    var chinese = true
+    var language = Language.chinese
+    var chinese: Bool {
+        get { language == .chinese }
+        set { language = newValue ? .chinese : .english }
+    }
     var page: KeyboardPage = .letters
     /// The page the symbols page's 返回 goes back to (the page whose 符 opened it).
     var symbolsReturn: KeyboardPage = .numbers
@@ -128,23 +162,42 @@ enum KeyboardLayouts {
         return map
     }
 
+    /// Spanish: ñ has a key of its own, a swipe down gives a vowel its accent, and ¿ ¡ lie beside ? !.
+    private static let spanishHints: [Character: String] = {
+        let rows = [("qwertyuiop", "1234567890"), ("asdfghjklñ", "@/:;()¿?\"'"), ("zxcvbnm", "-€#+¡!…")]
+        return Dictionary(uniqueKeysWithValues: rows.flatMap { zip($0.0, $0.1).map { ($0, String($1)) } })
+    }()
+    private static let accents: [Character: [String]] = [
+        "a": ["á", "ª"], "e": ["é"], "i": ["í"], "o": ["ó", "º"], "u": ["ú", "ü"], "n": ["ñ"], "c": ["ç"],
+    ]
+
     static func qwerty(_ c: LayoutContext) -> KeyboardLayout {
         var keys: [PlacedKey] = []
+        let spanish = c.language == .spanish
         // Chinese shows capitals like the reference keyboards; English follows Shift.
         let upper = c.chinese || c.shift != .off
-        let hints = Self.hints(chinese: c.chinese)
+        let hints = spanish ? spanishHints : Self.hints(chinese: c.chinese)
 
         func letter(_ ch: Character, x: CGFloat, y: CGFloat) -> PlacedKey {
             let s = String(ch)
             let shown = upper ? s.uppercased() : s
             let hint = hints[ch]
-            return PlacedKey(model: KeyModel(action: .character(s), title: shown, subtitle: hint ?? "",
-                                             alternate: hint, callout: true),
-                             x: x, y: y, width: 1)
+            var model = KeyModel(action: .character(s), title: shown, subtitle: hint ?? "", alternate: hint, callout: true)
+            if spanish, let more = accents[ch] {
+                let written = more.map { upper && $0 != "ª" && $0 != "º" ? $0.uppercased() : $0 }
+                model.choices = written.map { KeyChoice(title: $0, action: .character($0.lowercased())) }
+                if "aeiou".contains(ch) {
+                    model.alternateDown = more[0]
+                    model.subtitle += " " + more[0]
+                }
+            }
+            return PlacedKey(model: model, x: x, y: y, width: 1)
         }
 
         for (i, ch) in "qwertyuiop".enumerated() { keys.append(letter(ch, x: CGFloat(i), y: 0)) }
-        for (i, ch) in "asdfghjkl".enumerated() { keys.append(letter(ch, x: 0.5 + CGFloat(i), y: 1)) }
+        for (i, ch) in (spanish ? "asdfghjklñ" : "asdfghjkl").enumerated() {
+            keys.append(letter(ch, x: (spanish ? 0 : 0.5) + CGFloat(i), y: 1))
+        }
 
         let shiftSymbol: String
         switch c.shift {
@@ -206,12 +259,21 @@ enum KeyboardLayouts {
         KeyModel(action: .backspace, symbol: "delete.left", role: .function, repeats: true)
     }
 
+    private static func spaceTitle(_ c: LayoutContext) -> String {
+        switch c.language {
+        case .chinese: return "空格"
+        case .english: return "space"
+        case .spanish: return "espacio"
+        }
+    }
+
     private static func space(_ c: LayoutContext) -> KeyModel {
-        KeyModel(action: .space, title: c.chinese ? "空格" : "space", role: .space)
+        KeyModel(action: .space, title: spaceTitle(c), role: .space)
     }
 
     private static func language(_ c: LayoutContext) -> KeyModel {
-        KeyModel(action: .toggleLanguage, title: c.chinese ? "中" : "英", subtitle: c.chinese ? "英" : "中",
+        KeyModel(action: .toggleLanguage, title: c.language.mark, subtitle: (c.chinese ? Language.english : .chinese).mark,
+                 choices: [Language.spanish, .english, .chinese].map { KeyChoice(title: $0.name, action: .language($0)) },
                  role: .language)
     }
 
@@ -227,7 +289,7 @@ enum KeyboardLayouts {
         func key(_ s: String) -> KeyModel { KeyModel(action: .character(s), title: s, role: .t9) }
         var keys = (0..<9).map { pad(key(String($0 + 1)), $0 % 3 + 1, $0 / 3) }
         keys.append(pad(backspace(), 4, 0))
-        keys.append(pad(KeyModel(action: .space, title: c.chinese ? "空格" : "space", role: .function), 4, 1))
+        keys.append(pad(KeyModel(action: .space, title: spaceTitle(c), role: .function), 4, 1))
         keys.append(pad(c.needsGlobe ? globe() : KeyModel(action: .character("@"), title: "@", role: .function), 4, 2))
         keys.append(pad(returnKey(c), 4, 3))
         keys.append(pad(key("0"), 2, 3))
@@ -257,10 +319,11 @@ enum KeyboardLayouts {
         let row1 = c.chinese
             ? ["【", "】", "｛", "｝", "#", "%", "^", "*", "+", "="]
             : ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="]
-        let row2 = c.chinese
+        let spanish = c.language == .spanish
+        let row2 = spanish ? ["_", "\\", "|", "~", "«", "»", "€", "$", "º", "ª"] : c.chinese
             ? ["_", "—", "\\", "|", "～", "《", "》", "€", "&", "·"]
             : ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"]
-        let row3 = c.chinese
+        let row3 = spanish ? [".", ",", "¿", "?", "¡", "!", "\"", "@"] : c.chinese
             ? ["…", "、", "^_^", "？", "！", "‘", "’", "@"]
             : [".", ",", "?", "!", "'", "\"", "@", "$"]
 
@@ -338,6 +401,14 @@ enum KeyboardLayouts {
 
 /// Return-key titles that follow the text field's `returnKeyType`.
 enum ReturnKeyTitle {
+    static func title(for type: UIReturnKeyType, language: Language) -> (title: String, accented: Bool) {
+        let found = title(for: type, chinese: language == .chinese)
+        guard language == .spanish else { return found }
+        let words = ["go": "ir", "search": "buscar", "join": "unirse", "next": "siguiente", "route": "ruta", "send": "enviar",
+                     "done": "OK", "continue": "continuar", "return": "intro"]
+        return (words[found.title] ?? found.title, found.accented)
+    }
+
     static func title(for type: UIReturnKeyType, chinese: Bool) -> (title: String, accented: Bool) {
         switch type {
         case .go: return (chinese ? "前往" : "go", true)

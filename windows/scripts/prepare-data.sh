@@ -35,7 +35,7 @@ cp -R "$SRC/." "$DATA/"
 rm -f "$DATA"/weasel*.yaml "$DATA"/squirrel*.yaml "$DATA"/*.trime.yaml "$DATA"/*.md "$DATA"/*.png
 rm -rf "$DATA"/.github "$DATA"/custom 2>/dev/null || true
 cp "$ROOT/data/rime/lua/ay_rank.lua" "$ROOT/data/rime/lua/ay_symbols.lua" "$DATA/lua/"
-cp "$ROOT"/data/rime/*.txt "$DATA/"
+cp "$ROOT"/data/rime/*.txt "$ROOT"/data/latin/es_words.tsv "$ROOT"/data/latin/es_next.tsv "$DATA/"
 
 echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"

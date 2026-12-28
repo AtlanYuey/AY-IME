@@ -147,7 +147,7 @@ final class KeyView: UIView {
         case .shift: return "Shift"
         case .space: return "空格"
         case .nextKeyboard: return "下一个键盘"
-        case .toggleLanguage: return "中英切换"
+        case .toggleLanguage: return "切换语言，上滑选择"
         default: return model.title.isEmpty ? (model.symbol ?? "") : model.title
         }
     }

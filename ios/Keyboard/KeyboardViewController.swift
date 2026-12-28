@@ -14,8 +14,9 @@ final class KeyboardViewController: UIInputViewController {
     private let feedback = KeyFeedback()
     private var heightConstraint: NSLayoutConstraint?
 
-    private var chinese = true
-    private var preferredChinese = true
+    private var language = Language.chinese
+    private var chinese: Bool { language == .chinese }
+    private var preferredLanguage = Language.chinese
     private var lastKeyboardType: UIKeyboardType?
     private var lastSecure = false
     private var page: KeyboardPage = .letters
@@ -62,6 +63,12 @@ final class KeyboardViewController: UIInputViewController {
     /// The text around the caret, ahead of what the app reports, and the text chosen with 选择.
     private var mirror = TextMirror()
     private var preceding = Preceding()
+    /// Spanish: the text in front of the caret, what space replaces and what was put right just now.
+    private var latin = LatinTyping()
+    private var latinReplaces = false
+    private var latinUndo: (typed: String, written: String)?
+    private var latinSpace = false                // the last space came with a suggestion
+    private var latinKept = Set<String>()         // put back by the user: not corrected again
     private var selection: TextSelection? { didSet { selectionChanged(from: oldValue) } }
     private var caretTask: Task<Void, Never>?
     private var waitingSteps = 0
@@ -137,6 +144,8 @@ final class KeyboardViewController: UIInputViewController {
             _ = Prediction.letters
             _ = Prediction.words
             _ = Prediction.faces
+            _ = Prediction.spanish
+            _ = Prediction.spanishLetters
         }
 
         DarwinNotificationBridge.observe(.settingsChanged)
@@ -171,6 +180,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         feedback.configure(settings.keyboard, fullAccess: fullAccess)
         applyFieldTraits(force: true)
+        latin.reset()
+        hearText()
         if translator.isOn { translator.reload() }
         translatorChanged()
         updateHeight()
@@ -283,6 +294,7 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         applyFieldTraits(force: false)
+        hearText()
         if let root, root.isTranslating != isTranslating { translatorChanged() }
         updateAutoShift()
         refreshLayout()
@@ -310,6 +322,7 @@ final class KeyboardViewController: UIInputViewController {
             guard let self, !self.isComposing else { return }
             for _ in 0..<abs(offset) { self.moveVertically(up: offset < 0) }
         }
+        root.keys.onChoice = { [weak self] in self?.feedback.selectionPulse() }
         root.keys.onShiftChordEnd = { [weak self] in
             guard let self, self.shift == .on else { return }
             self.shift = .off
@@ -429,7 +442,7 @@ final class KeyboardViewController: UIInputViewController {
                 engine.clear()
                 refreshSnapshot()
             }
-            chinese = false
+            language = .english
             page = .letters
             shift = .off
             shiftIsAuto = false
@@ -438,17 +451,17 @@ final class KeyboardViewController: UIInputViewController {
 
         switch kbType {
         case .numberPad, .decimalPad, .phonePad, .asciiCapableNumberPad:
-            chinese = false
+            language = .english
             page = .numbers
             shift = .off
             shiftIsAuto = false
         case .emailAddress, .URL, .asciiCapable:
-            chinese = false
+            language = .english
             page = .letters
             shift = .off
             shiftIsAuto = false
         default:
-            chinese = preferredChinese
+            language = preferredLanguage
             page = .letters
         }
     }
@@ -462,7 +475,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func layoutContext() -> LayoutContext {
         var c = LayoutContext()
-        c.chinese = chinese && !isSecureField
+        c.language = isSecureField ? .english : language
         c.page = page
         c.symbolsReturn = symbolsReturn
         c.shift = shift
@@ -479,7 +492,7 @@ final class KeyboardViewController: UIInputViewController {
             c.returnAccented = true
             c.returnEnabled = true
         } else {
-            let r = ReturnKeyTitle.title(for: textDocumentProxy.returnKeyType ?? .default, chinese: c.chinese)
+            let r = ReturnKeyTitle.title(for: textDocumentProxy.returnKeyType ?? .default, language: c.language)
             c.returnTitle = r.title
             c.returnAccented = r.accented
             if textDocumentProxy.enablesReturnKeyAutomatically == true {
@@ -794,6 +807,7 @@ final class KeyboardViewController: UIInputViewController {
         for i in openPairs.indices { openPairs[i].typed = nil }
         guard utf16Offset != 0 else { return }
         preceding.reset()
+        latin.reset()
         lastSelfEditTime = CACurrentMediaTime()
         edits.run(.plain) { [textDocumentProxy] in textDocumentProxy.adjustTextPosition(byCharacterOffset: utf16Offset) }
     }
@@ -936,6 +950,12 @@ final class KeyboardViewController: UIInputViewController {
         if action != .space { lastSpaceTap = 0 }
         let had = !nextWords.isEmpty || page == .numbers
         nextWords = []
+        if language == .spanish {
+            if !performSpanish(action) { perform(action) }
+            offerSpanish()
+            if had || !nextWords.isEmpty { showCandidates() }
+            return
+        }
         perform(action)
         if had || page == .numbers, !isComposing, nextWords.isEmpty { showCandidates() }
     }
@@ -969,7 +989,8 @@ final class KeyboardViewController: UIInputViewController {
         case .returnKey: typeReturn()
         case .shift: tapShift()
         case .page(let p): switchPage(p)
-        case .toggleLanguage: toggleLanguage()
+        case .toggleLanguage: use(chinese ? .english : .chinese)
+        case .language(let l): use(l)
         case .nextKeyboard: advanceToNextInputMode()
         case .reinput:
             pendingKeys.removeAll()
@@ -1051,6 +1072,7 @@ final class KeyboardViewController: UIInputViewController {
         mirror.reset()
         lastSelfEditTime = CACurrentMediaTime()
         preceding.wrote(text, now: lastSelfEditTime)
+        latin.typed(text, now: lastSelfEditTime)
         wroteText = true
         if marked.isEmpty {
             edits.run(.plain) { [textDocumentProxy] in textDocumentProxy.insertText(text) }
@@ -1073,6 +1095,7 @@ final class KeyboardViewController: UIInputViewController {
         endRun()
         wroteText = false
         lastSelfEditTime = CACurrentMediaTime()
+        latin.deleted(now: lastSelfEditTime)
         edits.run(.plain) { [textDocumentProxy] in textDocumentProxy.deleteBackward() }
         checkReturnKey(now: false)
     }
@@ -1206,8 +1229,11 @@ final class KeyboardViewController: UIInputViewController {
         case .default, .twitter, .webSearch, .namePhonePad: break
         default: return nil   // addresses and codes follow no language
         }
+        if language == .spanish, let model = Prediction.spanishLetters {
+            return model.costs(after: String(decoding: LatinWords.fold(spanishTyping.word) ?? [], as: UTF8.self), .words)
+        }
         let before = hasDraft ? translator.draft : textDocumentProxy.documentContextBeforeInput ?? ""
-        return model.costs(after: String(before.reversed().prefix { $0.isASCII && $0.isLetter }.reversed()), .english)
+        return model.costs(after: String(before.reversed().prefix { $0.isASCII && $0.isLetter }.reversed()), .words)
     }
 
     /// A Chinese word was typed: remember what it followed and offer what may come next.
@@ -1235,8 +1261,102 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    // MARK: Spanish
+
+    /// Letters go into the text at once; the bar offers whole words for them.
+    private var spanishTyping: LatinTyping {
+        guard hasDraft else { return latin }
+        var draft = LatinTyping()
+        draft.told(translator.draft, now: 0)
+        return draft
+    }
+
+    private func hearText() {
+        latin.told(textDocumentProxy.documentContextBeforeInput, now: CACurrentMediaTime())
+    }
+
+    private func offerSpanish() {
+        nextWords = []
+        latinReplaces = false
+        guard language == .spanish, page == .letters, !isSecureField, let words = Prediction.spanish else { return }
+        switch textDocumentProxy.keyboardType ?? .default {
+        case .emailAddress, .URL, .asciiCapable: return
+        default: break
+        }
+        // In the middle of a word its beginning would be replaced and the rest stay.
+        if !hasDraft, let next = textDocumentProxy.documentContextAfterInput?.first, LatinWords.isLetter(next) { return }
+        let typing = spanishTyping
+        guard !typing.word.isEmpty else {
+            if settings.input.nextWords, typing.line.last == " " { nextWords = words.follow(typing.line) }
+            return
+        }
+        let offer = words.offer(for: typing.word, after: typing.front)
+        latinReplaces = offer.replaces && !latinKept.contains(typing.word.lowercased())
+        nextWords = offer.items
+        if offer.replaces, !latinReplaces, nextWords.count > 1 { nextWords.swapAt(0, 1) }
+    }
+
+    /// Keys that mean more behind a Spanish word. False: the key does what it always does.
+    private func performSpanish(_ action: KeyAction) -> Bool {
+        let undo = latinUndo, spaced = latinSpace
+        latinUndo = nil
+        latinSpace = false
+        let typing = spanishTyping
+        switch action {
+        case .space:
+            offerSpanish()
+            guard latinReplaces, let word = nextWords.first else { return false }
+            nextWords = []
+            replace(typing.word, with: word + " ")
+            latinUndo = (typing.word, word + " ")
+            lastSpaceTap = CACurrentMediaTime()
+        case .character(let s) where s.count == 1 && ".,;:!?)»".contains(s):
+            if spaced, typing.line.last == " " {   // "hola " and a comma: "hola,"
+                replace(" ", with: s)
+            } else {
+                offerSpanish()
+                guard latinReplaces, let word = nextWords.first else { return false }
+                nextWords = []
+                replace(typing.word, with: word + s)
+                latinUndo = (typing.word + s, word + s)
+            }
+        case .backspace:   // right after a correction: what was typed is meant
+            guard let undo, typing.line.hasSuffix(undo.written) else { return false }
+            replace(undo.written, with: undo.typed)
+            latinKept.insert(undo.typed.lowercased().filter(LatinWords.isLetter))
+        default: return false
+        }
+        updateAutoShift()
+        return true
+    }
+
+    private func chooseSpanish(_ word: String) {
+        let typing = spanishTyping
+        if word == typing.word { latinKept.insert(word.lowercased()) }
+        nextWords = []
+        replace(typing.word, with: word + " ")
+        latinUndo = nil
+        latinSpace = true
+        lastSpaceTap = 0
+        if shift == .on { shift = .off; shiftIsAuto = false }
+        updateAutoShift()
+        refreshLayout()
+        offerSpanish()
+        showCandidates()
+    }
+
+    /// Writes `new` in place of `old`, the text right in front of the caret.
+    private func replace(_ old: String, with new: String) {
+        let same = zip(old, new).prefix { $0 == $1 }.count
+        for _ in 0..<(old.count - same) {
+            if hasDraft { translator.deleteBackward() } else { deleteBackward() }
+        }
+        insert(String(new.dropFirst(same)))
+    }
+
     private func typeNextWord(_ word: String) {
         lastKeyTime = CACurrentMediaTime()
+        if language == .spanish { return chooseSpanish(word) }
         insert(word)
         committed(word)
         showCandidates()
@@ -1265,7 +1385,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func showCandidates() {
-        root?.update(snapshot: snapshot, nextWords: nextWords, symbols: symbolRow())
+        root?.update(snapshot: snapshot, nextWords: nextWords, symbols: symbolRow(),
+                     highlighted: language == .spanish && latinReplaces ? 0 : -1)
     }
 
     /// Punctuation above the number keypad, the likely ones first.
@@ -1402,7 +1523,11 @@ final class KeyboardViewController: UIInputViewController {
 
     private func updateAutoShift() {
         guard !isSecureField, !chinese, page == .letters, shift != .locked else { return }
-        let before = hasDraft ? translator.draft : textDocumentProxy.documentContextBeforeInput ?? ""
+        var before = hasDraft ? translator.draft : textDocumentProxy.documentContextBeforeInput ?? ""
+        if language == .spanish {
+            before = spanishTyping.line
+            if before.hasSuffix("¿") || before.hasSuffix("¡") { before.removeLast() }   // ¿Qué …
+        }
         var want = false
         switch textDocumentProxy.autocapitalizationType ?? .sentences {
         case .allCharacters:
@@ -1439,7 +1564,9 @@ final class KeyboardViewController: UIInputViewController {
         refreshLayout()
     }
 
-    private func toggleLanguage() {
+    /// A tap on the language key goes from Chinese to English and from anything else back to Chinese.
+    private func use(_ new: Language) {
+        guard new != language || isSecureField else { return }
         guard !isSecureField else {
             toast("密码框仅支持英文输入")
             return
@@ -1452,11 +1579,13 @@ final class KeyboardViewController: UIInputViewController {
                 insertRawInput()
             }
         }
-        chinese.toggle()
-        preferredChinese = chinese
+        language = new
+        preferredLanguage = new
         page = .letters
         shift = .off
         shiftIsAuto = false
+        endRun()
+        if new == .spanish { hearText() }
         updateAutoShift()
         refreshLayout()
     }

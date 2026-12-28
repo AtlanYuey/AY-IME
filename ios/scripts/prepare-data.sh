@@ -47,7 +47,7 @@ rm -f "$WORK/full.gram"
 echo "==> next words and letter statistics"
 rm -rf "$IOS_DIR/Keyboard/Predict"
 python3 "$ROOT/tools/predict/build_predict.py" "$OUT" "$IOS_DIR/Keyboard/Predict"
-cp "$ROOT/data/rime/ay_faces.txt" "$IOS_DIR/Keyboard/Predict/"
+cp "$ROOT/data/rime/ay_faces.txt" "$ROOT"/data/latin/es_* "$IOS_DIR/Keyboard/Predict/"
 
 echo "==> AY hot words"
 base="https://github.com/$REPO/releases/download/hotwords"

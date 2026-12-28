@@ -1,8 +1,9 @@
 import UIKit
 
-/// Replaces the keys with cursor and editing controls: arrows (held to repeat), line and
-/// document start/end, 选择 in the middle (from there on the arrows choose text), and
-/// copy / cut / paste / delete on the right.
+/// Replaces the keys with cursor and editing controls on two cards. Left, 移动光标: a cross of
+/// coloured arrows (held to repeat) around 选择 (from there on the arrows choose text), and in its
+/// corners, without a key cap, the longer jumps to the start or end of the line or text. Right,
+/// 编辑文字: copy, cut, paste, delete.
 final class EditPanel: UIView {
     enum Command: Equatable {
         case left, right, up, down, lineStart, lineEnd, documentStart, documentEnd
@@ -14,12 +15,15 @@ final class EditPanel: UIView {
 
     private var style: KeyboardStyle
     private var buttons: [(EditButton, Command)] = []
+    private let cards = [UIView(), UIView()]
+    private let captions = [InkLabel(), InkLabel()]
 
     /// Whether the arrows choose text; lights up the middle key.
     var isSelecting = false {
         didSet {
             guard isSelecting != oldValue else { return }
-            buttons.first { $0.1 == .select }?.0.title = isSelecting ? "取消选择" : "选择"
+            buttons.first { $0.1 == .select }?.0.title = isSelecting ? "取消" : "选择"
+            captions[0].text = isSelecting ? "移动光标，选中经过的文字" : "移动光标"
             applyStyle()
         }
     }
@@ -29,13 +33,13 @@ final class EditPanel: UIView {
         super.init(frame: .zero)
         let specs: [(Command, String?, String, EditButton.Kind)] = [
             (.lineStart, "arrow.left.to.line", "行首", .down),
-            (.up, "chevron.up", "", .repeating),
+            (.up, "arrowtriangle.up.fill", "", .repeating),
             (.lineEnd, "arrow.right.to.line", "行尾", .down),
-            (.left, "chevron.left", "", .repeating),
+            (.left, "arrowtriangle.left.fill", "", .repeating),
             (.select, "selection.pin.in.out", "选择", .down),
-            (.right, "chevron.right", "", .repeating),
+            (.right, "arrowtriangle.right.fill", "", .repeating),
             (.documentStart, "arrow.up.to.line", "开头", .down),
-            (.down, "chevron.down", "", .repeating),
+            (.down, "arrowtriangle.down.fill", "", .repeating),
             (.documentEnd, "arrow.down.to.line", "末尾", .down),
             (.copy, "doc.on.doc", "复制", .up),
             (.cut, "scissors", "剪切", .up),
@@ -43,6 +47,16 @@ final class EditPanel: UIView {
             (.delete, "delete.left", "删除", .repeating),
             (.close, "keyboard", "返回键盘", .up),
         ]
+        for card in cards {
+            card.layer.cornerCurve = .continuous
+            card.isUserInteractionEnabled = false
+            addSubview(card)
+        }
+        for (label, text) in zip(captions, ["移动光标", "编辑文字"]) {
+            label.text = text
+            label.font = .systemFont(ofSize: 10.5, weight: .regular)
+            addSubview(label)
+        }
         for (command, symbol, title, kind) in specs {
             let b = EditButton(symbol: symbol, title: title, kind: kind)
             b.onFire = { [weak self] in
@@ -76,7 +90,11 @@ final class EditPanel: UIView {
     }
 
     private func applyStyle() {
-        let arrows: [Command] = [.left, .right, .up, .down]
+        for card in cards {
+            card.backgroundColor = style.isDark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 0, alpha: 0.05)
+            card.layer.cornerRadius = style.keyCornerRadius + 8
+        }
+        captions.forEach { $0.textColor = style.secondaryText }
         let shadow = style.hasKeyShadow ? style.keyShadow : .clear
         for (b, command) in buttons {
             if command == .select, isSelecting {
@@ -84,36 +102,56 @@ final class EditPanel: UIView {
                         radius: style.keyCornerRadius + 4, shadow: shadow)
                 continue
             }
-            let fill = arrows.contains(command) ? style.letterKey : style.functionKey
-            b.apply(fill: fill, pressed: style.pressed(fill), tint: style.keyText, radius: style.keyCornerRadius + 4,
-                    shadow: shadow)
+            let radius = style.keyCornerRadius + 4
+            switch command {
+            case .left, .right, .up, .down:
+                b.apply(fill: style.accent.withAlphaComponent(style.isDark ? 0.3 : 0.16),
+                        pressed: style.accent.withAlphaComponent(style.isDark ? 0.55 : 0.36), tint: style.accentText, radius: radius,
+                        shadow: .clear)
+            case .lineStart, .lineEnd, .documentStart, .documentEnd:
+                b.apply(fill: .clear, pressed: style.pressedCandidate, tint: style.keyText.withAlphaComponent(0.72), radius: radius,
+                        shadow: .clear)
+            default:
+                b.apply(fill: style.letterKey, pressed: style.pressed(style.letterKey), tint: style.keyText, radius: radius, shadow: shadow)
+            }
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let gap = style.keyGap + 2
-        let inset = UIEdgeInsets(top: style.topInset, left: style.sideInset + 4, bottom: style.bottomInset + 2,
-                                 right: style.sideInset + 4)
-        let area = bounds.inset(by: inset)
-        let rightWidth = floor(area.width * 0.27)
-        let gridWidth = area.width - rightWidth - gap * 1.5
-        let rows: CGFloat = 4
-        let rowHeight = (area.height - gap * (rows - 1)) / rows
-        let colWidth = (gridWidth - gap * 2) / 3
+        let gap = style.keyGap + 1.5
+        let area = bounds.inset(by: UIEdgeInsets(top: style.topInset, left: style.sideInset + 2, bottom: style.bottomInset + 1,
+                                                 right: style.sideInset + 2))
+        let compact = area.height < 190
+        let closeHeight = min(42, area.height * 0.17)
+        let height = area.height - closeHeight - gap
+        let move = CGRect(x: area.minX, y: area.minY, width: floor((area.width - gap - 1) * 0.62), height: height)
+        let work = CGRect(x: move.maxX + gap + 1, y: area.minY, width: area.maxX - move.maxX - gap - 1, height: height)
+        cards[0].frame = move
+        cards[1].frame = work
+        let caption: CGFloat = compact ? 0 : 17
+        for (label, card) in zip(captions, [move, work]) {
+            label.isHidden = compact
+            label.frame = CGRect(x: card.minX + 11, y: card.minY + 4, width: card.width - 22, height: caption - 3)
+        }
+        func cell(_ card: CGRect, _ index: Int, columns: Int, rows: Int) -> CGRect {
+            let inner = CGRect(x: card.minX + gap, y: card.minY + max(caption + 2, gap), width: card.width - 2 * gap,
+                               height: card.height - max(caption + 2, gap) - gap)
+            let w = (inner.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+            let h = (inner.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
+            return CGRect(x: inner.minX + CGFloat(index % columns) * (w + gap), y: inner.minY + CGFloat(index / columns) * (h + gap),
+                          width: w, height: h)
+        }
         var grid = 0, side = 0
         for (b, command) in buttons {
             switch command {
             case .copy, .cut, .paste, .delete:
-                b.frame = CGRect(x: area.maxX - rightWidth, y: area.minY + CGFloat(side) * (rowHeight + gap),
-                                 width: rightWidth, height: rowHeight)
+                b.frame = cell(work, side, columns: 2, rows: 2)
                 side += 1
             case .close:
-                b.frame = CGRect(x: area.minX, y: area.minY + 3 * (rowHeight + gap), width: gridWidth, height: rowHeight)
+                b.frame = CGRect(x: area.minX, y: area.maxY - closeHeight, width: area.width, height: closeHeight)
             default:
-                let col = CGFloat(grid % 3), row = CGFloat(grid / 3)
-                b.frame = CGRect(x: area.minX + col * (colWidth + gap), y: area.minY + row * (rowHeight + gap),
-                                 width: colWidth, height: rowHeight)
+                b.frame = cell(move, grid, columns: 3, rows: 3)
                 grid += 1
             }
         }
@@ -157,7 +195,7 @@ private final class EditButton: UIView {
         layer.shadowOpacity = KeyboardStyle.isModernDesign ? 0.3 : 1
         if let symbol {
             icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(
-                pointSize: title.isEmpty ? 20 : 15, weight: .medium))
+                pointSize: title.isEmpty ? 19 : 15, weight: .medium))
         }
         icon.contentMode = .center
         addSubview(icon)
@@ -202,7 +240,7 @@ private final class EditButton: UIView {
         if title.isEmpty {
             icon.frame = bounds
             label.frame = .zero
-        } else if bounds.width > 120 || bounds.height < 44 {
+        } else if bounds.width > 120 || bounds.height < 52 {
             // Wide or landscape-height key: icon and title side by side.
             let w = min(bounds.width - 28, label.intrinsicContentSize.width)
             let iconW: CGFloat = 18

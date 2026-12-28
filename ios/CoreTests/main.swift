@@ -46,7 +46,7 @@ func cost(_ c: Character, after text: String, _ language: LetterModel.Language =
 check("zh is followed by o, not by p", cost("o", after: "zh") + 2 < cost("p", after: "zh"))
 check("the end of the text counts", cost("g", after: "woxiangzho", .pinyin) + 0 > cost("n", after: "woxiangzho"))
 check("capitals and separators", letters.costs(after: "ZH", .pinyin)! == letters.costs(after: "'zh", .pinyin)!)
-check("English", cost("h", after: "t", .english) + 1 < cost("x", after: "t", .english))
+check("English", cost("h", after: "t", .words) + 1 < cost("x", after: "t", .words))
 check("a letter is never impossible", (0..<26).allSatisfy { letters.costs(after: "zh", .pinyin)![$0] < 7 })
 
 var keys: [KeyTargets.Key] = []
@@ -356,6 +356,41 @@ check("no units", UnitGuess.after("iPhone17").isEmpty && UnitGuess.after("度").
 check("number page", first("气温30") == ["℃"] && first("30") == ["%"] && first("30", chinese: false) == ["%"])
 let faces = Faces(text: "# x\n哈哈 笑死\t😂\t(≧▽≦)\n猫\t🐱")
 check("faces", faces.after("笑死") == ["😂", "(≧▽≦)"] && faces.after("猫") == ["🐱"] && faces.after("狗").isEmpty)
+
+// MARK: Spanish
+
+let spanish = LatinWords(words: folder.appendingPathComponent("es_words.tsv"), next: folder.appendingPathComponent("es_next.tsv"))!
+for (typed, wanted) in [("tambien", "también"), ("espana", "España"), ("Espana", "España"), ("ano", "año"), ("verguenza", "vergüenza"),
+                        ("TAMBIEN", "TAMBIÉN"), ("numero", "número"), ("aqui", "aquí"), ("madrid", "Madrid")] {
+    let offer = spanish.offer(for: typed, after: "")
+    check("accents of \(typed)", offer.replaces && offer.items.prefix(2) == [wanted, typed], "\(offer)")
+}
+for typed in ["esta", "si", "que", "hacia", "papa", "canción", "mi", "Atlan", "xqzt", "hola"] {
+    let offer = spanish.offer(for: typed, after: "")
+    check("\(typed) stays", !offer.replaces && offer.items.first == typed, "\(offer)")
+}
+check("slips", spanish.offer(for: "graicas", after: "").items.contains("gracias") && spanish.offer(for: "grcias", after: "").items.contains("gracias"))
+check("á was typed", spanish.offer(for: "está", after: "").items.allSatisfy { $0.hasPrefix("está") })
+check("the word before counts", spanish.offer(for: "d", after: "buenos ").items.prefix(3).contains("días"))
+check("no more than nine", spanish.offer(for: "c", after: "").items.count == 9)
+check("what follows", spanish.follow("Buenos ").first == "días" && spanish.follow("me gusta ").contains("mucho"))
+check("a sentence begins", spanish.follow("Hola. ").allSatisfy { $0.first!.isUppercase } && !spanish.follow("Hola. ").isEmpty)
+check("nothing follows", spanish.follow("uno, ").isEmpty && spanish.follow("hol").isEmpty && spanish.follow("30 ").isEmpty)
+let lettersES = LetterModel(data: try! Data(contentsOf: folder.appendingPathComponent("es_letters.bin")))!
+check("letters", lettersES.costs(after: "q", .words)![20] + 2 < lettersES.costs(after: "q", .words)![23])
+
+var typing = LatinTyping()
+typing.told("Hola ", now: 0)
+for (i, c) in "tambin".enumerated() { typing.typed(String(c), now: 1 + Double(i) / 10) }
+typing.deleted(now: 1.6)
+check("ahead of the app", typing.word == "tambi" && typing.front == "Hola ")
+typing.told("Hola tam", now: 1.7)
+check("the app is late", typing.word == "tambi")
+typing.told("Otra cos", now: 3)
+check("the app is right in the end", typing.word == "cos" && typing.front == "Otra ")
+typing.reset()
+typing.told("a", now: 3.1)
+check("moved", typing.line == "a")
 
 print(failures == 0 ? "OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

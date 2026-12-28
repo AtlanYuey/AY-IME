@@ -5,6 +5,11 @@ import Foundation
 enum Prediction {
     static let words: NextWords? = find("next_words.tsv").flatMap { NextWords(url: $0) }
     static let letters: LetterModel? = find("letters.bin").flatMap { try? Data(contentsOf: $0) }.flatMap { LetterModel(data: $0) }
+    static let spanish: LatinWords? = {
+        guard let words = find("es_words.tsv"), let next = find("es_next.tsv") else { return nil }
+        return LatinWords(words: words, next: next)
+    }()
+    static let spanishLetters: LetterModel? = find("es_letters.bin").flatMap { try? Data(contentsOf: $0) }.flatMap { LetterModel(data: $0) }
 
     static let faces: Faces? = find("ay_faces.txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map { Faces(text: $0) }
 

@@ -182,7 +182,8 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         }
     }
 
-    func update(snapshot: RimeSnapshot, nextWords: [String] = [], symbols: [String] = []) {
+    /// `highlighted`: the one of `nextWords` that the space bar takes.
+    func update(snapshot: RimeSnapshot, nextWords: [String] = [], symbols: [String] = [], highlighted: Int = -1) {
         let was = (composing, suggesting, symbolic)
         var snapshot = snapshot
         composing = snapshot.isComposing
@@ -190,7 +191,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         suggesting = symbolic || (!composing && !nextWords.isEmpty)
         if suggesting {
             snapshot.candidates = (symbolic ? symbols : nextWords).enumerated().map { RimeCandidateItem(index: $0.offset, text: $0.element, comment: "") }
-            snapshot.highlighted = -1
+            snapshot.highlighted = symbolic ? -1 : highlighted
             snapshot.hasMoreCandidates = false
         }
         hasMoreCandidates = snapshot.hasMoreCandidates
@@ -200,10 +201,10 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
             && snapshot.candidates.count > candidates.count
             && snapshot.candidates.prefix(candidates.count).elementsEqual(candidates)
         lastInput = snapshot.input
-        if snapshot.candidates != candidates || snapshot.highlighted != highlighted {
+        if snapshot.candidates != candidates || snapshot.highlighted != self.highlighted {
             let listChanged = snapshot.candidates != candidates
             candidates = snapshot.candidates
-            highlighted = snapshot.highlighted
+            self.highlighted = snapshot.highlighted
             if listChanged && !isAppend { taps.listChanged() }
             collection.reloadData()
             if listChanged && !isAppend { collection.setContentOffset(.zero, animated: false) }

@@ -1,11 +1,11 @@
 import Foundation
 
-/// Which letter probably comes next, in pinyin and in English: the language model behind the touch
+/// Which letter probably comes next, in pinyin and in English (es_letters.bin: Spanish): the language model behind the touch
 /// areas of the keys. Data: `letters.bin`, made by tools/predict/build_predict.py:
 /// "AYLM", UInt32 version, UInt32 size of the pinyin table, pinyin table, English table. A table is a
 /// UInt32 count and, sorted by code, 30 bytes per context: UInt32 code and 26 bytes of -32·ln p.
 struct LetterModel: Sendable {
-    enum Language: Sendable { case pinyin, english }
+    enum Language: Sendable { case pinyin, words }
 
     private let bytes: [UInt8]
     private let tables: [Language: (start: Int, count: Int)]
@@ -15,10 +15,10 @@ struct LetterModel: Sendable {
         guard b.count > 16, b.starts(with: Array("AYLM\u{1}".utf8)) else { return nil }
         let first = 12, second = 12 + Self.word(b, 8)
         guard second + 4 <= b.count else { return nil }
-        let pinyin = (first + 4, Self.word(b, first)), english = (second + 4, Self.word(b, second))
-        guard pinyin.0 + pinyin.1 * 30 <= second, english.0 + english.1 * 30 <= b.count else { return nil }
+        let pinyin = (first + 4, Self.word(b, first)), words = (second + 4, Self.word(b, second))
+        guard pinyin.0 + pinyin.1 * 30 <= second, words.0 + words.1 * 30 <= b.count else { return nil }
         bytes = b
-        tables = [.pinyin: pinyin, .english: english]
+        tables = [.pinyin: pinyin, .words: words]
     }
 
     private static func word(_ b: [UInt8], _ i: Int) -> Int {

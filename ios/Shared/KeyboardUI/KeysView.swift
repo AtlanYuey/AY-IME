@@ -9,7 +9,8 @@ import UIKit
 /// feedback for every character), a swipe up or down on keys with an alternate
 /// character types that character, swiping up on delete clears everything before
 /// the cursor and swiping down brings it back, and dragging the space bar moves
-/// the cursor.
+/// the cursor. Keys with `choices` show them in a bubble when held; the language key does so as soon
+/// as the finger moves up.
 final class KeysView: UIView {
     var onAction: ((KeyAction) -> Void)?
     var onKeyDown: ((KeyModel) -> Void)?           // feedback: every press and repeat
@@ -20,6 +21,7 @@ final class KeysView: UIView {
     var onCursorMove: ((Int) -> Void)?
     var onCursorMoveVertical: ((Int) -> Void)?
     var onCursorModeChange: ((Bool) -> Void)?
+    var onChoice: (() -> Void)?                    // feedback: another thing in the bubble
     var onShiftChordEnd: (() -> Void)?
     var onSideListSelect: ((Int) -> Void)?
     /// How unlikely each letter a…z is now (-ln p); nil: every key counts the same.
@@ -32,6 +34,7 @@ final class KeysView: UIView {
     private var style: KeyboardStyle
     private var keyViews: [KeyView] = []
     private let callout = KeyCalloutView()
+    private let choices = KeyChoicesView()
     private var calloutOwner: Int?
     private var calloutHideWork: DispatchWorkItem?
     let sideList = T9SideList()
@@ -41,7 +44,10 @@ final class KeysView: UIView {
         var start: CGPoint
         var time: TimeInterval
         var typing = false             // landed right after another key
-        var alternate = false
+        var alternate = false          // moved up or down, far enough for the small character
+        var down = false               // … down
+        var choosing = false           // the bubble with the choices is open
+        var aimed = false              // … and the finger has moved since
         var cursorMode = false
         var caretMoved = false
         var lastCursorX: CGFloat = 0
@@ -58,6 +64,7 @@ final class KeysView: UIView {
     private var layoutGeneration = 0
     nonisolated(unsafe) private var repeatTimer: Timer?
     nonisolated(unsafe) private var spaceHoldTimer: Timer?
+    nonisolated(unsafe) private var choiceTimer: Timer?
 
     init(layout: KeyboardLayout, style: KeyboardStyle) {
         self.layout = layout
@@ -71,9 +78,11 @@ final class KeysView: UIView {
         addSubview(sideList)
         rebuild()
         addSubview(callout)
+        addSubview(choices)
     }
 
     deinit {
+        choiceTimer?.invalidate()
         repeatTimer?.invalidate()
         spaceHoldTimer?.invalidate()
     }
@@ -184,11 +193,19 @@ final class KeysView: UIView {
     /// The key a finger has slid to, once it has clearly left the one it landed on.
     private func slideIndex(_ t: Tracked, to p: CGPoint) -> Int? {
         let from = keyViews[t.index]
+        guard Self.canSlide(from.model) else { return nil }   // the other keys are buttons, see `isOff`
         let dx = abs(p.x - t.start.x), dy = abs(p.y - t.start.y)
         guard dx > from.frame.width * 0.6 || (from.model.alternate == nil && dy > from.frame.height * 0.6),
               from.model.alternate == nil || dx >= dy,
               let j = keyIndex(at: p), j != t.index, j < keyViews.count, Self.canSlide(keyViews[j].model) else { return nil }
         return j
+    }
+
+    /// The finger left a key that is a button (return, 123, 中英): letting go there does nothing.
+    private func isOff(_ t: Tracked, at p: CGPoint) -> Bool {
+        let key = keyViews[t.index]
+        guard !Self.canSlide(key.model), key.model.role != .space, !key.model.repeats, key.model.action != .shift else { return false }
+        return !key.frame.insetBy(dx: -24, dy: -24).contains(p)
     }
 
     private func isFlick(_ t: Tracked, at p: CGPoint) -> Bool {
@@ -215,6 +232,7 @@ final class KeysView: UIView {
             tracked.removeValue(forKey: id)
             release(t.index, linger: false)
             fire(t)
+            if t.choosing { choices.hide() }
         }
     }
 
@@ -265,6 +283,8 @@ final class KeysView: UIView {
                 startRepeat(model)
             } else if model.action == .space, cursorDragEnabled {
                 startSpaceHold(touchID: id)
+            } else if !model.choices.isEmpty {
+                startChoiceHold(touchID: id, after: model.alternate == nil ? 0.3 : 0.4)
             }
             tracked[id] = t
         }
@@ -319,11 +339,23 @@ final class KeysView: UIView {
                         t.lastCursorY += CGFloat(deltaY) * stepY
                     }
                 }
-            } else if let alt = model.alternate {
+            } else if t.choosing {
+                aim(&t, at: p)
+            } else if !model.choices.isEmpty, model.alternate == nil {   // the language key
+                let up = t.start.y - p.y
+                if up > 9, up > abs(p.x - t.start.x) * 0.6 {
+                    openChoices(&t)
+                    aim(&t, at: p)
+                } else {
+                    keyViews[t.index].isPressed = !isOff(t, at: p)
+                }
+            } else if model.alternate != nil {
                 let flicks = isFlick(t, at: p)
                 if flicks {
-                    if !t.alternate {
+                    let down = p.y > t.start.y
+                    if !t.alternate || t.down != down, let alt = Self.alternate(model, down: down) {
                         t.alternate = true
+                        t.down = down
                         keyViews[t.index].showsCallout = true
                         showCallout(text: alt, for: t.index, force: true)
                     }
@@ -348,9 +380,15 @@ final class KeysView: UIView {
                 t.start = p
                 t.alternate = false
                 press(j)
+            } else if !model.repeats, model.action != .shift, !t.fired {
+                keyViews[t.index].isPressed = !isOff(t, at: p)
             }
             tracked[id] = t
         }
+    }
+
+    private static func alternate(_ model: KeyModel, down: Bool) -> String? {
+        down ? model.alternateDown ?? model.alternate : model.alternate
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -368,7 +406,18 @@ final class KeysView: UIView {
             guard t.index < keyViews.count else { continue }
             let model = keyViews[t.index].model
             // A quick flick can end between two reports of its position.
-            if model.alternate != nil { t.alternate = isFlick(t, at: touch.location(in: self)) }
+            let p = touch.location(in: self)
+            if t.choosing {
+                aim(&t, at: p)
+            } else if !model.choices.isEmpty, model.alternate == nil, t.start.y - p.y > 24, t.start.y - p.y > abs(p.x - t.start.x) {
+                openChoices(&t)
+                aim(&t, at: p)
+            } else if model.alternate != nil {
+                t.alternate = isFlick(t, at: p)
+                t.down = p.y > t.start.y
+            }
+            stopChoiceHold()
+            let off = !t.choosing && isOff(t, at: p)
             if model.repeats { stopRepeat() }
             if model.action == .space { stopSpaceHold() }
             if t.cursorMode {
@@ -381,9 +430,10 @@ final class KeysView: UIView {
             case .down: onAction?(.restoreDeleted)
             case .none: break
             }
-            let shouldLinger = model.callout && !t.cursorMode && t.deleteSwipe == .none
+            let shouldLinger = model.callout && !t.cursorMode && !t.choosing && t.deleteSwipe == .none
             release(t.index, linger: shouldLinger)
-            if !t.fired, !t.cursorMode { fire(t) }
+            if !t.fired, !t.cursorMode, !off { fire(t) }
+            if t.choosing { choices.hide() }
         }
     }
 
@@ -404,11 +454,13 @@ final class KeysView: UIView {
             let model = keyViews[t.index].model
             if model.repeats { stopRepeat() }
             if model.action == .space { stopSpaceHold() }
+            stopChoiceHold()
+            if t.choosing { choices.hide() }
             if t.cursorMode { onCursorModeChange?(false) }
             if model.action == .shift && t.shiftChordUsed { onShiftChordEnd?() }
             release(t.index, linger: false)
             let p = touch.location(in: self)
-            if !t.fired, !t.cursorMode, !t.alternate, Self.types(model),
+            if !t.fired, !t.cursorMode, !t.alternate, !t.choosing, Self.types(model),
                Tap.survivesCancel(moved: hypot(p.x - t.start.x, p.y - t.start.y), seconds: touch.timestamp - t.time) { fire(t) }
         }
     }
@@ -433,7 +485,13 @@ final class KeysView: UIView {
         let model = keyViews[t.index].model
         guard model.enabled else { return }
         if case .character = model.action { markShiftChordUsed() }
-        if t.alternate, let alt = model.alternate {
+        if t.choosing {
+            if let i = choices.selected, i < model.choices.count {
+                onAction?(model.choices[i].action)
+            } else if !t.aimed, ProcessInfo.processInfo.systemUptime - t.time < 0.6 {
+                onAction?(model.action)   // a slow tap
+            }
+        } else if t.alternate, let alt = Self.alternate(model, down: t.down) {
             onAction?(.character(alt))
         } else {
             onAction?(model.action)
@@ -443,6 +501,8 @@ final class KeysView: UIView {
     func cancelAllTouches() {
         stopRepeat()
         stopSpaceHold()
+        stopChoiceHold()
+        choices.hide()
         let hadCursor = tracked.values.contains { $0.cursorMode }
         for t in tracked.values where t.index < keyViews.count { release(t.index, linger: false) }
         tracked.removeAll()
@@ -510,6 +570,50 @@ final class KeysView: UIView {
         callout.show(text: text, keyRect: keyViews[i].frame, container: keyboard, style: style)
         calloutOwner = i
         bringSubviewToFront(callout)
+    }
+
+    // MARK: the bubble with choices
+
+    private func startChoiceHold(touchID: ObjectIdentifier, after seconds: TimeInterval) {
+        stopChoiceHold()
+        choiceTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, var t = self.tracked[touchID], !t.choosing, !t.alternate, !t.fired, t.index < self.keyViews.count,
+                      !self.keyViews[t.index].model.choices.isEmpty else { return }
+                self.openChoices(&t)
+                // Held on a letter: its accent. On the language key nothing is chosen until the finger moves.
+                if self.keyViews[t.index].model.alternate != nil { self.choices.select(0) }
+                self.tracked[touchID] = t
+            }
+        }
+    }
+
+    private func stopChoiceHold() {
+        choiceTimer?.invalidate()
+        choiceTimer = nil
+    }
+
+    private func openChoices(_ t: inout Tracked) {
+        stopChoiceHold()
+        t.choosing = true
+        hideCalloutImmediately()
+        keyViews[t.index].showsCallout = false
+        let keyboard = superview.map { convert($0.bounds, from: $0) } ?? bounds
+        choices.show(keyViews[t.index].model.choices, keyRect: keyViews[t.index].frame, container: keyboard, style: style)
+        bringSubviewToFront(choices)
+        onChoice?()
+    }
+
+    /// The finger chooses by its column, wherever it is above the lower edge of the key; below, nothing.
+    private func aim(_ t: inout Tracked, at p: CGPoint) {
+        if !t.aimed {
+            guard hypot(p.x - t.start.x, p.y - t.start.y) > 9 else { return }
+            t.aimed = true
+        }
+        let choice = p.y > keyViews[t.index].frame.maxY + 6 ? nil : choices.choice(at: p)
+        guard choice != choices.selected else { return }
+        choices.select(choice)
+        if choice != nil { onChoice?() }
     }
 
     // MARK: spacebar hold trackpad

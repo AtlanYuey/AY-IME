@@ -17,7 +17,8 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     private var highlighted = 0
     private var lastInput = ""
     private var hasMoreCandidates = false
-    private let press = CandidatePress()
+    private var taps: TapTracker!
+    private var pressedItem: Int?
     private var lastCollectionSize = CGSize.zero
     private let header = UIView()
     private let preeditLabel = UILabel()
@@ -55,11 +56,21 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
         collection.dataSource = self
         collection.delegate = self
         collection.alwaysBounceVertical = true
-        collection.delaysContentTouches = false
-        press.onPress = { [weak self] in self?.onPress?() }
+        collection.allowsSelection = false   // see TapTracker
+        taps = TapTracker(on: collection, scroll: collection, vertical: true)
+        taps.item = { [weak self] p in
+            guard let self, let item = self.collection.indexPathForItem(at: p)?.item, item < self.candidates.count else { return nil }
+            return item
+        }
+        taps.onHighlight = { [weak self] item in self?.showPressed(item) }
+        taps.onPress = { [weak self] in self?.onPress?() }
+        taps.onSelect = { [weak self] item in
+            guard let self, item < self.candidates.count else { return }
+            self.onSelect?(self.candidates[item].index)
+        }
         collection.register(PanelCell.self, forCellWithReuseIdentifier: PanelCell.reuseID)
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.45
+        longPress.minimumPressDuration = 0.6
         collection.addGestureRecognizer(longPress)
         addSubview(collection)
 
@@ -103,6 +114,7 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
             let changed = snapshot.candidates != candidates
             candidates = snapshot.candidates
             highlighted = snapshot.highlighted
+            if changed && !isAppend { taps.listChanged() }
             collection.reloadData()
             if changed && !isAppend { collection.setContentOffset(.zero, animated: false) }
         }
@@ -152,6 +164,7 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: PanelCell.reuseID, for: indexPath) as! PanelCell
         let c = candidates[indexPath.item]
         cell.configure(text: c.text, comment: c.comment, style: style, highlighted: c.index == highlighted)
+        cell.isPressed = indexPath.item == pressedItem
         return cell
     }
 
@@ -168,19 +181,22 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
         return CGSize(width: floor(units * unit), height: rowHeight)
     }
 
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard indexPath.item < candidates.count else { return }
-        press.selected()
-        onSelect?(candidates[indexPath.item].index)
-    }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { taps.scrolled() }
 
-    func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) { press.began() }
-    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) { press.ended() }
+    private func showPressed(_ item: Int?) {
+        guard item != pressedItem else { return }
+        for (i, on) in [(pressedItem, false), (item, true)] {
+            guard let i, let cell = collection.cellForItem(at: IndexPath(item: i, section: 0)) as? PanelCell else { continue }
+            cell.isPressed = on
+        }
+        pressedItem = item
+    }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         let p = gesture.location(in: collection)
         guard let indexPath = collection.indexPathForItem(at: p), indexPath.item < candidates.count else { return }
+        taps.drop()
         onDeleteCandidate?(candidates[indexPath.item].index)
     }
 
@@ -232,12 +248,13 @@ final class PanelCell: UICollectionViewCell {
         accessibilityLabel = text
     }
 
-    override var isHighlighted: Bool {
-        didSet { if isHighlighted != oldValue { fill.showPressed(isHighlighted) } }
+    var isPressed = false {
+        didSet { if isPressed != oldValue { fill.showPressed(isPressed) } }
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        isPressed = false
         fill.layer.removeAllAnimations()
         fill.alpha = 0
     }

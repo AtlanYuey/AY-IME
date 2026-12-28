@@ -13,6 +13,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     var onSelectSymbol: ((String) -> Void)?
     var onDismissNextWords: (() -> Void)?
     var onPress: (() -> Void)?                    // feedback: a finger rests on a candidate
+    var onTouch: (() -> Void)?                    // a finger lands on the candidates, before it counts
     var onExpand: (() -> Void)?
     var onLoadMore: (() -> Void)?
     var onDeleteCandidate: ((Int) -> Void)?
@@ -28,8 +29,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private var composing = false
     private var suggesting = false                // `candidates` are words that may follow, or symbols
     private var symbolic = false                  // … symbols
-    private var showsCandidates: Bool { composing || suggesting }
-    private let press = CandidatePress()
+    var showsCandidates: Bool { composing || suggesting }
+    private var taps: TapTracker!
+    private var pressedItem: Int?
     private var lastInput = ""
     private var hasMoreCandidates = false
     private var lastCollectionSize = CGSize.zero
@@ -82,13 +84,21 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         collection.backgroundColor = .clear
         collection.showsHorizontalScrollIndicator = false
         collection.alwaysBounceHorizontal = true
-        collection.delaysContentTouches = false   // the candidate lights up at once
-        press.onPress = { [weak self] in self?.onPress?() }
+        collection.allowsSelection = false   // see TapTracker
+        taps = TapTracker(on: self, scroll: collection, vertical: false)
+        taps.item = { [weak self] p in self?.item(at: p) }
+        taps.onTouch = { [weak self] in
+            guard let self, self.showsCandidates else { return }
+            self.onTouch?()
+        }
+        taps.onHighlight = { [weak self] item in self?.showPressed(item) }
+        taps.onPress = { [weak self] in self?.onPress?() }
+        taps.onSelect = { [weak self] item in self?.select(item) }
         collection.dataSource = self
         collection.delegate = self
         collection.register(CandidateCell.self, forCellWithReuseIdentifier: CandidateCell.reuseID)
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.45
+        longPress.minimumPressDuration = 0.6
         collection.addGestureRecognizer(longPress)
         addSubview(collection)
 
@@ -194,6 +204,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
             let listChanged = snapshot.candidates != candidates
             candidates = snapshot.candidates
             highlighted = snapshot.highlighted
+            if listChanged && !isAppend { taps.listChanged() }
             collection.reloadData()
             if listChanged && !isAppend { collection.setContentOffset(.zero, animated: false) }
         }
@@ -333,6 +344,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         let c = candidates[indexPath.item]
         cell.configure(text: c.text, font: style.candidateFont, style: style,
                        highlighted: c.index == highlighted)
+        cell.isPressed = indexPath.item == pressedItem
         return cell
     }
 
@@ -348,20 +360,50 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         return CGSize(width: symbolic ? max(41, w + 18) : max(42, w + 24), height: max(1, collectionView.bounds.height))
     }
 
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard indexPath.item < candidates.count else { return }
-        press.selected()
-        let c = candidates[indexPath.item]
-        if symbolic { onSelectSymbol?(c.text) } else if suggesting { onSelectNextWord?(c.text) } else { onSelect?(c.index) }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { taps.scrolled() }
+
+    // MARK: taps
+
+    /// The candidate at a place in the bar; everything above and below it belongs to it, too.
+    private func item(at p: CGPoint) -> Int? {
+        guard showsCandidates, !candidates.isEmpty, bounds.contains(p) else { return nil }
+        layoutIfNeeded()
+        collection.layoutIfNeeded()
+        guard p.x < collection.frame.maxX else { return nil }
+        let place = CGPoint(x: max(convert(p, to: collection).x, flow.sectionInset.left + 1), y: collection.bounds.midY)
+        guard let item = collection.indexPathForItem(at: place)?.item, item < candidates.count else { return nil }
+        return item
     }
 
-    func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) { press.began() }
-    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) { press.ended() }
+    /// Nothing lies at this place in the bar that a finger could press.
+    func isFree(at p: CGPoint) -> Bool {
+        if showsCandidates { return p.x < collection.frame.maxX && item(at: p) == nil }
+        return !(toolbar.hitTest(convert(p, to: toolbar), with: nil) is UIControl)
+    }
+
+    /// A key was pressed: the word another finger still rests on comes first.
+    func finishTap() { taps.finish() }
+
+    private func showPressed(_ item: Int?) {
+        guard item != pressedItem else { return }
+        for (i, on) in [(pressedItem, false), (item, true)] {
+            guard let i, let cell = collection.cellForItem(at: IndexPath(item: i, section: 0)) as? CandidateCell else { continue }
+            cell.isPressed = on
+        }
+        pressedItem = item
+    }
+
+    private func select(_ item: Int) {
+        guard item < candidates.count else { return }
+        let c = candidates[item]
+        if symbolic { onSelectSymbol?(c.text) } else if suggesting { onSelectNextWord?(c.text) } else { onSelect?(c.index) }
+    }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, composing else { return }
         let p = gesture.location(in: collection)
         guard let indexPath = collection.indexPathForItem(at: p), indexPath.item < candidates.count else { return }
+        taps.drop()
         onDeleteCandidate?(candidates[indexPath.item].index)
     }
 
@@ -594,12 +636,13 @@ final class CandidateCell: UICollectionViewCell {
         accessibilityTraits = highlighted ? [.button, .selected] : .button
     }
 
-    override var isHighlighted: Bool {
-        didSet { if isHighlighted != oldValue { fill.showPressed(isHighlighted) } }
+    var isPressed = false {
+        didSet { if isPressed != oldValue { fill.showPressed(isPressed) } }
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        isPressed = false
         fill.layer.removeAllAnimations()
         fill.alpha = 0
     }

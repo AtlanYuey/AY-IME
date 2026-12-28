@@ -73,11 +73,23 @@ final class KeyboardRootView: UIView {
         toast.isUserInteractionEnabled = false
         addSubview(toast)
         bar.onExpand = { [weak self] in self?.setExpanded(true, animated: true) }
+        // Two fingers at once: the one that landed first counts first.
+        bar.onTouch = { [weak self] in self?.keys.commitWaiting() }
+        keys.onTouch = { [weak self] in self?.bar.finishTap() }
         panel.onCollapse = { [weak self] in self?.setExpanded(false, animated: true) }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Fingers that mean the first row of keys often land a little above it, in the bar.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        let above = keys.frame.minY - point.y
+        guard above > 0, above < 20, keys.alpha > 0.01, hit.isDescendant(of: bar) else { return hit }
+        return Tap.reachesKeys(above: above, free: bar.isFree(at: convert(point, to: bar)), typing: keys.isTyping,
+                               candidates: bar.showsCandidates) ? keys : hit
+    }
 
     func preferredHeight(isLandscape: Bool, isPad: Bool = false) -> CGFloat {
         if isCompact != isLandscape {

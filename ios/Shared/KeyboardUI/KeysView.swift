@@ -14,6 +14,8 @@ final class KeysView: UIView {
     var onAction: ((KeyAction) -> Void)?
     var onKeyDown: ((KeyModel) -> Void)?           // feedback: every press and repeat
     var onPress: ((KeyModel) -> Void)?             // a finger lands on a key
+    var onTouch: (() -> Void)?                     // … and before that: what other fingers rest on counts now
+    var onDisabledKey: (() -> Void)?               // it was a key that is off; it may be on by now
     var onGlobe: ((UIView, UIEvent?) -> Void)?
     var onCursorMove: ((Int) -> Void)?
     var onCursorMoveVertical: ((Int) -> Void)?
@@ -37,9 +39,11 @@ final class KeysView: UIView {
     private struct Tracked {
         var index: Int
         var start: CGPoint
+        var time: TimeInterval
         var typing = false             // landed right after another key
         var alternate = false
         var cursorMode = false
+        var caretMoved = false
         var lastCursorX: CGFloat = 0
         var lastCursorY: CGFloat = 0
         var fired = false
@@ -63,6 +67,7 @@ final class KeysView: UIView {
         clipsToBounds = false
         callout.hide()
         sideList.onSelect = { [weak self] index in self?.onSideListSelect?(index) }
+        sideList.onTouch = { [weak self] in self?.commitWaiting() }
         addSubview(sideList)
         rebuild()
         addSubview(callout)
@@ -200,10 +205,31 @@ final class KeysView: UIView {
 
     // MARK: touches
 
+    /// Another finger landed, on a key or on a candidate: what the earlier ones pressed counts now.
+    func commitWaiting() {
+        let generation = layoutGeneration
+        for (id, t) in tracked.filter({ !$0.value.fired }) {
+            guard layoutGeneration == generation, t.index < keyViews.count else { break }
+            let model = keyViews[t.index].model
+            if model.repeats || model.action == .shift || t.cursorMode { continue }
+            tracked.removeValue(forKey: id)
+            release(t.index, linger: false)
+            fire(t)
+        }
+    }
+
+    /// A key was pressed a moment ago.
+    var isTyping: Bool { ProcessInfo.processInfo.systemUptime - lastLanding < 0.5 }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let p = touch.location(in: self)
+            guard keyIndex(at: p) != nil else { continue }
+            onTouch?()
+            sideList.finishTap()
             guard let initialIndex = keyIndex(at: p), initialIndex < keyViews.count else { continue }
+            if !keyViews[initialIndex].model.enabled { onDisabledKey?() }
+            guard initialIndex < keyViews.count else { continue }
             let initialModel = keyViews[initialIndex].model
             guard initialModel.enabled else { continue }
             let id = ObjectIdentifier(touch)
@@ -217,24 +243,14 @@ final class KeysView: UIView {
                 continue
             }
 
-            // A new key while another is held: commit the earlier one now.
-            let genBefore = layoutGeneration
-            let pendingOthers = tracked.filter { !$0.value.fired }
-            for (otherID, other) in pendingOthers {
-                guard layoutGeneration == genBefore, other.index < keyViews.count else { break }
-                let m = keyViews[other.index].model
-                if m.repeats || m.action == .shift || other.cursorMode { continue }
-                tracked.removeValue(forKey: otherID)
-                release(other.index, linger: false)
-                fire(other)
-            }
+            commitWaiting()
 
             // Re-resolve the new touch if committing the earlier key rebuilt the layout.
             guard let i = landingIndex(at: p), i < keyViews.count else { continue }
             let model = keyViews[i].model
             guard model.enabled else { continue }
 
-            var t = Tracked(index: i, start: p, typing: touch.timestamp - lastLanding < Flick.typingInterval,
+            var t = Tracked(index: i, start: p, time: touch.timestamp, typing: touch.timestamp - lastLanding < Flick.typingInterval,
                             lastCursorX: p.x, lastCursorY: p.y)
             lastLanding = touch.timestamp
             press(i)
@@ -280,7 +296,7 @@ final class KeysView: UIView {
                     }
                 }
             } else if model.action == .space, cursorDragEnabled {
-                if !t.cursorMode, hypot(p.x - t.start.x, p.y - t.start.y) > 16 {
+                if !t.cursorMode, Tap.dragsCaret(moved: hypot(p.x - t.start.x, p.y - t.start.y), seconds: touch.timestamp - t.time) {
                     stopSpaceHold()
                     t.cursorMode = true
                     t.lastCursorX = p.x
@@ -291,12 +307,14 @@ final class KeysView: UIView {
                     let stepX: CGFloat = 9
                     let deltaX = Int((p.x - t.lastCursorX) / stepX)
                     if deltaX != 0 {
+                        t.caretMoved = true
                         onCursorMove?(deltaX)
                         t.lastCursorX += CGFloat(deltaX) * stepX
                     }
                     let stepY: CGFloat = 22
                     let deltaY = Int((p.y - t.lastCursorY) / stepY)
                     if deltaY != 0 {
+                        t.caretMoved = true
                         onCursorMoveVertical?(deltaY)
                         t.lastCursorY += CGFloat(deltaY) * stepY
                     }
@@ -353,7 +371,10 @@ final class KeysView: UIView {
             if model.alternate != nil { t.alternate = isFlick(t, at: touch.location(in: self)) }
             if model.repeats { stopRepeat() }
             if model.action == .space { stopSpaceHold() }
-            if t.cursorMode { onCursorModeChange?(false) }
+            if t.cursorMode {
+                onCursorModeChange?(false)
+                if Tap.isSlowSpace(caretMoved: t.caretMoved, seconds: touch.timestamp - t.time) { t.cursorMode = false }
+            }
             if model.action == .shift && t.shiftChordUsed { onShiftChordEnd?() }
             switch t.deleteSwipe {
             case .up: onAction?(.clearAll)
@@ -366,14 +387,38 @@ final class KeysView: UIView {
         }
     }
 
+    /// The system takes a touch away, for a gesture of its own. The other fingers stay, and a letter
+    /// that was only tapped is typed.
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches where ObjectIdentifier(touch) == globeTouch {
-            let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
-            onGlobe?(target, event)
-            globeTouch = nil
-            globeKeyIndex = nil
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            if id == globeTouch {
+                let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
+                onGlobe?(target, event)
+                globeTouch = nil
+                globeKeyIndex = nil
+                releaseAll(where: { $0.model.action == .nextKeyboard })
+                continue
+            }
+            guard let t = tracked.removeValue(forKey: id), t.index < keyViews.count else { continue }
+            let model = keyViews[t.index].model
+            if model.repeats { stopRepeat() }
+            if model.action == .space { stopSpaceHold() }
+            if t.cursorMode { onCursorModeChange?(false) }
+            if model.action == .shift && t.shiftChordUsed { onShiftChordEnd?() }
+            release(t.index, linger: false)
+            let p = touch.location(in: self)
+            if !t.fired, !t.cursorMode, !t.alternate, Self.types(model),
+               Tap.survivesCancel(moved: hypot(p.x - t.start.x, p.y - t.start.y), seconds: touch.timestamp - t.time) { fire(t) }
         }
-        cancelAllTouches()
+    }
+
+    /// Keys that only write; none that sends a message or leaves the keyboard.
+    private static func types(_ m: KeyModel) -> Bool {
+        switch m.action {
+        case .character, .t9Digit, .t9Separator, .space: return true
+        default: return false
+        }
     }
 
     private static func canSlide(_ m: KeyModel) -> Bool {
@@ -511,14 +556,16 @@ final class KeysView: UIView {
 }
 
 /// 九键 left column: punctuation when idle, matching syllables while typing.
-final class T9SideList: UIView {
+final class T9SideList: UIView, UIScrollViewDelegate {
     var onSelect: ((Int) -> Void)?
+    var onTouch: (() -> Void)?
     var style: KeyboardStyle? { didSet { applyStyle() } }
 
     private let scroll = UIScrollView()
     private var labels: [UILabel] = []
     private var separators: [UIView] = []
     private(set) var items: [String] = []
+    private var taps: TapTracker!
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -527,7 +574,15 @@ final class T9SideList: UIView {
         scroll.showsVerticalScrollIndicator = false
         scroll.alwaysBounceVertical = true
         addSubview(scroll)
-        scroll.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+        scroll.delegate = self
+        taps = TapTracker(on: self, scroll: scroll, vertical: true)
+        taps.onTouch = { [weak self] in self?.onTouch?() }
+        taps.item = { [weak self] p in
+            guard let self else { return nil }
+            let i = Int((self.convert(p, to: self.scroll).y / self.rowHeight).rounded(.down))
+            return self.items.indices.contains(i) ? i : nil
+        }
+        taps.onSelect = { [weak self] i in self?.select(i) }
     }
 
     @available(*, unavailable)
@@ -536,6 +591,7 @@ final class T9SideList: UIView {
     func setItems(_ new: [String]) {
         guard new != items else { return }
         items = new
+        taps.listChanged()
         labels.forEach { $0.removeFromSuperview() }
         separators.forEach { $0.removeFromSuperview() }
         labels = new.map { text in
@@ -584,10 +640,13 @@ final class T9SideList: UIView {
         scroll.contentSize = CGSize(width: bounds.width, height: CGFloat(labels.count) * h)
     }
 
-    @objc private func tapped(_ g: UITapGestureRecognizer) {
-        let y = g.location(in: scroll).y
-        let i = Int(y / rowHeight)
-        guard i >= 0, i < labels.count else { return }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { taps.scrolled() }
+
+    /// A key was pressed: what another finger still rests on comes first.
+    func finishTap() { taps.finish() }
+
+    private func select(_ i: Int) {
+        guard labels.indices.contains(i) else { return }
         let l = labels[i]
         UIView.animate(withDuration: 0.08, animations: { l.alpha = 0.4 }) { _ in
             UIView.animate(withDuration: 0.15) { l.alpha = 1 }

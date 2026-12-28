@@ -576,14 +576,9 @@ CandidateState Server::LatinState(const Client& c) const {
     st.composing = true;
     st.preedit = c.latin.Word();
     st.caret = st.preedit.size();
-    // Words are longer than Chinese ones: no more than fit in a row of a reasonable length.
-    size_t letters = 0;
-    for (const auto& item : c.latin.Items()) {
-        letters += item.size() + 3;
-        if (st.candidates.size() >= 4 && settings_.candidateLayout != "vertical" && letters > 72) break;
+    for (const auto& item : c.latin.Items())
         st.candidates.push_back({std::to_wstring(st.candidates.size() + 1), item, L""});
-    }
-    st.highlighted = std::min(c.latin.Highlighted(), int(st.candidates.size()) - 1);
+    st.highlighted = c.latin.Highlighted();
     return st;
 }
 

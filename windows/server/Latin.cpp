@@ -363,7 +363,14 @@ void LatinInput::Refresh(const LatinWords& words) {
     }
     const size_t place = std::min<size_t>(items_.size(), offer.replaces ? 2 : 1);
     items_.insert(items_.begin() + long(place), longer.begin(), longer.end());
-    if (items_.size() > kLimit) items_.resize(kLimit);
+    // Words are longer than Chinese ones: no more than fit in a row of a reasonable length.
+    size_t count = 0, letters = 0;
+    for (const auto& item : items_) {
+        letters += item.size() + 3;
+        if (count == kLimit || (count >= 4 && letters > 72)) break;
+        ++count;
+    }
+    items_.resize(count);
 }
 
 LatinInput::Answer LatinInput::Key(const LatinWords& words, uint32_t keysym, uint32_t mask) {

@@ -300,7 +300,7 @@ int wmain(int argc, wchar_t** argv) {
     press(k::Space);
     type("buenos");
     press('2');
-    check("two words at once", r.commit == L"buenos d\x00EDas");
+    check("two words at once", r.commit == L"buenos d\x00ED" L"as");
     type("a");
     check("then a space by itself", r.commit == L" " && r.preedit == L"a");
     press(k::Shift_L);

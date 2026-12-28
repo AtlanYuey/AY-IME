@@ -1068,13 +1068,17 @@ final class KeyboardViewController: UIInputViewController {
         while let next = responder {
             if let application = next as? UIApplication {
                 application.open(url, options: [:]) { [weak self] opened in
-                    if !opened { self?.toast("请从主屏幕打开「月影输入法」") }
+                    if !opened { self?.settingsNotOpened() }
                 }
                 return
             }
             responder = next.next
         }
-        toast("请从主屏幕打开「月影输入法」")
+        settingsNotOpened()
+    }
+
+    private func settingsNotOpened() {
+        toast(fullAccess ? "请从主屏幕打开「月影输入法」" : "开启「完全访问」后，才能从这里打开设置")
     }
 
     /// 拼音显示在输入框: keeps the pinyin in the text field the same as the composition.

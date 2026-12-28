@@ -22,6 +22,9 @@ on:
       only_test:
         description: Only one of the walks (for example testIcon)
         default: ''
+      keyboard_from:
+        description: Pictures of the keyboard as it was in this commit (full SHA), to compare
+        default: ''
 
 permissions:
   contents: read
@@ -131,6 +134,16 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: An earlier keyboard
+        if: inputs.keyboard_from
+        env:
+          FROM: ${{ inputs.keyboard_from }}
+        run: |
+          git fetch -q --depth 1 origin "$FROM"
+          rm -rf ios/Shared ios/Keyboard
+          git checkout "$FROM" -- ios/Shared ios/Keyboard
+          git status --short | head -20
 
       - uses: actions/cache/restore@v6
         with:

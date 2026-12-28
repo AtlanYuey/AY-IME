@@ -141,19 +141,61 @@ HWND FindNotepad() {
     return nullptr;
 }
 
+std::wstring ProcessName(DWORD pid) {
+    std::wstring name = L"?";
+    if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH]{};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(process, 0, path, &size)) name = path;
+        CloseHandle(process);
+    }
+    return name.substr(name.rfind(L'\\') + 1);
+}
+
+// The stacks of a program, for the logs.
+void Dump(DWORD pid, const wchar_t* name) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, FALSE, pid);
+    HANDLE file = CreateFileW((g_out + L"\\" + name + L".dmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (process && file != INVALID_HANDLE_VALUE)
+        std::printf("dump of %lu: %d\n", pid, MiniDumpWriteDump(process, pid, file, MiniDumpWithThreadInfo, nullptr, nullptr, nullptr));
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (process) CloseHandle(process);
+}
+
+void PrintWindow(const char* what, HWND w) {
+    wchar_t cls[128]{};
+    DWORD pid = 0;
+    const DWORD thread = w ? GetWindowThreadProcessId(w, &pid) : 0;
+    if (w) GetClassNameW(w, cls, 128);
+    std::printf("  %s: %p %ls, %ls %lu thread %lu\n", what, static_cast<void*>(w), cls, w ? ProcessName(pid).c_str() : L"-", pid, thread);
+}
+
+// Who has the keyboard, and every window that does not answer.
+void PrintWindows() {
+    PrintWindow("foreground", GetForegroundWindow());
+    GUITHREADINFO gui{sizeof(gui)};
+    if (GetGUIThreadInfo(0, &gui)) PrintWindow("focus", gui.hwndFocus);
+    auto check = [](HWND w) {
+        DWORD_PTR result = 0;
+        if (!SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_NORMAL, 400, &result)) PrintWindow("does not answer", w);
+    };
+    EnumWindows([](HWND w, LPARAM f) { (*reinterpret_cast<decltype(check)*>(f))(w); return TRUE; }, LPARAM(&check));
+    for (HWND w = nullptr; (w = FindWindowExW(HWND_MESSAGE, w, nullptr, nullptr)) != nullptr;) check(w);
+}
+
 // A program that no longer answers would block this one for good: says so, and keeps its stacks.
 bool Answers(HWND w) {
     DWORD_PTR result = 0;
     if (SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_NORMAL, 20000, &result)) return true;
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
-    std::printf("FAILED: the program (process %lu) does not answer\n", pid);
-    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, FALSE, pid);
-    HANDLE file = CreateFileW((g_out + L"\\not-answering.dmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-    if (process && file != INVALID_HANDLE_VALUE)
-        std::printf("dump: %d\n", MiniDumpWriteDump(process, pid, file, MiniDumpWithThreadInfo, nullptr, nullptr, nullptr));
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-    if (process) CloseHandle(process);
+    std::printf("FAILED: %ls (process %lu) does not answer\n", ProcessName(pid).c_str(), pid);
+    PrintWindows();
+    Dump(pid, L"not-answering");
+    if (HWND server = FindWindowW(L"AYIME.Server", nullptr)) {
+        GetWindowThreadProcessId(server, &pid);
+        Dump(pid, L"server");
+    }
     return false;
 }
 
@@ -777,6 +819,8 @@ int wmain(int argc, wchar_t** argv) {
 
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
+    std::printf("before Notepad:\n");
+    PrintWindows();
     wchar_t cmd[] = L"notepad.exe";
     if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
         std::printf("FAILED: notepad did not start (%lu)\n", GetLastError());

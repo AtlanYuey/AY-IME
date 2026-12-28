@@ -19,6 +19,7 @@ struct KeyboardStyle: Equatable {
     // Proportions follow the reference keyboard: big keys, narrow gutters.
     var keyCornerRadius: CGFloat { Self.isModernDesign ? 8 : 7 }
     var rowGap: CGFloat { 10 * heightScale.squareRoot() }
+    var padRowGap: CGFloat { 6.5 }
     var keyGap: CGFloat { 5.5 }
     var sideInset: CGFloat { 4 }
     var topInset: CGFloat { 4 }
@@ -37,7 +38,7 @@ struct KeyboardStyle: Equatable {
     // Colours ----------------------------------------------------------
     // Opaque fills in dark mode prevent CALayer's 1pt bottom shadow from bleeding through the keycap.
     var letterKey: UIColor {
-        isDark ? UIColor(white: 0.34, alpha: 1) : .white
+        isDark ? UIColor(white: 0.37, alpha: 1) : .white
     }
     var functionKey: UIColor {
         isDark ? UIColor(white: 0.22, alpha: 1) : UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1)
@@ -58,6 +59,8 @@ struct KeyboardStyle: Equatable {
     var previewBackground: UIColor {
         isDark ? UIColor(white: 0.15, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
     }
+    /// Behind the first candidate: the accent colour, a little calmer than on a key.
+    var candidateFill: UIColor { accent.blended(with: isDark ? .black : .white, fraction: isDark ? 0.14 : 0.06) }
     var highlightFill: UIColor { accent.withAlphaComponent(isDark ? 0.28 : 0.14) }
 
     /// High-contrast foreground colour for text/icons drawn on top of solid `accent` fills.

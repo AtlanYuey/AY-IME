@@ -100,10 +100,11 @@ final class KeyboardRootView: UIView {
         setNeedsLayout()
     }
 
-    /// `nextWords`: what may follow the word just typed; shown while nothing is being composed.
-    func update(snapshot: RimeSnapshot, nextWords: [String] = []) {
+    /// `nextWords`: what may follow the word just typed, `symbols`: punctuation instead of it;
+    /// shown while nothing is being composed.
+    func update(snapshot: RimeSnapshot, nextWords: [String] = [], symbols: [String] = []) {
         lastSnapshot = snapshot
-        bar.update(snapshot: snapshot, nextWords: nextWords)
+        bar.update(snapshot: snapshot, nextWords: nextWords, symbols: symbols)
         if isExpanded {
             if snapshot.isComposing { panel.update(snapshot: snapshot) }
             else { setExpanded(false, animated: true) }

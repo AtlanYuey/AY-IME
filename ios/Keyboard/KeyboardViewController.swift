@@ -55,6 +55,13 @@ final class KeyboardViewController: UIInputViewController {
     private var caretTask: Task<Void, Never>?
     private var waitingSteps = 0
 
+    /// The pairs we typed whose second half is still behind the caret, innermost last. `typed`: what
+    /// came between the halves, nil once the caret was moved. Apps tell late what they contain.
+    private struct OpenPair { var open: Character, close: Character, typed: String? }
+    private var openPairs: [OpenPair] = []
+    /// The punctuation above the number keypad was closed with ✕ (until the next time it opens).
+    private var symbolRowClosed = false
+
     private var isSecureField: Bool { textDocumentProxy.isSecureTextEntry == true }
     private var isT9: Bool { layoutKind == .t9 && chinese && !isSecureField && page == .letters }
     private var schemaID: String { layoutKind == .t9 ? "wanxiang_t9" : "wanxiang" }
@@ -157,6 +164,7 @@ final class KeyboardViewController: UIInputViewController {
         if engine.isStale { engine.reload(hasAccess: hasAccess) }
         else { engine.start(schema: schemaID, hasAccess: hasAccess) }
         sync.keyboardAppeared(settings: settings, hasAccess: hasAccess)
+        if page == .numbers { showCandidates() }
         deliverTouchesAtOnce()
     }
 
@@ -220,6 +228,7 @@ final class KeyboardViewController: UIInputViewController {
             marked = ""
             cancelSelection()
             endRun()
+            forgetPairs()
             if isComposing {
                 engine.clear()
                 refreshSnapshot()
@@ -229,6 +238,7 @@ final class KeyboardViewController: UIInputViewController {
         if let root, root.isTranslating != isTranslating { translatorChanged() }
         updateAutoShift()
         refreshLayout()
+        if page == .numbers { showCandidates() }   // the punctuation follows the text
     }
 
     // MARK: wiring
@@ -264,9 +274,17 @@ final class KeyboardViewController: UIInputViewController {
         root.bar.onPress = { [weak self] in self?.feedback.keyDown(KeyModel(action: .none)) }
         root.panel.onPress = { [weak self] in self?.feedback.keyDown(KeyModel(action: .none)) }
         root.bar.onSelectNextWord = { [weak self] word in self?.typeNextWord(word) }
+        root.bar.onSelectSymbol = { [weak self] symbol in
+            guard let self else { return }
+            self.lastKeyTime = CACurrentMediaTime()
+            self.typeSymbol(symbol)
+            self.showCandidates()
+        }
         root.bar.onDismissNextWords = { [weak self] in
-            self?.nextWords = []
-            self?.showCandidates()
+            guard let self else { return }
+            if self.page == .numbers { self.symbolRowClosed = true }
+            self.nextWords = []
+            self.showCandidates()
         }
         root.bar.onSelect = { [weak self] index in self?.selectCandidate(index) }
         root.bar.onLoadMore = { [weak self] in self?.loadMoreCandidates() }
@@ -275,6 +293,7 @@ final class KeyboardViewController: UIInputViewController {
             guard let self else { return }
             self.feedback.keyDown(KeyModel(action: .none))
             switch item {
+            case .settings: self.openSettings()
             case .toggleLayout: self.toggleLayout()
             case .traditional: self.toggleTraditional()
             case .translate: self.toggleTranslate()
@@ -402,6 +421,7 @@ final class KeyboardViewController: UIInputViewController {
         c.symbolsReturn = symbolsReturn
         c.shift = shift
         c.t9 = layoutKind == .t9
+        c.bottomRow = settings.keyboard.bottomRow
         c.needsGlobe = needsInputModeSwitchKey
         c.keyboardType = textDocumentProxy.keyboardType ?? .default
         if c.chinese && isComposing {
@@ -510,6 +530,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func syncChanged() {
         refreshLayout()
+        if page == .numbers { showCandidates() }
         if let root, root.isClipboardOpen {
             root.clipboard.update(computerName: sync.computerName, items: sync.items, state: sync.panelState)
         }
@@ -700,6 +721,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func adjustCursor(utf16Offset: Int) {
+        for i in openPairs.indices { openPairs[i].typed = nil }
         guard utf16Offset != 0 else { return }
         lastSelfEditTime = CACurrentMediaTime()
         textDocumentProxy.adjustTextPosition(byCharacterOffset: utf16Offset)
@@ -842,13 +864,10 @@ final class KeyboardViewController: UIInputViewController {
         lastKeyTime = CACurrentMediaTime()
         if sync.suggestion != nil { sync.dismissSuggestion() }
         if action != .space { lastSpaceTap = 0 }
-        if !nextWords.isEmpty {
-            nextWords = []
-            defer { if !isComposing, nextWords.isEmpty { showCandidates() } }
-            perform(action)
-        } else {
-            perform(action)
-        }
+        let had = !nextWords.isEmpty || page == .numbers
+        nextWords = []
+        perform(action)
+        if had || page == .numbers, !isComposing, nextWords.isEmpty { showCandidates() }
     }
 
     private func perform(_ action: KeyAction) {
@@ -871,7 +890,7 @@ final class KeyboardViewController: UIInputViewController {
                 if let last = textDocumentProxy.documentContextBeforeInput?.last {
                     deletedThisPress = String(last) + deletedThisPress
                 }
-                deleteBackward()
+                if deleteEmptyPair() { deletedThisPress = "" } else { deleteBackward() }
             }
             updateAutoShift()
         case .clearAll: clearAll()
@@ -893,6 +912,7 @@ final class KeyboardViewController: UIInputViewController {
     private func clearAll() {
         defer { deletedThisPress = "" }
         endRun()
+        forgetPairs()
         pendingKeys.removeAll()
         if isComposing {
             engine.clear()
@@ -952,6 +972,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func insertIntoDocument(_ text: String) {
         guard !text.isEmpty else { return }
+        if !openPairs.isEmpty { openPairs[openPairs.count - 1].typed?.append(text) }
         cancelSelection()
         mirror.reset()
         lastSelfEditTime = CACurrentMediaTime()
@@ -965,10 +986,95 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func deleteBackward() {
+        if let typed = openPairs.last?.typed {
+            if typed.isEmpty { openPairs.removeLast() } else { openPairs[openPairs.count - 1].typed?.removeLast() }
+        }
         mirror.reset()
         endRun()
         lastSelfEditTime = CACurrentMediaTime()
         textDocumentProxy.deleteBackward()
+    }
+
+    // MARK: paired symbols
+
+    /// Text that ends with a symbol: 《 also brings 》 and leaves the caret in between, 》 in front of
+    /// a 》 steps over it. `（）` as one text does the same.
+    private func typeSymbol(_ text: String) {
+        let whole = Pairs.isPair(text)
+        guard whole || (settings.input.pairSymbols && chinese && !isSecureField), !hasDraft, !isTranslating,
+              let symbol = whole ? text.first : text.last else {
+            insert(text)
+            return
+        }
+        let around = textAround()
+        let edit = whole ? Pairs.close(of: symbol).map(Pairs.Edit.pair) ?? .plain
+            : Pairs.plan(symbol, before: around.before, after: around.after)
+        switch edit {
+        case .plain:
+            insertIntoDocument(text)
+        case .step:
+            let kept = openPairs   // still known: the caret moves by what we typed
+            adjustCursor(utf16Offset: 1)
+            openPairs = kept
+            if let inner = openPairs.last, inner.close == symbol {
+                openPairs.removeLast()
+                if !openPairs.isEmpty {
+                    openPairs[openPairs.count - 1].typed = inner.typed.flatMap { typed in
+                        openPairs[openPairs.count - 1].typed.map { $0 + String(inner.open) + typed + String(inner.close) }
+                    }
+                }
+            } else {
+                forgetPairs()
+            }
+            mirror.reset()
+        case .pair(let close):
+            let outer = openPairs
+            insertIntoDocument(whole ? text : text + String(close))
+            adjustCursor(utf16Offset: -1)
+            mirror.reset()
+            openPairs = outer.suffix(15) + [OpenPair(open: symbol, close: close, typed: "")]
+        }
+    }
+
+    /// The text around the caret, from what we typed ourselves when that is certain.
+    private func textAround() -> (before: String, after: String) {
+        if let last = openPairs.last, let typed = last.typed { return (String(last.open) + typed, String(last.close)) }
+        return (textDocumentProxy.documentContextBeforeInput ?? "", textDocumentProxy.documentContextAfterInput ?? "")
+    }
+
+    /// Delete in an empty pair that we typed takes both halves.
+    private func deleteEmptyPair() -> Bool {
+        guard let last = openPairs.last else { return false }
+        let around = textAround()
+        guard around.after.first == last.close, Pairs.isEmpty(before: around.before, after: around.after) else { return false }
+        let outer = Array(openPairs.dropLast())
+        openPairs = []
+        adjustCursor(utf16Offset: 1)
+        deleteBackward()
+        deleteBackward()
+        openPairs = outer
+        return true
+    }
+
+    private func forgetPairs() { openPairs = [] }
+
+    // MARK: settings
+
+    /// Opens the app. A keyboard has no call of its own for that; its application object, at the end
+    /// of the responder chain, has one.
+    private func openSettings() {
+        guard let url = URL(string: "ayime://settings") else { return }
+        var responder: UIResponder? = self
+        while let next = responder {
+            if let application = next as? UIApplication {
+                application.open(url, options: [:]) { [weak self] opened in
+                    if !opened { self?.toast("请从主屏幕打开「月影输入法」") }
+                }
+                return
+            }
+            responder = next.next
+        }
+        toast("请从主屏幕打开「月影输入法」")
     }
 
     /// 拼音显示在输入框: keeps the pinyin in the text field the same as the composition.
@@ -1053,7 +1159,15 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func showCandidates() {
-        root?.update(snapshot: snapshot, nextWords: nextWords)
+        root?.update(snapshot: snapshot, nextWords: nextWords, symbols: symbolRow())
+    }
+
+    /// Punctuation above the number keypad, the likely ones first.
+    private func symbolRow() -> [String] {
+        guard page == .numbers, !symbolRowClosed, !isComposing, !isSecureField, selection == nil, sync.suggestion == nil,
+              bannerMessage() == nil, root?.isEditing != true else { return [] }
+        let before = hasDraft ? translator.draft : textAround().before
+        return SymbolGuess.row(before: before, chinese: chinese, pairs: settings.input.pairSymbols && !isTranslating)
     }
 
     private func typeCharacter(_ s: String) {
@@ -1078,7 +1192,7 @@ final class KeyboardViewController: UIInputViewController {
         endRun()
         var text = s
         if !useChinese, page == .letters, shift != .off { text = s.uppercased() }
-        insert(text)
+        typeSymbol(text)
         consumeShift()
         updateAutoShift()
     }
@@ -1127,6 +1241,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         endRun()
+        forgetPairs()
         if hasDraft { translator.commit() } else { insertIntoDocument("\n") }
         updateAutoShift()
     }
@@ -1183,6 +1298,7 @@ final class KeyboardViewController: UIInputViewController {
     private func switchPage(_ p: KeyboardPage) {
         if p != .letters && chinese && isComposing { commitHighlighted() }
         if p == .symbols && page != .symbols { symbolsReturn = page }
+        if p != page { symbolRowClosed = false }
         page = p
         if p == .letters { updateAutoShift() }
         refreshLayout()
@@ -1318,7 +1434,8 @@ final class KeyboardViewController: UIInputViewController {
             }
         } else {
             endRun()
-            insert(item)
+            typeSymbol(item)
+            showCandidates()
         }
     }
 

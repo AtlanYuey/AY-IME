@@ -198,6 +198,7 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
 final class PanelCell: UICollectionViewCell {
     static let reuseID = "PanelCell"
     private let label = UILabel()
+    private let box = UIView()
     private let fill = UIView()
     private let right = UIView()
     private let bottom = UIView()
@@ -208,10 +209,12 @@ final class PanelCell: UICollectionViewCell {
         label.textAlignment = .center
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.7
-        fill.layer.cornerCurve = .continuous
-        fill.layer.cornerRadius = 9
         fill.alpha = 0
-        contentView.addSubview(fill)
+        for v in [box, fill] {
+            v.layer.cornerCurve = .continuous
+            v.layer.cornerRadius = 12
+            contentView.addSubview(v)
+        }
         contentView.addSubview(label)
         contentView.addSubview(right)
         contentView.addSubview(bottom)
@@ -226,8 +229,10 @@ final class PanelCell: UICollectionViewCell {
         self.style = style
         label.text = text
         label.font = style.candidateFont
-        label.textColor = highlighted ? style.accentText : style.keyText
-        fill.backgroundColor = style.pressedCandidate
+        label.textColor = highlighted ? style.accentForeground : style.keyText
+        box.backgroundColor = style.candidateFill
+        box.isHidden = !highlighted
+        fill.backgroundColor = highlighted ? UIColor(white: 0, alpha: 0.22) : style.pressedCandidate
         right.backgroundColor = style.separator
         bottom.backgroundColor = style.separator
         accessibilityLabel = text
@@ -247,7 +252,8 @@ final class PanelCell: UICollectionViewCell {
         super.layoutSubviews()
         let hair = 1 / max(traitCollection.displayScale, 1)
         let b = contentView.bounds
-        fill.frame = b.insetBy(dx: 4, dy: 5)
+        fill.frame = b.insetBy(dx: 5, dy: 7)
+        box.frame = fill.frame
         label.frame = b.insetBy(dx: 8, dy: 0)
         right.frame = CGRect(x: b.width - hair, y: 10, width: hair, height: b.height - 20)
         bottom.frame = CGRect(x: 0, y: b.height - hair, width: b.width, height: hair)

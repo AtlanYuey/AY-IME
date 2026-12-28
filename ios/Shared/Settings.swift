@@ -28,6 +28,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var spaceSelectsFirst = true
         var traditional = false            // 繁体输出 (toolbar 繁 button)
         var nextWords = true               // 联想: after a word, the words that often follow it
+        var pairSymbols = true             // 《 gives 《》 with the caret in between
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -37,6 +38,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             spaceSelectsFirst = (try? c.decode(Bool.self, forKey: .spaceSelectsFirst)) ?? true
             traditional = (try? c.decode(Bool.self, forKey: .traditional)) ?? false
             nextWords = (try? c.decode(Bool.self, forKey: .nextWords)) ?? true
+            pairSymbols = (try? c.decode(Bool.self, forKey: .pairSymbols)) ?? true
         }
     }
 
@@ -64,6 +66,8 @@ struct AYSettings: Codable, Equatable, Sendable {
         var smartKeys = true
         /// Where the round toolbar buttons sit between the mark and the hide button.
         var toolbarAlignment: ToolbarAlignment = .center
+        /// What is at the left of the row with the space bar (`KeyboardLayouts`).
+        var bottomRow: BottomRow = .numbers
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -76,6 +80,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             keyPopup = (try? c.decode(Bool.self, forKey: .keyPopup)) ?? d.keyPopup
             smartKeys = (try? c.decode(Bool.self, forKey: .smartKeys)) ?? d.smartKeys
             toolbarAlignment = (try? c.decode(ToolbarAlignment.self, forKey: .toolbarAlignment)) ?? d.toolbarAlignment
+            bottomRow = (try? c.decode(BottomRow.self, forKey: .bottomRow)) ?? d.bottomRow
         }
     }
 
@@ -104,6 +109,7 @@ struct AYSettings: Codable, Equatable, Sendable {
     enum Layout: String, Codable, CaseIterable, Sendable { case qwerty, t9 }
     enum HapticStrength: String, Codable, CaseIterable, Sendable { case light, medium, rigid }
     enum ToolbarAlignment: String, Codable, CaseIterable, Sendable { case center, trailing }
+    enum BottomRow: String, Codable, CaseIterable, Sendable { case numbers, symbols }
 
     // Tolerate missing keys so older files keep working after updates.
     init() {}

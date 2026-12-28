@@ -78,6 +78,37 @@ for key in keys {
 }
 check("the middle of a key always gives it", strays == 0, "\(strays)")
 
+// MARK: symbols
+
+func plan(_ c: Character, _ text: String) -> Pairs.Edit {   // | is the caret
+    let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+    return Pairs.plan(c, before: parts[0], after: parts[1])
+}
+check("an opening symbol brings its other half", plan("《", "我看过|") == .pair("》") && plan("“", "|") == .pair("”"))
+check("the closing one steps over", plan("》", "《红楼梦|》") == .step && plan("”", "他说“好|”。") == .step)
+check("a closing one alone stays alone", plan("）", "1|") == .plain && plan("》", "|》") == .plain)
+check("only the opening one is missing", plan("（", "见|上文）") == .plain)
+check("a complete pair behind does not matter", plan("（", "见|（上文）") == .pair("）"))
+check("pairs inside pairs", plan("《", "（见|）") == .pair("》") && plan("（", "（见|）") == .pair("）"))
+check("another line does not count", plan("（", "见|\n上文）") == .pair("）") && plan("）", "（\n见|）") == .plain)
+check("no pairs for the rest", plan("，", "a|") == .plain && plan("A", "|") == .plain)
+check("an empty pair", Pairs.isEmpty(before: "看《", after: "》。") && !Pairs.isEmpty(before: "《红", after: "》"))
+
+func first(_ text: String, _ n: Int = 1, chinese: Bool = true) -> [String] {
+    Array(SymbolGuess.row(before: text, chinese: chinese, pairs: true).prefix(n))
+}
+for (text, wanted) in [("打了8", "%"), ("3+5", "="), ("2026", "-"), ("2026-12", "-"), ("下午3", ":"), ("12.5", "%"),
+                       ("你好", "，"), ("你在干什么", "？"), ("今天天气不错，我们去公园", "。"), ("太好啦", "！"), ("他说", "："),
+                       ("苹果、香蕉", "、"), ("（见上文", "）"), ("《红楼梦", "》"), ("他说：", "“”"), ("", "“”"), ("价格¥99", "."),
+                       ("me@example", ".")] {
+    check("after \(text)", first(text) == [wanted], "\(first(text, 5))")
+}
+check("English marks", first("hello", chinese: false) == [","] && first("5", chinese: false) == ["%"])
+for text in ["", "8", "你好", "abc", "你好。", "（"] {
+    let row = SymbolGuess.row(before: text, chinese: true, pairs: false)
+    check("every mark once after [\(text)]", Set(row).count == row.count && row.allSatisfy { $0.count == 1 } && row.contains("？") && row.contains("》"))
+}
+
 // MARK: the caret
 
 /// An app that tells about its text late.

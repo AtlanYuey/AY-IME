@@ -29,8 +29,9 @@ struct InputSettingsView: View {
                         model.settings.input.nextWords = on
                         if !on { try? FileManager.default.removeItem(at: AppGroup.nextWordsURL) }
                     }))
+                Toggle("成对输入符号", isOn: $model.settings.input.pairSymbols)
             } footer: {
-                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。\n联想会记住你常连着输入的词，只保存在这台手机上，关闭时一并删除。")
+                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。\n联想会记住你常连着输入的词，只保存在这台手机上，关闭时一并删除。\n成对输入时，按一下「《」就出现「《》」，光标停在中间；再按「》」会跳到后面。")
             }
 
             Section {
@@ -106,7 +107,21 @@ struct KeyboardFeelView: View {
             } header: {
                 Text("工具栏按钮")
             } footer: {
-                Text("键盘顶部的圆形按钮（九键切换、繁、剪贴板、编辑）的摆放位置。")
+                Text("键盘顶部的圆形按钮（九键切换、繁、剪贴板、编辑）的摆放位置。最左边的月影图标点一下就能打开这个 App。")
+            }
+
+            Section {
+                Picker("底排按键", selection: $model.settings.keyboard.bottomRow) {
+                    Text("123 在左").tag(AYSettings.BottomRow.numbers)
+                    Text("符号在左").tag(AYSettings.BottomRow.symbols)
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("底排按键")
+            } footer: {
+                Text(model.settings.keyboard.bottomRow == .numbers
+                     ? "123｜，｜空格｜中英｜换行。上下滑动逗号键输入句号。"
+                     : "符号｜中英｜，｜空格｜。｜123｜换行。")
             }
 
             Section("键盘高度") {

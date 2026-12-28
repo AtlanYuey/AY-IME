@@ -108,10 +108,12 @@ final class KeysView: UIView {
 
     // MARK: geometry
 
+    private var rowGap: CGFloat { layout.isPad ? min(style.padRowGap, style.rowGap) : style.rowGap }
+
     private struct Grid { var x: CGFloat; var y: CGFloat; var unit: CGFloat; var row: CGFloat }
 
     private func grid() -> Grid {
-        let gx = style.keyGap, gy = style.rowGap
+        let gx = style.keyGap, gy = rowGap
         let areaW = bounds.width - 2 * style.sideInset + gx
         let areaH = bounds.height - style.topInset - style.bottomInset + gy
         return Grid(x: style.sideInset - gx / 2, y: style.topInset - gy / 2,
@@ -120,7 +122,7 @@ final class KeysView: UIView {
 
     private func frame(for k: PlacedKey, in g: Grid) -> CGRect {
         CGRect(x: g.x + k.x * g.unit, y: g.y + k.y * g.row, width: k.width * g.unit, height: k.height * g.row)
-            .insetBy(dx: style.keyGap / 2, dy: style.rowGap / 2)
+            .insetBy(dx: style.keyGap / 2, dy: rowGap / 2)
     }
 
     override func layoutSubviews() {
@@ -132,7 +134,7 @@ final class KeysView: UIView {
         if let side = layout.sideList {
             sideList.frame = CGRect(x: g.x + side.minX * g.unit, y: g.y + side.minY * g.row,
                                     width: side.width * g.unit, height: side.height * g.row)
-                .insetBy(dx: style.keyGap / 2, dy: style.rowGap / 2)
+                .insetBy(dx: style.keyGap / 2, dy: rowGap / 2)
         }
     }
 
@@ -553,7 +555,7 @@ final class T9SideList: UIView {
         layer.cornerRadius = style.keyCornerRadius
         for l in labels {
             l.textColor = style.keyText
-            l.font = .systemFont(ofSize: 16, weight: .regular)
+            l.font = .systemFont(ofSize: l.text?.count == 1 ? 19 : 16, weight: .regular)
         }
         separators.forEach { $0.backgroundColor = style.separator }
     }

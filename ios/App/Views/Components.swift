@@ -79,6 +79,7 @@ private struct PreviewRepresentable: UIViewRepresentable {
     private func context() -> LayoutContext {
         var c = LayoutContext()
         c.t9 = layout == .t9
+        c.bottomRow = settings.keyboard.bottomRow
         c.returnTitle = showToolbar ? "换行" : "确认"
         return c
     }

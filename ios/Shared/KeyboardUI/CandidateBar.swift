@@ -2,14 +2,15 @@ import UIKit
 
 /// Top strip of the keyboard. While typing it shows the pinyin being composed (unless that is in
 /// the text field) and a horizontally scrolling candidate row; after a word the words that often
-/// follow it, in the same row; otherwise a toolbar: the app mark,
-/// round buttons (layout, 繁/简, translation, clipboard overview, text editing) and a button
+/// follow it, and above the number keypad punctuation, in the same row; otherwise a toolbar: the
+/// app mark, which opens the settings, round buttons (layout, 繁/简, translation, clipboard overview, text editing) and a button
 /// that hides the keyboard.
 final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    enum ToolbarItem { case toggleLayout, traditional, translate, clipboard, edit, dismiss, suggestion, dismissSuggestion }
+    enum ToolbarItem { case settings, toggleLayout, traditional, translate, clipboard, edit, dismiss, suggestion, dismissSuggestion }
 
     var onSelect: ((Int) -> Void)?
     var onSelectNextWord: ((String) -> Void)?
+    var onSelectSymbol: ((String) -> Void)?
     var onDismissNextWords: (() -> Void)?
     var onPress: (() -> Void)?                    // feedback: a finger rests on a candidate
     var onExpand: (() -> Void)?
@@ -25,7 +26,8 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private(set) var candidates: [RimeCandidateItem] = []
     private var highlighted = 0
     private var composing = false
-    private var suggesting = false                // `candidates` are words that may follow
+    private var suggesting = false                // `candidates` are words that may follow, or symbols
+    private var symbolic = false                  // … symbols
     private var showsCandidates: Bool { composing || suggesting }
     private let press = CandidatePress()
     private var lastInput = ""
@@ -38,7 +40,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private let expandButton = UIButton(type: .system)
     private let expandSeparator = UIView()
     private let toolbar = UIView()
-    private let logo = MoonMark()
+    private let logo = RoundToolButton()
     private let layoutButton = RoundToolButton()
     private let traditionalButton = RoundToolButton()
     private let translateButton = RoundToolButton()
@@ -65,7 +67,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         layout.scrollDirection = .horizontal
         layout.minimumLineSpacing = 0
         layout.minimumInteritemSpacing = 0
-        layout.sectionInset = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 5)
+        layout.sectionInset = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
         flow = layout
         collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
@@ -90,6 +92,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         addSubview(expandSeparator)
         addSubview(expandButton)
 
+        logo.setMark()
+        logo.accessibilityLabel = "打开设置"
+        logo.addTarget(self, action: #selector(logoTapped), for: .touchUpInside)
         layoutButton.setSymbol("square.grid.3x3")
         layoutButton.accessibilityLabel = "切换九键或全键盘"
         layoutButton.addTarget(self, action: #selector(layoutTapped), for: .touchUpInside)
@@ -163,13 +168,14 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         }
     }
 
-    func update(snapshot: RimeSnapshot, nextWords: [String] = []) {
-        let was = (composing, suggesting)
+    func update(snapshot: RimeSnapshot, nextWords: [String] = [], symbols: [String] = []) {
+        let was = (composing, suggesting, symbolic)
         var snapshot = snapshot
         composing = snapshot.isComposing
-        suggesting = !composing && !nextWords.isEmpty
+        symbolic = !composing && !symbols.isEmpty
+        suggesting = symbolic || (!composing && !nextWords.isEmpty)
         if suggesting {
-            snapshot.candidates = nextWords.enumerated().map { RimeCandidateItem(index: $0.offset, text: $0.element, comment: "") }
+            snapshot.candidates = (symbolic ? symbols : nextWords).enumerated().map { RimeCandidateItem(index: $0.offset, text: $0.element, comment: "") }
             snapshot.highlighted = -1
             snapshot.hasMoreCandidates = false
         }
@@ -187,7 +193,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
             collection.reloadData()
             if listChanged && !isAppend { collection.setContentOffset(.zero, animated: false) }
         }
-        if was != (composing, suggesting) { updateVisibility(animated: true) }
+        if was != (composing, suggesting, symbolic) { updateVisibility(animated: true) }
         setNeedsLayout()
     }
 
@@ -224,10 +230,9 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         preeditLabel.textColor = style.secondaryText
         expandButton.tintColor = style.keyText
         expandSeparator.backgroundColor = style.separator
-        for b in [layoutButton, traditionalButton, translateButton, clipboardButton, editButton, dismissButton] {
+        for b in [logo, layoutButton, traditionalButton, translateButton, clipboardButton, editButton, dismissButton] {
             b.apply(style: style)
         }
-        logo.tint = style.isDark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.18, alpha: 1)
         messageLabel.textColor = style.secondaryText
         chip.configuration?.baseBackgroundColor = style.highlightFill
         chip.configuration?.baseForegroundColor = style.keyText
@@ -250,7 +255,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
             expandButton.setImage(UIImage(systemName: suggesting ? "xmark" : "chevron.down",
                                           withConfiguration: UIImage.SymbolConfiguration(pointSize: suggesting ? 13 : 15, weight: .medium)),
                                   for: .normal)
-            expandButton.accessibilityLabel = suggesting ? "关闭联想" : "展开候选"
+            expandButton.accessibilityLabel = symbolic ? "关闭标点" : (suggesting ? "关闭联想" : "展开候选")
         }
         if animated {
             UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
@@ -276,19 +281,21 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         }
 
         toolbar.frame = b
-        let edge: CGFloat = 12
-        logo.frame = CGRect(x: edge, y: (b.height - 26) / 2, width: 26, height: 26)
+        let edge: CGFloat = 10
         let buttons = [layoutButton, traditionalButton, translateButton, clipboardButton, editButton]
-        let available = max(0, b.width - edge * 2 - 26 - 14 - 12 - Self.toolSize)
+        let available = max(0, b.width - edge * 2 - 2 * Self.toolSize - 2 * 10)
         let size = min(Self.toolSize, max(28, floor((available - CGFloat(buttons.count - 1) * 4) / CGFloat(buttons.count))))
         let y = (b.height - Self.toolSize) / 2
         let btnY = (b.height - size) / 2
+        logo.frame = CGRect(x: edge, y: y, width: Self.toolSize, height: Self.toolSize)
         dismissButton.frame = CGRect(x: b.width - edge - Self.toolSize, y: y, width: Self.toolSize, height: Self.toolSize)
 
-        let start = logo.frame.maxX + 12
+        let start = logo.frame.maxX + 10
         let end = dismissButton.frame.minX - 10
         let rawSpacing = (end - start - CGFloat(buttons.count) * size) / CGFloat(max(buttons.count, 1))
-        let spacing = min(12, max(4, rawSpacing))
+        // In the middle: as far from each other as from the two buttons at the ends.
+        let even = (dismissButton.frame.minX - logo.frame.maxX - CGFloat(buttons.count) * size) / CGFloat(buttons.count + 1)
+        let spacing = toolbarAlignment == .center ? min(44, max(4, even)) : min(12, max(4, rawSpacing))
         let group = CGFloat(buttons.count) * size + CGFloat(buttons.count - 1) * spacing
         var x: CGFloat
         switch toolbarAlignment {
@@ -332,14 +339,14 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let text = candidates[indexPath.item].text as NSString
         let w = ceil(text.size(withAttributes: [.font: style.candidateFont]).width)
-        return CGSize(width: max(44, w + 28), height: max(1, collectionView.bounds.height))
+        return CGSize(width: symbolic ? max(41, w + 18) : max(42, w + 24), height: max(1, collectionView.bounds.height))
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < candidates.count else { return }
         press.selected()
         let c = candidates[indexPath.item]
-        if suggesting { onSelectNextWord?(c.text) } else { onSelect?(c.index) }
+        if symbolic { onSelectSymbol?(c.text) } else if suggesting { onSelectNextWord?(c.text) } else { onSelect?(c.index) }
     }
 
     func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) { press.began() }
@@ -353,6 +360,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     }
 
     @objc private func expandTapped() { if suggesting { onDismissNextWords?() } else { onExpand?() } }
+    @objc private func logoTapped() { onToolbar?(.settings) }
     @objc private func layoutTapped() { onToolbar?(.toggleLayout) }
     @objc private func traditionalTapped() { onToolbar?(.traditional) }
     @objc private func dismissTapped() { onToolbar?(.dismiss) }
@@ -363,11 +371,12 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     @objc private func chipDismissTapped() { onToolbar?(.dismissSuggestion) }
 }
 
-/// A circular toolbar button with an SF Symbol or a single character; filled
+/// A circular toolbar button with an SF Symbol, a single character or the app's mark; filled
 /// with the accent colour while its feature is on.
 final class RoundToolButton: UIControl {
     private let icon = UIImageView()
     private let label = UILabel()
+    private var mark: MoonMark?
     private var style: KeyboardStyle?
 
     var isOn = false { didSet { if isOn != oldValue { refresh(animated: true) } } }
@@ -398,8 +407,15 @@ final class RoundToolButton: UIControl {
         icon.image = nil
     }
 
+    func setMark() {
+        let mark = MoonMark()
+        self.mark = mark
+        addSubview(mark)
+    }
+
     func apply(style: KeyboardStyle) {
         self.style = style
+        mark?.tint = style.isDark ? UIColor(white: 0.95, alpha: 1) : UIColor(white: 0.15, alpha: 1)
         refresh(animated: false)
     }
 
@@ -432,6 +448,7 @@ final class RoundToolButton: UIControl {
         layer.cornerRadius = bounds.height / 2
         icon.frame = bounds
         label.frame = bounds
+        mark?.frame = bounds.insetBy(dx: 6, dy: 6)
     }
 
     // A comfortable touch target around the 36 pt circle.
@@ -516,21 +533,23 @@ final class CandidatePress {
     }
 }
 
-/// A single candidate. The current one is told apart by colour only, no box; a pressed one
-/// has a soft fill.
+/// A single candidate. The first one lies on a soft rounded box in the accent colour; a pressed
+/// one has a grey one.
 final class CandidateCell: UICollectionViewCell {
     static let reuseID = "CandidateCell"
     private let label = UILabel()
+    private let box = UIView()
     private let fill = UIView()
     private var style: KeyboardStyle?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         label.textAlignment = .center
-        fill.layer.cornerCurve = .continuous
-        fill.layer.cornerRadius = 9
         fill.alpha = 0
-        contentView.addSubview(fill)
+        for v in [box, fill] {
+            v.layer.cornerCurve = .continuous
+            contentView.addSubview(v)
+        }
         contentView.addSubview(label)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -543,8 +562,10 @@ final class CandidateCell: UICollectionViewCell {
         self.style = style
         label.text = text
         label.font = font
-        label.textColor = highlighted ? style.accentText : style.keyText
-        fill.backgroundColor = style.pressedCandidate
+        label.textColor = highlighted ? style.accentForeground : style.keyText
+        box.backgroundColor = style.candidateFill
+        box.isHidden = !highlighted
+        fill.backgroundColor = highlighted ? UIColor(white: 0, alpha: 0.22) : style.pressedCandidate
         accessibilityLabel = text
         accessibilityTraits = highlighted ? [.button, .selected] : .button
     }
@@ -562,8 +583,12 @@ final class CandidateCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = contentView.bounds
-        let height = min(b.height - 4, label.font.lineHeight + 12)
-        fill.frame = CGRect(x: 3, y: (b.height - height) / 2, width: b.width - 6, height: height)
+        // Sized by the characters: the line height differs a lot between fonts.
+        let height = min(b.height - 2, (label.font.pointSize * 1.62).rounded())
+        for v in [box, fill] {
+            v.frame = CGRect(x: 2, y: (b.height - height) / 2, width: b.width - 4, height: height)
+            v.layer.cornerRadius = min(height * 0.36, (b.width - 4) / 2)
+        }
         label.frame = b
     }
 }

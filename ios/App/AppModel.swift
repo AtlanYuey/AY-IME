@@ -197,6 +197,7 @@ final class AppModel {
 
     // MARK: sync
 
+    /// ayime://pair… from the computer's QR code; ayime://settings, from the keyboard, only opens the app.
     func handleOpenURL(_ url: URL) {
         guard pairingPhase != .working, let link = PairingLink(url: url) else { return }
         pairingPhase = .ready

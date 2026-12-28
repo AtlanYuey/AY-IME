@@ -181,9 +181,8 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(value, wanted, what)
     }
 
-    func testOwnKeyboard() throws {
-        continueAfterFailure = true
-        let app = XCUIApplication()
+    /// The page with our keyboard; its text view, or nil if the keyboard does not show.
+    private func openTestPage(_ app: XCUIApplication) -> XCUIElement? {
         let text = app.textViews["text"]
         for way in [[], ["-fixedKeyboard"]] {
             app.launchArguments = ["-keyboardTest"] + way
@@ -199,7 +198,85 @@ final class ScreensTests: XCTestCase {
                 try? app.debugDescription.write(toFile: dir + "/tree\(way.count).txt", atomically: true, encoding: .utf8)
             }
         }
-        guard element("空格", in: app).exists else { return XCTFail("the keyboard is not there") }
+        return element("空格", in: app).exists ? text : nil
+    }
+
+    /// The number page, paired symbols, both bottom rows, in dark and light.
+    func testOwnSymbols() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        app.buttons["深色"].tap()
+        pause(1)
+        save("dark-toolbar")
+        letters("yueying", in: app)
+        pause(1)
+        save("dark-typing")
+        press("展开候选", in: app)
+        pause(1)
+        save("dark-panel")
+        press("收起候选", in: app)
+        pause(0.5)
+        press("空格", in: app)
+        press("123", in: app)
+        pause(1)
+        save("dark-numbers")
+        press("“”", in: app)
+        expect(text, "月影“”", "a pair from the row")
+        press("1", in: app)
+        press("2", in: app)
+        pause(0.5)
+        save("dark-after-digits")
+        press("%", in: app)
+        expect(text, "月影“12%”", "typed inside the pair")
+        press("”", in: app)
+        press("。", in: app)
+        expect(text, "月影“12%”。", "stepped over the closing quote")
+        press("符号", in: app)
+        pause(0.5)
+        save("dark-symbols")
+        press("《", in: app)
+        expect(text, "月影“12%”。《》", "a pair from the symbol page")
+        press("删除", in: app)
+        expect(text, "月影“12%”。", "delete takes both halves")
+        press("返回", in: app)
+        press("返回", in: app)
+        pause(0.5)
+        app.buttons["符号在左"].tap()
+        pause(1)
+        save("dark-row-symbols")
+        press("123", in: app)
+        pause(0.5)
+        save("dark-row-symbols-numbers")
+        press("返回", in: app)
+        press("符号", in: app)
+        pause(0.5)
+        save("dark-row-symbols-symbols")
+        press("返回", in: app)
+        press("切换到九键", in: app)
+        pause(1)
+        save("dark-t9")
+        app.buttons["123 在左"].tap()
+        app.buttons["浅色"].tap()
+        pause(1)
+        save("light-t9")
+        press("切换到全键盘", in: app)
+        press("123", in: app)
+        pause(1)
+        save("light-numbers")
+        press("关闭标点", in: app)
+        pause(0.5)
+        save("light-numbers-toolbar")
+        press("打开设置", in: app)
+        pause(1)
+        XCTAssertFalse(element("请从主屏幕打开「月影输入法」", in: app).exists, "the settings open")
+        save("light-settings")
+    }
+
+    func testOwnKeyboard() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
 
         // Pinyin above the candidates, then words that may follow.
         letters("nihao", in: app)

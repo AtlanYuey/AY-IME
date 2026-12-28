@@ -18,6 +18,13 @@ struct KeyboardTestView: View {
                 Button("拼音在输入框") { model.settings.appearance.showPinyin = false }
             }
             .buttonStyle(.bordered)
+            HStack {
+                Button("深色") { model.settings.appearance.theme = .dark }
+                Button("浅色") { model.settings.appearance.theme = .light }
+                Button("123 在左") { model.settings.keyboard.bottomRow = .numbers }
+                Button("符号在左") { model.settings.keyboard.bottomRow = .symbols }
+            }
+            .buttonStyle(.bordered)
             if model.engineState.deployStamp > 0, model.deployState != .deploying {
                 TestField(multiline: true).frame(height: 150)
                 TestField(multiline: false).frame(height: 40)
@@ -25,6 +32,7 @@ struct KeyboardTestView: View {
             Spacer()
         }
         .padding()
+        .preferredColorScheme(model.settings.appearance.theme == .dark ? .dark : .light)
     }
 }
 

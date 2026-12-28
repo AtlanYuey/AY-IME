@@ -53,23 +53,24 @@ final class KeyView: UIView {
     private var usesLetterColor: Bool {
         switch model.role {
         case .character, .t9, .space: return true
-        case .returnKey: return model.accented
-        case .function, .language: return false
+        case .returnKey, .function: return model.accented
+        case .language: return false
         }
     }
+    private var isAccent: Bool { model.accented && model.enabled && (model.role == .returnKey || model.role == .function) }
 
     private func baseColor() -> UIColor {
-        if model.role == .returnKey && model.accented && model.enabled { return style.accent }
+        if isAccent { return style.accent }
         return usesLetterColor ? style.letterKey : style.functionKey
     }
 
     private func pressedColor() -> UIColor {
-        if model.role == .returnKey && model.accented && model.enabled { return style.accentPressed }
+        if isAccent { return style.accentPressed }
         return usesLetterColor ? style.functionKey : style.letterKey
     }
 
     private func textColor() -> UIColor {
-        if model.role == .returnKey && model.accented && model.enabled { return style.accentForeground }
+        if isAccent { return style.accentForeground }
         if model.role == .returnKey && !model.enabled { return style.secondaryText }
         return style.keyText
     }
@@ -114,8 +115,8 @@ final class KeyView: UIView {
                 subtitleLabel.text = model.subtitle
             }
         case .t9 where model.subtitle.isEmpty:
-            // Number keypad: one large digit or symbol.
-            titleLabel.font = .systemFont(ofSize: 25, weight: .regular)
+            // Number keypad: one large digit or symbol; words as on the other keys.
+            titleLabel.font = model.title.count > 1 ? .systemFont(ofSize: 16, weight: .regular) : .systemFont(ofSize: 24, weight: .medium)
             titleLabel.text = model.title
         case .t9:
             titleLabel.font = .systemFont(ofSize: model.title.count > 2 ? 16.5 : 18, weight: .medium)
@@ -133,8 +134,8 @@ final class KeyView: UIView {
             titleLabel.textColor = style.spaceText
             titleLabel.text = model.title
         case .function, .returnKey:
-            titleLabel.font = .systemFont(ofSize: 16, weight: .regular)
-            titleLabel.text = model.title
+            titleLabel.font = .systemFont(ofSize: model.title.count == 1 ? 19 : 16, weight: .regular)
+            titleLabel.text = model.symbol == nil ? model.title : nil
         }
         accessibilityLabel = accessibilityName()
     }

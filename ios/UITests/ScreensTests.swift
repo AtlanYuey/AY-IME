@@ -548,6 +548,30 @@ final class ScreensTests: XCTestCase {
             }
             save("fast-\(name)")
         }
+
+        // A chat: numbers alone can be sent, and nothing at all cannot.
+        let chat = app.textFields["send"]
+        chat.tap()
+        pause(2)
+        let send = element("发送", in: app)
+        print("VALUE: 发送 without text: \(send.isEnabled)")
+        XCTAssertFalse(send.isEnabled, "nothing to send")
+        for (i, c) in "tie".enumerated() {   // 5 8 3
+            var f = Fingers()
+            f.tap(middle(c), at: 0, for: 0.16, slip: CGVector(dx: 0, dy: -60))
+            if i == 0 { save("chat-empty") }
+            _ = f.play()
+            pause(0.5)
+        }
+        pause(0.5)
+        save("chat-numbers")
+        print("VALUE: 发送 with \(chat.value as? String ?? "nil"): \(send.isEnabled)")
+        XCTAssertTrue(send.isEnabled, "numbers can be sent")
+        press("发送", in: app)
+        pause(1)
+        print("VALUE: chat: [\(chat.placeholderValue ?? "nil")] 发送 \(send.isEnabled)")
+        XCTAssertEqual(chat.placeholderValue, "已发送 583")
+        XCTAssertFalse(send.isEnabled, "sent, so nothing is left")
     }
 
     private func type(_ text: String, in app: XCUIApplication) {

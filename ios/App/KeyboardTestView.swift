@@ -28,6 +28,7 @@ struct KeyboardTestView: View {
             if model.engineState.deployStamp > 0, model.deployState != .deploying {
                 TestField(multiline: true).frame(height: 150)
                 TestField(multiline: false).frame(height: 40)
+                SendField().frame(height: 40)
             }
             Spacer()
         }
@@ -51,6 +52,33 @@ struct KeyboardTestView: View {
         height.isActive = true
     }
     return keyboard
+}
+
+/// Like the field of a chat: 发送 works only with text, and sending empties it.
+private struct SendField: UIViewRepresentable {
+    func makeUIView(context: Context) -> UITextField {
+        let field = Field()
+        field.font = .systemFont(ofSize: 20)
+        field.backgroundColor = .secondarySystemBackground
+        field.returnKeyType = .send
+        field.enablesReturnKeyAutomatically = true
+        field.accessibilityIdentifier = "send"
+        field.delegate = field
+        return field
+    }
+
+    func updateUIView(_ view: UITextField, context: Context) {}
+
+    private final class Field: UITextField, UITextFieldDelegate {
+        private lazy var keyboard = hostedKeyboard()
+        override var inputViewController: UIInputViewController? { keyboard }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            placeholder = "已发送 " + (text ?? "")
+            text = ""
+            return false
+        }
+    }
 }
 
 private struct TestField: UIViewRepresentable {

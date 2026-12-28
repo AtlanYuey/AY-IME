@@ -26,7 +26,11 @@ final class KeyboardViewController: UIInputViewController {
     private var lastSpaceTap: CFTimeInterval = 0
     private var lastSelfEditTime: CFTimeInterval = 0
     private var lastKeyTime: CFTimeInterval = 0
-    private var lastInsertTime: CFTimeInterval = 0
+    /// We typed something and nobody has taken it away since: there is text, whatever the app says.
+    private var wroteText = false
+    /// How the return key looks now, and the next look at whether that is still right.
+    private var returnShown = true
+    private var returnCheck: DispatchWorkItem?
     private var layoutKind: AYSettings.Layout = .qwerty
     private var snapshot = RimeSnapshot()
     private var sideItems: [String] = []
@@ -152,6 +156,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         lastKeyTime = CACurrentMediaTime()   // somebody is about to type
+        wroteText = false
         hasAccess = fullAccess && AppGroup.isAccessible
         if hasAccess {
             settings = AYSettings.load()
@@ -259,6 +264,7 @@ final class KeyboardViewController: UIInputViewController {
         // apps report our own edits late, so never while typing or it would lose letters.
         if CACurrentMediaTime() - max(lastSelfEditTime, lastKeyTime) > 1 {
             translator.stopWaiting()
+            wroteText = false
             // The pinyin stopped being ours when the caret left it; clearing it now could hit
             // text that the user has just selected.
             marked = ""
@@ -274,6 +280,7 @@ final class KeyboardViewController: UIInputViewController {
         if let root, root.isTranslating != isTranslating { translatorChanged() }
         updateAutoShift()
         refreshLayout()
+        checkReturnKey(now: false)
         if page == .numbers { showCandidates() }   // the punctuation follows the text
     }
 
@@ -469,7 +476,7 @@ final class KeyboardViewController: UIInputViewController {
             c.returnTitle = r.title
             c.returnAccented = r.accented
             if textDocumentProxy.enablesReturnKeyAutomatically == true {
-                c.returnEnabled = textDocumentProxy.hasText || CACurrentMediaTime() - lastInsertTime < 1
+                c.returnEnabled = hasText
             } else {
                 c.returnEnabled = true
             }
@@ -477,9 +484,31 @@ final class KeyboardViewController: UIInputViewController {
         return c
     }
 
+    private var hasText: Bool {
+        wroteText || textDocumentProxy.hasText || textDocumentProxy.documentContextBeforeInput?.isEmpty == false
+            || textDocumentProxy.documentContextAfterInput?.isEmpty == false
+    }
+
+    /// Many apps let 发送 work only when there is text, and few tell the keyboard about the text it has
+    /// typed itself, or they tell late. So look again after every edit: now and a moment later.
+    private func checkReturnKey(now: Bool) {
+        guard textDocumentProxy.enablesReturnKeyAutomatically == true else { return }
+        if now { updateReturnKey() }
+        returnCheck?.cancel()
+        let later = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.updateReturnKey() } }
+        returnCheck = later
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: later)
+    }
+
+    private func updateReturnKey() {
+        if layoutContext().returnEnabled != returnShown { refreshLayout() }
+    }
+
     private func refreshLayout() {
         guard let root else { return }
-        root.update(style: makeStyle(), layout: KeyboardLayouts.make(layoutContext()),
+        let context = layoutContext()
+        returnShown = context.returnEnabled
+        root.update(style: makeStyle(), layout: KeyboardLayouts.make(context),
                     showPinyin: showsPinyinInBar)
         root.keys.calloutsEnabled = settings.keyboard.keyPopup
         root.keys.cursorDragEnabled = true
@@ -1013,7 +1042,7 @@ final class KeyboardViewController: UIInputViewController {
         cancelSelection()
         mirror.reset()
         lastSelfEditTime = CACurrentMediaTime()
-        lastInsertTime = lastSelfEditTime
+        wroteText = true
         if marked.isEmpty {
             edits.run(.plain) { [textDocumentProxy] in textDocumentProxy.insertText(text) }
         } else {   // the word takes the place of its pinyin
@@ -1023,6 +1052,7 @@ final class KeyboardViewController: UIInputViewController {
                 textDocumentProxy.unmarkText()
             }
         }
+        checkReturnKey(now: true)
     }
 
     private func deleteBackward() {
@@ -1031,9 +1061,10 @@ final class KeyboardViewController: UIInputViewController {
         }
         mirror.reset()
         endRun()
-        lastInsertTime = 0
+        wroteText = false
         lastSelfEditTime = CACurrentMediaTime()
         edits.run(.plain) { [textDocumentProxy] in textDocumentProxy.deleteBackward() }
+        checkReturnKey(now: false)
     }
 
     // MARK: paired symbols
@@ -1318,7 +1349,13 @@ final class KeyboardViewController: UIInputViewController {
         }
         endRun()
         forgetPairs()
-        if hasDraft { translator.commit() } else { insertIntoDocument("\n") }
+        if hasDraft {
+            translator.commit()
+        } else {
+            insertIntoDocument("\n")
+            wroteText = false   // it may have been sent
+            checkReturnKey(now: false)
+        }
         updateAutoShift()
     }
 

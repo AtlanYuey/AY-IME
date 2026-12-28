@@ -7,8 +7,10 @@
 local M = {}
 
 local LIMIT = 32             -- as many as the language model has looked at
-local LEARNED_CHAR = 3       -- how much better (natural logarithm) another word has to fit
-local LEARNED_WORD = 6
+-- How much better (natural logarithm) another word has to fit than one that was chosen once; a word
+-- that was chosen often gives way less easily.
+local LEARNED_CHAR = 2
+local LEARNED_WORD = 5
 
 function M.init(env)
     env.base = (env.engine.schema.config:get_double("translator/initial_quality") or 0) + 1
@@ -32,6 +34,7 @@ function M.func(input, env)
                 alone = math.log(alone)
                 local item = { cand = cand, place = n, score = phrase.weight, learned = kind == "user_phrase" }
                 if item.learned then
+                    item.times = phrase.entry.commit_count
                     learned, bestLearned = learned + 1, math.max(bestLearned, alone)
                 else
                     others, bestOther = others + 1, math.max(bestOther, alone)
@@ -46,7 +49,8 @@ function M.func(input, env)
         local ahead = math.max(0, bestOther - bestLearned)
         for _, item in ipairs(found) do
             if item.learned then
-                item.score = item.score + ahead + (utf8.len(item.cand.text) == 1 and LEARNED_CHAR or LEARNED_WORD)
+                item.score = item.score + ahead + math.log(math.max(1, item.times)) +
+                    (utf8.len(item.cand.text) == 1 and LEARNED_CHAR or LEARNED_WORD)
             end
         end
         table.sort(found, function(a, b)

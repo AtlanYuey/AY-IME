@@ -671,6 +671,134 @@ final class ScreensTests: XCTestCase {
         }
     }
 
+    /// Pushes a key: `slip` is where the finger goes, slowly enough to be no slip.
+    private func push(_ label: String, _ slip: CGVector, for seconds: TimeInterval = 0.35, in app: XCUIApplication, shot: String? = nil) {
+        let key = element(label, in: app).frame
+        XCTAssertFalse(key.isEmpty, "no key \(label)")
+        var finger = Fingers()
+        finger.tap(CGPoint(x: key.midX, y: key.midY), at: 0, for: seconds, slip: slip)
+        XCTAssertNil(finger.begin())
+        if let shot {
+            pause(seconds * 0.8 + 0.25)
+            save(shot)
+        }
+        pause(seconds + 0.4)
+    }
+
+    /// Latin letters: the keys show what they write.
+    private func latin(_ text: String, in app: XCUIApplication) {
+        for c in text { press(element(String(c), in: app).exists ? String(c) : String(c).uppercased(), in: app) }
+    }
+
+    /// The language key, the Spanish keyboard and its words.
+    func testSpanish() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        let key = "切换语言，上滑选择"
+        press(key, in: app)
+        XCTAssertTrue(element("space", in: app).waitForExistence(timeout: 2), "a tap: English")
+        press(key, in: app)
+        XCTAssertTrue(element("空格", in: app).waitForExistence(timeout: 2), "and back to Chinese")
+        push(key, CGVector(dx: -84, dy: -55), for: 2, in: app, shot: "language-english")
+        XCTAssertTrue(element("space", in: app).exists, "up and left: English")
+        push(key, CGVector(dx: 0, dy: 70), in: app)
+        XCTAssertTrue(element("space", in: app).exists, "down: nothing")
+        push(key, CGVector(dx: 0, dy: -45), for: 2, in: app, shot: "language-spanish")
+        XCTAssertTrue(element("espacio", in: app).exists, "up: Spanish")
+        expect(text, "", "and nothing was typed")
+        save("spanish-empty")
+
+        latin("tambien", in: app)
+        pause(0.5)
+        save("spanish-typing")
+        press("espacio", in: app)
+        expect(text, "También ", "the accent was missing")
+        latin("me", in: app)
+        press("espacio", in: app)
+        press("gusta", in: app)
+        pause(0.5)
+        save("spanish-next-words")
+        expect(text, "También me gusta ", "a word that follows")
+        press(",", in: app)
+        expect(text, "También me gusta,", "no space in front of a comma")
+        press("espacio", in: app)
+        latin("ano", in: app)
+        press("espacio", in: app)
+        expect(text, "También me gusta, año ", "ñ")
+        press("删除", in: app)
+        expect(text, "También me gusta, ano", "taken back")
+        press("espacio", in: app)
+        expect(text, "También me gusta, ano ", "and it stays")
+        push("e", CGVector(dx: 0, dy: 60), in: app)
+        push("n", .zero, for: 1.5, in: app, shot: "spanish-hold")
+        press("ñ", in: app)
+        expect(text, "También me gusta, ano éññ", "accents by hand")
+        push("e", CGVector(dx: 0, dy: -60), in: app)
+        expect(text, "También me gusta, ano éññ3", "a number")
+        app.buttons["深色"].tap()
+        pause(1)
+        latin("ho", in: app)
+        pause(0.5)
+        save("spanish-dark")
+        press(key, in: app)
+        XCTAssertTrue(element("空格", in: app).waitForExistence(timeout: 2), "back to Chinese")
+        press("文字编辑", in: app)
+        pause(1)
+        save("edit-dark")
+        app.buttons["浅色"].tap()
+        press("选择", in: app)
+        press("光标左移", in: app, for: 0.05)
+        pause(0.5)
+        save("edit-light-selecting")
+        press("返回键盘", in: app)
+    }
+
+    /// Signs behind numbers and faces behind words.
+    func testSigns() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        func places(_ words: [String]) -> [CGFloat] { words.map { element($0, in: app).exists ? element($0, in: app).frame.minX : .infinity } }
+        letters("qiwen", in: app)
+        press("气温", in: app)
+        push("E", CGVector(dx: 0, dy: -60), in: app)
+        push("P", CGVector(dx: 0, dy: -60), in: app)
+        save("signs-after-number")
+        XCTAssertTrue(element("℃", in: app).exists, "offered without typing")
+        letters("du", in: app)
+        pause(0.8)
+        save("signs-du")
+        let row = places(["度", "℃", "读"])
+        print("VALUE: 度 ℃ 读 at \(row)")
+        XCTAssertTrue(row[0] < row[1] && row[1] < row[2], "℃ comes second")
+        press("℃", in: app)
+        expect(text, "气温30℃", "the sign")
+        press("，", in: app)
+        letters("zhegejiujingshi", in: app)
+        press("空格", in: app)
+        push("E", CGVector(dx: 0, dy: -60), in: app)
+        push("P", CGVector(dx: 0, dy: -60), in: app)
+        letters("du", in: app)
+        pause(0.8)
+        save("signs-alcohol")
+        press("°", in: app)
+        expect(text, "气温30℃，这个酒精是30°", "° for alcohol")
+        press("，", in: app)
+        letters("haha", in: app)
+        pause(0.8)
+        save("faces-typing")
+        XCTAssertTrue(element("😂", in: app).exists, "a face while typing")
+        press("空格", in: app)
+        pause(0.8)
+        save("faces-after")
+        press("😂", in: app)
+        expect(text, "气温30℃，这个酒精是30°，哈哈😂", "a face behind the word")
+        press("123", in: app)
+        pause(0.5)
+        save("signs-number-page")
+    }
+
     private func type(_ text: String, in app: XCUIApplication) {
         for ch in text {
             let key = app.keys[String(ch).uppercased()].exists ? app.keys[String(ch).uppercased()] : app.keys[String(ch)]

@@ -7,7 +7,7 @@
 | 内容 | 说明 |
 |---|---|
 | 剪贴板 | 在任意一台设备上复制，其他设备的系统剪贴板随即变成同样的内容，长按就能粘贴；iOS 键盘的候选栏还会直接给出 |
-| 个人词库与词频 | 使用 librime 自带的 `sync_user_data` 快照合并，不会互相覆盖；每台设备都留有其他设备的快照（`sync/<安装ID>/`），重装或换机后加入一次即可找回 |
+| 个人词库与词频 | 使用 librime 自带的 `sync_user_data` 快照合并，不会互相覆盖；合并后每台设备都有全部的词，重装或换机后加入一次即可找回 |
 | AI 翻译 | 服务、密钥、模型、目标语言：每一项以最后修改的为准，删除也会同步。ChatGPT 的登录只留在电脑上，其他设备通过这台电脑翻译 |
 
 电脑一直在线。iPhone / iPad 上，系统只允许键盘显示着或 App 打开时联网，其余时间不参与；下次打开键盘时会立刻补上错过的内容。
@@ -88,7 +88,7 @@ TCP。每一帧是 4 字节大端长度加内容。握手前单帧不超过 4 KB
 | `{"op":"clip.sync","have":{"<id>":<时间>},"seen":{…},"items":[…],"wait":<秒>,"mv":…,"av":…}` | `{"ok":true,"items":[…],"want":["<id>"],"mv":…,"av":…}`，见「剪贴板」 |
 | `{"op":"dict.get"}` | 先执行一次 `sync_user_data`，再返回 `{"ok":true,"installation":"<安装ID>","files":[{"name":"wanxiang.userdb.txt","data":"<base64>"}]}` |
 | `{"op":"dict.put","installation":"<安装ID>","files":[…]}` | `{"ok":true}`，写入 `sync/<安装ID>/` 后在后台合并（单次最多 64 个文件、合计 44 MB） |
-| `{"op":"ai.sync","services":[…],"prefs":{…}}` | 合并后返回同样格式的最新内容，外加 `"account"`（这台电脑是否登录了 ChatGPT）和 `"av"`（AI 设置版本） |
+| `{"op":"ai.sync","services":[…],"prefs":{…},"cloud":{…}}` | 合并后返回同样格式的最新内容，外加 `"account"`（这台电脑是否登录了 ChatGPT）和 `"av"`（这些设置的版本）。`cloud` 是个人词库用的网盘和同步密码（[CLOUD.md](CLOUD.md)），`modified` 较新的为准，关闭了词库同步的设备不发也不收 |
 | `{"op":"ai.translate","text":"…","service":"chatgpt 或服务 ID","target":"en"}` | `{"ok":true,"text":"<译文>"}`，或 `{"ok":false,"error":"translate","message":"<原因>"}` |
 | v1：`{"op":"clip.get","after":<序号>}`、`{"op":"clip.put","text":"…"}` | 电脑仍然支持，供旧版 App 使用 |
 

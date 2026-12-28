@@ -152,6 +152,7 @@ void Cloud::Merge(const json::Value& remote) {
         Take(std::move(a));
     }
     log::Write("cloud: account taken over from a paired device");
+    if (onAccount) onAccount();   // the others hear of it, too
 }
 
 // ---------------------------------------------------------------- settings window

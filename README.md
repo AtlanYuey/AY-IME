@@ -28,7 +28,8 @@
 - 西班牙文：iPhone 在语言键上滑、电脑右键点任务栏的「中」或按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> 选择，再点一次语言键回到中文。22 万词，自动补重音（tambien → también），改正打错的字母，推荐下一个词
 - 快捷键：中英切换键、翻页键、第二/三候选键（Windows）
 - AI 翻译：打中文，停一下就给出译文，回车上屏。电脑按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> 打开，iPhone 点键盘上方的「译」。支持 DeepSeek、通义、智谱、Kimi、豆包、OpenAI、Claude、Gemini 等 45 家在线服务、本机模型与任何兼容 OpenAI 的接口，也可以在电脑上用 ChatGPT 账号登录，配对的 iPhone 直接共用
-- 设备互联：同一局域网里的电脑、iPhone、iPad 两两直连，在任意一台上复制，其他设备直接粘贴；自造词、常用词和 AI 翻译的配置也互相同步。端到端加密，不经过任何服务器（之后加入云端模式）
+- 设备互联：同一局域网里的电脑、iPhone、iPad 两两直连，在任意一台上复制，其他设备直接粘贴；自造词、常用词和 AI 翻译的配置也互相同步。端到端加密，不经过任何服务器
+- 网盘同步：不在同一个网络时，用自己的 WebDAV（坚果云、Nextcloud、群晖等）、iCloud 云盘或 Google Drive 同步个人词库。先加密再上传，几台设备同时打字也不会冲突，见 [docs/CLOUD.md](docs/CLOUD.md)
 
 ## 安装
 

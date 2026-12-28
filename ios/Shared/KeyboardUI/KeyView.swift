@@ -215,18 +215,21 @@ final class KeyCalloutView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// `keyRect` and `container` are in the superview's coordinates.
+    /// `keyRect` and `container` are in the superview's coordinates. Nothing can be drawn outside of
+    /// `container`, the whole keyboard: above the first row there is less room than the balloon needs,
+    /// so there it reaches down over the key instead of being cut off.
     func show(text: String, keyRect k: CGRect, container: CGRect, style: KeyboardStyle) {
         let spread = min(12, k.width * 0.45)
         let bubbleH = max(44, k.height * 1.05)
         var bx = k.midX - (k.width + spread * 2) / 2
         let bw = k.width + spread * 2
-        bx = min(max(bx, container.minX + 1), container.maxX - bw - 1)
+        bx = min(max(bx, container.minX + 3), container.maxX - bw - 3)
         bx = min(bx, k.minX)                       // the balloon always covers the key
         let bxEnd = max(bx + bw, k.maxX)
-        let neckTop = k.minY - 6
-        let b = CGRect(x: bx, y: neckTop - bubbleH, width: bxEnd - bx, height: bubbleH)
-        let neckBottom = k.minY + min(10, k.height * 0.3)
+        let top = max(k.minY - 6 - bubbleH, container.minY + 2)
+        let neckTop = max(k.minY - 6, top + 44)
+        let b = CGRect(x: bx, y: top, width: bxEnd - bx, height: neckTop - top)
+        let neckBottom = min(max(k.minY + min(10, k.height * 0.3), neckTop + 14), k.maxY - style.keyCornerRadius)
 
         frame = b.union(k)
         let o = frame.origin

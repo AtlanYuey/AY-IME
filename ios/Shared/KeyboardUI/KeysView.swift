@@ -505,7 +505,9 @@ final class KeysView: UIView {
         guard (calloutsEnabled || force), i < keyViews.count else { return }
         calloutHideWork?.cancel()
         calloutHideWork = nil
-        callout.show(text: text, keyRect: keyViews[i].frame, container: bounds, style: style)
+        // The balloon may cover the bar above the keys, up to the edge of the keyboard.
+        let keyboard = superview.map { convert($0.bounds, from: $0) } ?? bounds
+        callout.show(text: text, keyRect: keyViews[i].frame, container: keyboard, style: style)
         calloutOwner = i
         bringSubviewToFront(callout)
     }

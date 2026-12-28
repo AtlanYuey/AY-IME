@@ -655,6 +655,22 @@ final class ScreensTests: XCTestCase {
         XCTAssertFalse(send.isEnabled, "sent, so nothing is left")
     }
 
+    /// The balloon above a key that is held down: whole, also above the first row.
+    func testBalloon() throws {
+        let app = XCUIApplication()
+        guard openTestPage(app) != nil else { return XCTFail("the keyboard is not there") }
+        for c in ["Q", "U", "P", "G"] {
+            let key = element(c, in: app).frame
+            var finger = Fingers()
+            finger.tap(CGPoint(x: key.midX, y: key.midY), at: 0, for: 2.5)
+            XCTAssertNil(finger.begin())
+            pause(0.8)
+            save("balloon-\(c)")
+            pause(2.5)
+            press("删除", in: app)
+        }
+    }
+
     private func type(_ text: String, in app: XCUIApplication) {
         for ch in text {
             let key = app.keys[String(ch).uppercased()].exists ? app.keys[String(ch).uppercased()] : app.keys[String(ch)]
@@ -688,14 +704,20 @@ private struct Fingers {
     /// What the keyboard got, in the words of the test page.
     var arrived: String { (try? String(contentsOfFile: Self.record, encoding: .utf8)) ?? "nothing arrived" }
 
+    /// Hands the plan to the test page and does not wait; nil or what went wrong.
+    func begin() -> String? {
+        let text = fingers.map { $0.map { "\($0.t),\($0.p.x),\($0.p.y)" }.joined(separator: " ") }.joined(separator: "\n")
+        do { try text.write(toFile: Self.plan, atomically: true, encoding: .utf8) } catch { return "\(error)" }
+        return nil
+    }
+
     /// Nil if the fingers arrived as they were meant, else what is wrong.
     func play(_ way: Way) -> String? {
         try? FileManager.default.removeItem(atPath: Self.record)
         let end = fingers.map { $0.last!.t }.max() ?? 0
         switch way {
         case .app:
-            let text = fingers.map { $0.map { "\($0.t),\($0.p.x),\($0.p.y)" }.joined(separator: " ") }.joined(separator: "\n")
-            do { try text.write(toFile: Self.plan, atomically: true, encoding: .utf8) } catch { return "\(error)" }
+            if let error = begin() { return error }
             RunLoop.current.run(until: Date().addingTimeInterval(end + 0.3))
         case .test:
             guard synthesize(end) else { return "XCTest cannot play them" }

@@ -61,6 +61,7 @@ final class KeyboardViewController: UIInputViewController {
     private var unsavedWords = 0
     /// The text around the caret, ahead of what the app reports, and the text chosen with 选择.
     private var mirror = TextMirror()
+    private var preceding = Preceding()
     private var selection: TextSelection? { didSet { selectionChanged(from: oldValue) } }
     private var caretTask: Task<Void, Never>?
     private var waitingSteps = 0
@@ -786,6 +787,7 @@ final class KeyboardViewController: UIInputViewController {
     private func adjustCursor(utf16Offset: Int) {
         for i in openPairs.indices { openPairs[i].typed = nil }
         guard utf16Offset != 0 else { return }
+        preceding.reset()
         lastSelfEditTime = CACurrentMediaTime()
         edits.run(.plain) { [textDocumentProxy] in textDocumentProxy.adjustTextPosition(byCharacterOffset: utf16Offset) }
     }
@@ -1042,6 +1044,7 @@ final class KeyboardViewController: UIInputViewController {
         cancelSelection()
         mirror.reset()
         lastSelfEditTime = CACurrentMediaTime()
+        preceding.wrote(text, now: lastSelfEditTime)
         wroteText = true
         if marked.isEmpty {
             edits.run(.plain) { [textDocumentProxy] in textDocumentProxy.insertText(text) }
@@ -1060,6 +1063,7 @@ final class KeyboardViewController: UIInputViewController {
             if typed.isEmpty { openPairs.removeLast() } else { openPairs[openPairs.count - 1].typed?.removeLast() }
         }
         mirror.reset()
+        preceding.reset()
         endRun()
         wroteText = false
         lastSelfEditTime = CACurrentMediaTime()
@@ -1460,6 +1464,10 @@ final class KeyboardViewController: UIInputViewController {
         guard engine.isReady else {
             if engine.status == .loading { pendingKeys.append(.key(code)) }
             return
+        }
+        if !isComposing, (0x21..<0x7f).contains(code) {   // a word begins
+            engine.follow(on: preceding.begin(told: hasDraft ? translator.draft : textDocumentProxy.documentContextBeforeInput,
+                                              now: CACurrentMediaTime()))
         }
         let handled = engine.process(code, mask: mask)
         if let commit = engine.takeCommit() {

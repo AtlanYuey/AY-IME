@@ -322,5 +322,25 @@ check("another network: which ones", advice(["10.0.0.2"], [("en0", "192.168.1.30
 check("no Wi-Fi", advice(["10.0.0.2"], [("pdp_ip0", "10.0.0.7")]).contains("没有连接 Wi-Fi"))
 check("a VPN is mentioned", advice(["192.168.1.8"], [("en0", "192.168.1.30"), ("utun4", "10.8.0.2")]).contains("VPN"))
 
+// MARK: what the next word follows on
+
+var front = Preceding()
+check("the text of the app", front.begin(told: "今天我们", now: 10) == "今天我们")
+front.wrote("一起", now: 11)
+check("the app has not heard of the last word yet", front.begin(told: "今天我们", now: 11.1) == "今天我们一起")
+front.wrote("吃饭", now: 11.4)
+check("nor of the last two", front.begin(told: "今天我们", now: 11.5) == "今天我们一起吃饭")
+check("now it has", front.begin(told: "今天我们一起吃饭", now: 11.6) == "今天我们一起吃饭")
+check("the caret was put elsewhere", front.begin(told: "今天", now: 20) == "今天")
+front.wrote("，", now: 21)
+check("nothing behind a comma", front.begin(told: "今天", now: 21.1).isEmpty)
+front.wrote("你好", now: 21.3)
+check("only what is behind it", front.begin(told: "今天，", now: 21.4) == "你好")
+front.reset()
+check("deleted: as the app says", front.begin(told: "今天，你", now: 21.5) == "你")
+check("no more than the model reads", front.begin(told: "一二三四五六七八九十", now: 30) == "三四五六七八九十")
+check("numbers and Latin letters end it", front.begin(told: "第3个", now: 40) == "个" && front.begin(told: "用iPhone", now: 41).isEmpty)
+check("nothing there", front.begin(told: nil, now: 50).isEmpty)
+
 print(failures == 0 ? "OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

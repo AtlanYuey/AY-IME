@@ -295,6 +295,42 @@ final class ScreensTests: XCTestCase {
         return element("空格", in: app).exists ? text : nil
     }
 
+    /// Words are chosen by what they follow on. Without the language model these come out wrong.
+    func testContext() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        /// True if the first is offered before the second.
+        func offered(_ first: String, before second: String) -> Bool {
+            let (a, b) = (element(first, in: app).frame, element(second, in: app).frame)
+            print("VALUE: \(first) at \(Int(a.minX)), \(second) at \(Int(b.minX))")
+            return !a.isEmpty && (b.isEmpty || a.minX < b.minX)
+        }
+        letters("shi", in: app)
+        pause(1)
+        XCTAssertTrue(offered("是", before: "事"), "nothing in front")
+        for _ in 0..<3 { press("删除", in: app) }
+        letters("yijian", in: app)
+        press("一件", in: app)
+        letters("shi", in: app)
+        pause(1)
+        save("context")
+        XCTAssertTrue(offered("事", before: "是"), "behind 一件")
+        press("空格", in: app)
+        expect(text, "一件事", "a word by what is in front of it")
+        press("，", in: app)
+        var whole = "一件事，"
+        for (pinyin, sentence) in [("kuaididaoleniqunayixia", "快递到了你去拿一下"), ("nideyisishiyaowolaifuzema", "你的意思是要我来负责吗"),
+                                   ("xiangmujindubijihuamanleyizhou", "项目进度比计划慢了一周")] {
+            letters(pinyin, in: app)
+            press("空格", in: app)
+            whole += sentence
+            expect(text, whole, "a sentence")
+            press("，", in: app)
+            whole = (text.value as? String ?? "")
+        }
+    }
+
     /// The number page, paired symbols, both bottom rows, in dark and light.
     func testOwnSymbols() throws {
         continueAfterFailure = true

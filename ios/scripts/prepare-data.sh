@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Collects the Rime data shipped inside the app:
 #   - 万象拼音 base package (latest release of amzxyz/rime-wanxiang)
+#   - its language model, made smaller, and our script that tells it what the next word follows on
 #   - today's AY hot-word dictionary (release "hotwords" of this repository)
 #   - AtlanYuey Sans SC and AtlanYuey Sans R SC (variable fonts), placed in the keyboard extension
 #   - what the keyboard needs to look ahead (next words, letter statistics), made from the dictionaries
 #   - license texts shown in the app
 # Output: ios/App/Resources/RimeShared (+ Legal files), ios/Keyboard/Fonts and ios/Keyboard/Predict,
 # ignored by git.
-# Needs: gh (authenticated via GH_TOKEN in CI), curl, unzip.
+# Needs: gh (authenticated via GH_TOKEN in CI), curl, unzip, a C++ compiler.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -32,6 +33,15 @@ cp -R "$SRC/." "$OUT/"
 # Desktop front-end configs and docs are not used on iOS.
 rm -f "$OUT"/weasel*.yaml "$OUT"/squirrel*.yaml "$OUT"/*.md "$OUT"/*.png "$OUT"/*.gram
 rm -rf "$OUT"/.github "$OUT"/custom "$OUT"/简纯+.trime.yaml 2>/dev/null || true
+
+echo "==> language model"
+cp "$ROOT/data/rime/lua/ay_context.lua" "$OUT/lua/"
+curl -fsSL --retry 3 -o "$WORK/full.gram" \
+  "https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram"
+curl -fsSL --retry 3 -o "$WORK/darts.h" "https://raw.githubusercontent.com/rime/librime/1.18.0/include/darts.h"
+c++ -std=c++17 -O2 -pthread -I"$WORK" -o "$WORK/trim" "$ROOT/tools/grammar/trim.cpp"
+"$WORK/trim" "$WORK/full.gram" "$OUT/wanxiang-lts-zh-hans.gram"
+rm -f "$WORK/full.gram"
 
 echo "==> next words and letter statistics"
 rm -rf "$IOS_DIR/Keyboard/Predict"

@@ -162,6 +162,10 @@ final class RimeEngine: @unchecked Sendable {
         _ = text.withCString { api.pointee.set_input!(session, $0) }
     }
 
+    func setProperty(_ session: RimeSessionId, _ name: String, _ value: String) {
+        name.withCString { n in value.withCString { api.pointee.set_property!(session, n, $0) } }
+    }
+
     func setOption(_ session: RimeSessionId, _ name: String, _ value: Bool) {
         name.withCString { api.pointee.set_option!(session, $0, value ? 1 : 0) }
     }

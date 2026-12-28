@@ -189,6 +189,12 @@ final class KeyboardEngine {
         rime.setOption(s, "s2tw", false)
     }
 
+    /// The text that the next word follows on (see data/rime/lua/ay_context.lua).
+    func follow(on text: String) {
+        guard isReady else { return }
+        rime.setProperty(session, "ay_before", text)
+    }
+
     @discardableResult
     func process(_ keycode: Int32, mask: Int32 = 0) -> Bool {
         guard isReady else { return false }

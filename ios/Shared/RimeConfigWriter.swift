@@ -30,10 +30,12 @@ enum RimeConfigWriter {
         files["wanxiang.custom.yaml"] = header + "patch:\n"
             + hotwordPatch(prism: "ay_hotwords")
             + backspacePatch
+            + contextPatch
             + fuzzyPatch(settings.input.fuzzy)
         files["wanxiang_t9.custom.yaml"] = header + "patch:\n"
             + hotwordPatch(prism: "ay_hotwords_t9")
             + backspacePatch
+            + contextPatch
         files["ay_hotwords.schema.yaml"] = hotwordSchema(id: "ay_hotwords", t9: false, fuzzy: fuzzyRules(settings.input.fuzzy))
         files["ay_hotwords_t9.schema.yaml"] = hotwordSchema(id: "ay_hotwords_t9", t9: true, fuzzy: [])
 
@@ -49,6 +51,14 @@ enum RimeConfigWriter {
     /// text until the key is released and pressed again. Users read that as Backspace not
     /// working; every other keyboard keeps deleting. Same in windows/server/Settings.cpp.
     static let backspacePatch = "  super_processor/enable_backspace_limit: false\n"
+
+    /// Words are chosen by what they follow on: the language model (*.gram) also looks at the text
+    /// in front of the caret, which data/rime/lua/ay_context.lua takes from the keyboard.
+    static let contextPatch = """
+      engine/processors/@before 0: lua_processor@*ay_context
+      translator/contextual_suggestions: true
+
+    """
 
     static func hotwordPatch(prism: String) -> String {
         """

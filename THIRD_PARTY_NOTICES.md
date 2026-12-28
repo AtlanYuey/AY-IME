@@ -15,7 +15,7 @@ AY-IME 在构建时下载并打包以下组件。它们不存放在本仓库中�
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 配置解析 | MIT |
 | [spdlog](https://github.com/gabime/spdlog) | 日志 | MIT |
 | [万象拼音 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang) | 输入方案与词库；iOS 的联想词表与按键触控统计由其词库生成（`tools/predict`） | CC-BY-4.0（署名：amzxyz） |
-| [万象语法模型 RIME-LMDG](https://github.com/amzxyz/RIME-LMDG)（wanxiang-lts-zh-hans.gram，Windows 端安装后从上游下载） | 整句排序 | 遵循上游仓库所附许可（署名：amzxyz） |
+| [万象语法模型 RIME-LMDG](https://github.com/amzxyz/RIME-LMDG)（wanxiang-lts-zh-hans.gram；Windows 端安装后从上游下载，iOS 安装包内是用 `tools/grammar` 删去低分四字词组后的较小版本） | 按上下文选词、整句排序 | CC-BY-4.0（署名：amzxyz） |
 | [AtlanYuey Sans / AtlanYuey Sans R](https://github.com/AtlanYuey/AY-Fonts) | 默认字体 | SIL OFL 1.1（许可全文随软件一起安装；基于 [Inter](https://github.com/rsms/inter) 与[思源黑体](https://github.com/adobe-fonts/source-han-sans)） |
 | [Monocypher](https://monocypher.org/) | 同步加密 | CC0-1.0 / BSD-2-Clause |
 | [AY Translate](https://github.com/AtlanYuey/AY_Translate)（源自 Bahaa 的 [Translate Screen](https://github.com/0xffvirus/translate-screen)） | AI 服务目录、语言列表与翻译提示词（`data/ai/catalog.json`） | Apache-2.0（全文与声明见 `data/ai/LICENSE`、`data/ai/NOTICE`） |

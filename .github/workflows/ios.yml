@@ -78,7 +78,13 @@ jobs:
 
       - name: Generate Xcode project
         run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
+          # Homebrew has no ready-made one for Intel any more and would compile it for minutes.
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+              https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip &&
+              unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" &&
+              export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH" && xcodegen --version || brew install xcodegen
+          fi
           cd ios && xcodegen generate
 
       - name: Build
@@ -138,7 +144,13 @@ jobs:
           fi
           xcodebuild -version
           bash ios/scripts/prepare-data.sh
-          command -v xcodegen >/dev/null || brew install xcodegen
+          # Homebrew has no ready-made one for Intel any more and would compile it for minutes.
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+              https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip &&
+              unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" &&
+              export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH" && xcodegen --version || brew install xcodegen
+          fi
           cd ios && xcodegen generate
 
       - name: Build for the simulator

@@ -112,7 +112,8 @@ private enum TouchPlayer {
             let t = CACurrentMediaTime() - start
             var touches: [Hid.Touch] = []
             for (i, finger) in fingers.enumerated() {
-                let p = place(finger, t)
+                // Down where it was meant to go down, even if it should have moved on already.
+                let p = numbers[i] == nil ? place(finger, finger[0][0]) : place(finger, t)
                 if let number = numbers[i] {
                     let lifts = t >= finger.last![0]
                     touches.append(.init(number: number, place: p, phase: lifts ? .up : p == places[i] ? .rests : .moves))
@@ -262,6 +263,7 @@ private struct SendField: UIViewRepresentable {
         field.returnKeyType = .send
         field.enablesReturnKeyAutomatically = true
         field.accessibilityIdentifier = "send"
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.delegate = field
         return field
     }
@@ -293,6 +295,7 @@ private struct TestField: UIViewRepresentable {
             let field = TextField()
             field.font = .systemFont(ofSize: 20)
             field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)   // long text must not widen the page
             view = field
         }
         view.backgroundColor = .secondarySystemBackground

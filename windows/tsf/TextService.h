@@ -172,6 +172,7 @@ private:
     std::wstring pairs_;          // closing symbols we typed that are still behind the caret, innermost last
     bool freshPair_ = false;      // the caret is in a pair and no key came since
     bool nextToPair_ = false;     // the same, before the key that is being handled
+    ULONGLONG pairTime_ = 0;      // when it was typed
     WPARAM injected_ = 0;         // PressKey(): not a key of the user
     ULONGLONG injectedUntil_ = 0;
     bool restoredShift_ = false;

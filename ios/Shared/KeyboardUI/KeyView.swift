@@ -66,7 +66,7 @@ final class KeyView: UIView {
 
     private func pressedColor() -> UIColor {
         if isAccent { return style.accentPressed }
-        return usesLetterColor ? style.functionKey : style.letterKey
+        return style.pressed(baseColor())
     }
 
     private func textColor() -> UIColor {
@@ -88,7 +88,7 @@ final class KeyView: UIView {
     private func apply() {
         cap.layer.cornerRadius = style.keyCornerRadius
         cap.layer.shadowColor = style.keyShadow.cgColor
-        cap.layer.shadowOpacity = KeyboardStyle.isModernDesign ? 0.35 : 1
+        cap.layer.shadowOpacity = style.hasKeyShadow ? 1 : 0
         applyColors(animated: false)
 
         let text = textColor()
@@ -108,7 +108,7 @@ final class KeyView: UIView {
         switch model.role {
         case .character:
             let hinted = model.alternate != nil && !model.subtitle.isEmpty
-            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : (hinted ? 21 : 23), weight: .medium)
+            titleLabel.font = .systemFont(ofSize: model.title.count > 1 ? 18 : (hinted ? 21 : 23), weight: style.keyWeight)
             titleLabel.text = model.title
             if hinted {
                 subtitleLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
@@ -116,10 +116,10 @@ final class KeyView: UIView {
             }
         case .t9 where model.subtitle.isEmpty:
             // Number keypad: one large digit or symbol; words as on the other keys.
-            titleLabel.font = model.title.count > 1 ? .systemFont(ofSize: 16, weight: .regular) : .systemFont(ofSize: 24, weight: .medium)
+            titleLabel.font = model.title.count > 1 ? .systemFont(ofSize: 16, weight: .regular) : .systemFont(ofSize: 24, weight: style.keyWeight)
             titleLabel.text = model.title
         case .t9:
-            titleLabel.font = .systemFont(ofSize: model.title.count > 2 ? 16.5 : 18, weight: .medium)
+            titleLabel.font = .systemFont(ofSize: model.title.count > 2 ? 16.5 : 18, weight: style.keyWeight)
             titleLabel.text = model.title
             subtitleLabel.font = .systemFont(ofSize: 10, weight: .regular)
             subtitleLabel.text = model.subtitle

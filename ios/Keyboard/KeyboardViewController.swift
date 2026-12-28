@@ -1058,15 +1058,23 @@ final class KeyboardViewController: UIInputViewController {
 
     /// The text around the caret, from what we typed ourselves when that is certain.
     private func textAround() -> (before: String, after: String) {
-        if let last = openPairs.last, let typed = last.typed { return (String(last.open) + typed, String(last.close)) }
-        return (textDocumentProxy.documentContextBeforeInput ?? "", textDocumentProxy.documentContextAfterInput ?? "")
+        let before = textDocumentProxy.documentContextBeforeInput ?? "", after = textDocumentProxy.documentContextAfterInput ?? ""
+        // Apps report the caret late, but not later than somebody can tap elsewhere.
+        if let last = openPairs.last, let typed = last.typed,
+           CACurrentMediaTime() - lastSelfEditTime < 0.35 || (before.isEmpty && after.isEmpty) {
+            return (String(last.open) + typed, String(last.close))
+        }
+        return (before, after)
     }
 
-    /// Delete in an empty pair that we typed takes both halves.
+    /// Delete in an empty pair that we typed takes both halves; behind it, only the closing one.
     private func deleteEmptyPair() -> Bool {
         guard let last = openPairs.last else { return false }
         let around = textAround()
-        guard around.after.first == last.close, Pairs.isEmpty(before: around.before, after: around.after) else { return false }
+        guard around.after.first == last.close, Pairs.isEmpty(before: around.before, after: around.after) else {
+            if around.after.first != last.close { forgetPairs() }   // the caret left it: an ordinary delete
+            return false
+        }
         let outer = Array(openPairs.dropLast())
         openPairs = []
         adjustCursor(utf16Offset: 1)

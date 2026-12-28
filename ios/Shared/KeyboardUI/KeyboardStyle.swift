@@ -36,13 +36,24 @@ struct KeyboardStyle: Equatable {
     }
 
     // Colours ----------------------------------------------------------
-    // Opaque fills in dark mode prevent CALayer's 1pt bottom shadow from bleeding through the keycap.
+    // Since iOS 26 every key of the system keyboard has the same colour and no shadow, measured
+    // #454545 on #222222; before that, function keys were darker and all had a hard edge below
+    // (opaque, or that edge would shine through).
     var letterKey: UIColor {
-        isDark ? UIColor(white: 0.37, alpha: 1) : .white
+        guard isDark else { return .white }
+        return Self.isModernDesign ? UIColor(white: 1, alpha: 0.158) : UIColor(white: 0.37, alpha: 1)
     }
     var functionKey: UIColor {
-        isDark ? UIColor(white: 0.22, alpha: 1) : UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1)
+        if Self.isModernDesign { return letterKey }
+        return isDark ? UIColor(white: 0.22, alpha: 1) : UIColor(red: 0.67, green: 0.69, blue: 0.73, alpha: 1)
     }
+    /// A key under the finger.
+    func pressed(_ key: UIColor) -> UIColor {
+        if Self.isModernDesign { return isDark ? UIColor(white: 1, alpha: 0.3) : UIColor(white: 0.8, alpha: 1) }
+        return key == letterKey ? functionKey : letterKey
+    }
+    var hasKeyShadow: Bool { !Self.isModernDesign }
+    var keyWeight: UIFont.Weight { Self.isModernDesign ? .regular : .medium }
     var keyShadow: UIColor {
         isDark ? UIColor(white: 0.06, alpha: 0.9) : UIColor(red: 0.53, green: 0.54, blue: 0.56, alpha: 1)
     }
@@ -51,13 +62,13 @@ struct KeyboardStyle: Equatable {
     var secondaryText: UIColor { isDark ? UIColor(white: 1, alpha: 0.55) : UIColor(white: 0, alpha: 0.5) }
     var separator: UIColor { isDark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.11) }
     var pressedCandidate: UIColor { isDark ? UIColor(white: 1, alpha: 0.2) : UIColor(white: 0, alpha: 0.13) }
-    var popupFill: UIColor { isDark ? UIColor(white: 0.42, alpha: 1) : .white }
+    var popupFill: UIColor { isDark ? UIColor(white: Self.isModernDesign ? 0.32 : 0.42, alpha: 1) : .white }
     var panelBackground: UIColor {
-        isDark ? UIColor(red: 0.11, green: 0.115, blue: 0.125, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)
+        isDark ? UIColor(white: 0.115, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)
     }
     /// Approximates the system keyboard backdrop, for previews inside the app.
     var previewBackground: UIColor {
-        isDark ? UIColor(white: 0.15, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
+        isDark ? UIColor(white: 0.133, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
     }
     /// Behind the first candidate: the accent colour, a little calmer than on a key.
     var candidateFill: UIColor { accent.blended(with: isDark ? .black : .white, fraction: isDark ? 0.14 : 0.06) }

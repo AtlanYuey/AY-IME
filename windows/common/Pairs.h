@@ -132,4 +132,10 @@ inline bool Empty(std::wstring_view before, std::wstring_view after) {
     return p && before.back() == p->open && after.front() == p->close;
 }
 
+// The caret is right behind both halves.
+inline bool EndsWithPair(std::wstring_view before, wchar_t close) {
+    const Pair* p = Find(close);
+    return p && before.size() >= 2 && before.back() == p->close && before[before.size() - 2] == p->open;
+}
+
 }  // namespace ayime::pairs

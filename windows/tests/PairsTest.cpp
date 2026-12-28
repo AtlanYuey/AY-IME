@@ -84,6 +84,10 @@ int main() {
         ++g_failed;
         std::printf("FAILED: Empty\n");
     }
+    if (!pairs::EndsWithPair(L"看《》", L'》') || pairs::EndsWithPair(L"看《", L'》') || pairs::EndsWithPair(L"》", L'》')) {
+        ++g_failed;
+        std::printf("FAILED: EndsWithPair\n");
+    }
     std::printf(g_failed ? "%d failed\n" : "OK: paired symbols\n", g_failed);
     return g_failed ? 1 : 0;
 }

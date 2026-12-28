@@ -487,6 +487,12 @@ bool TestEdge(HWND stage) {
     Shot(L"edge-pair");
     Tap(VK_BACK);
     expect(L"Backspace takes the empty pair", L"“你好”世界");
+    Chord(VK_SHIFT, VK_OEM_COMMA);
+    Tap(VK_RIGHT);
+    Tap(VK_BACK);
+    expect(L"Backspace behind the pair takes the right half", L"“你好”世界《");
+    Tap(VK_BACK);
+    expect(L"and then the left one", L"“你好”世界");
     Type("nihao");
     Chord(VK_SHIFT, '9');
     Sleep(200);

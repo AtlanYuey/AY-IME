@@ -875,6 +875,7 @@ void TextService::CommitSymbol(TfEditCookie ec, ITfContext* ctx, const std::wstr
         pairs_ += edit.opened;
     }
     freshPair_ = edit.opened != 0;
+    pairTime_ = GetTickCount64();
     UpdateHooks();
     if (!edit.caret) return;
     if (around.byKeys) {
@@ -895,7 +896,7 @@ void TextService::CheckCaret() {
         if (!freshPair_ || pairs_.empty()) return;
         const std::wstring before = ReadAround(ec, ctx.Get()).before;
         const pairs::Pair* p = pairs::Find(pairs_.back());
-        if (before.size() >= 2 && before.back() == p->close && before[before.size() - 2] == p->open) PressKey(VK_LEFT);
+        if (pairs::EndsWithPair(before, p->close)) PressKey(VK_LEFT);
     });
 }
 
@@ -906,16 +907,20 @@ void TextService::WatchPairs(uint32_t keysym, uint32_t mask) {
     if (pairs_.empty() || composing_) return;
     if (keysym == k::BackSpace && !(mask & (k::ControlMask | k::AltMask))) {
         // Backspace in an empty pair takes both halves: the application deletes the one in
-        // front, and Delete the one behind.
+        // front, and Delete the one behind. Behind the pair it is an ordinary Backspace.
         bool empty = nextToPair_;
-        ComPtr<ITfContext> ctx = empty ? nullptr : FocusContext();
+        ComPtr<ITfContext> ctx = empty && GetTickCount64() - pairTime_ < 300 ? nullptr : FocusContext();
         if (ctx) {
             RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READ, [&](TfEditCookie ec) {
                 const Around around = ReadAround(ec, ctx.Get());
-                empty = pairs::Empty(around.before, around.after) && around.after.front() == pairs_.back();
+                if (nextToPair_) empty = !pairs::EndsWithPair(around.before, pairs_.back());
+                else empty = pairs::Empty(around.before, around.after) && around.after.front() == pairs_.back();
             });
         }
-        if (!empty) return;
+        if (!empty) {
+            if (nextToPair_) ForgetPairs();   // a finger or another program moved the caret
+            return;
+        }
         pairs_.pop_back();
         UpdateHooks();
         PressKey(VK_DELETE);

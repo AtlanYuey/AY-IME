@@ -77,15 +77,16 @@ final class EditPanel: UIView {
 
     private func applyStyle() {
         let arrows: [Command] = [.left, .right, .up, .down]
+        let shadow = style.hasKeyShadow ? style.keyShadow : .clear
         for (b, command) in buttons {
             if command == .select, isSelecting {
                 b.apply(fill: style.accent, pressed: style.accentPressed, tint: style.accentForeground,
-                        radius: style.keyCornerRadius + 4, shadow: style.keyShadow)
+                        radius: style.keyCornerRadius + 4, shadow: shadow)
                 continue
             }
-            let arrow = arrows.contains(command)
-            b.apply(fill: arrow ? style.letterKey : style.functionKey, pressed: arrow ? style.functionKey : style.letterKey,
-                    tint: style.keyText, radius: style.keyCornerRadius + 4, shadow: style.keyShadow)
+            let fill = arrows.contains(command) ? style.letterKey : style.functionKey
+            b.apply(fill: fill, pressed: style.pressed(fill), tint: style.keyText, radius: style.keyCornerRadius + 4,
+                    shadow: shadow)
         }
     }
 

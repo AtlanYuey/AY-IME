@@ -334,7 +334,7 @@ function T.func(input, seg, env)
     typed = input:match("^i(%l*)$")
     if typed then
         kind = "ay_info"
-        return info.answer(typed, add, tools)
+        return info.answer(typed, add, tools, tonumber(env.engine.context:get_property("ay_zone")))
     end
     typed = input:match("^u(%l+)$")
     if typed then parts(typed, seg, env) end

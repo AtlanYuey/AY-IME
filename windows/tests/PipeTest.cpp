@@ -153,6 +153,22 @@ void SetDarkTheme(bool dark) {
 
 }  // namespace
 
+// Another time zone, `minutes` west of this one.
+static bool MoveClock(long minutes) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) return false;
+    TOKEN_PRIVILEGES wanted{1, {{{}, SE_PRIVILEGE_ENABLED}}};
+    LookupPrivilegeValueW(nullptr, L"SeTimeZonePrivilege", &wanted.Privileges[0].Luid);
+    AdjustTokenPrivileges(token, FALSE, &wanted, 0, nullptr, nullptr);
+    CloseHandle(token);
+    TIME_ZONE_INFORMATION zone{};
+    if (GetTimeZoneInformation(&zone) == TIME_ZONE_ID_INVALID) return false;
+    zone.Bias += minutes;
+    const bool moved = SetTimeZoneInformation(&zone) != 0;
+    std::printf("time zone moved by %ld minutes: %d\n", minutes, moved);
+    return moved;
+}
+
 int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -312,6 +328,13 @@ int wmain(int argc, wchar_t** argv) {
     type("isj");
     press(k::Space);
     check("the time", r.commit.size() == 5 && r.commit[2] == L':' && r.commit.substr(0, 2) == std::to_wstring(100 + now.wHour).substr(1));
+    if (MoveClock(-300)) {
+        GetLocalTime(&now);
+        type("isj");
+        press(k::Space);
+        check("the time after a journey", r.commit.substr(0, 2) == std::to_wstring(100 + now.wHour).substr(1));
+        MoveClock(300);
+    }
     type("i");
     press(k::Space);
     check("i alone stays a letter", r.commit.find(L"i") != std::wstring::npos && r.commit.size() <= 2);

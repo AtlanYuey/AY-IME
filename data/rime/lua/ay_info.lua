@@ -277,9 +277,10 @@ for _, topic in ipairs(topics) do
     end
 end
 
--- What to offer for `typed`, the letters behind i. add(text, comment); tools: digits, chinese and time of ay_modes.lua.
-function M.answer(typed, add, tools)
-    local now = os.date("*t")
+-- What to offer for `typed`, the letters behind i. add(text, comment); tools: digits, chinese and time of ay_modes.lua;
+-- zone: seconds ahead of UTC, if the front end told (windows/server/RimeHost.cpp).
+function M.answer(typed, add, tools, zone)
+    local now = zone and os.date("!*t", os.time() + zone) or os.date("*t")
     if typed == "" then
         for _, name in ipairs({ "sj", "rq", "xq", "nl", "jr" }) do
             local first = true

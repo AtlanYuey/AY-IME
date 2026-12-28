@@ -1,7 +1,9 @@
 #include "RimeHost.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstring>
+#include <string>
 
 #include "../common/Utf.h"
 
@@ -122,9 +124,26 @@ void RimeHost::FillResponse(RimeSessionId s, proto::Response& r) {
     if (GetTraditional(s)) r.flags |= proto::kTraditional;
 }
 
+// Seconds that the clock on the wall is ahead of UTC.
+static long ZoneOffset() {
+    TIME_ZONE_INFORMATION zone{};
+    const DWORD part = GetTimeZoneInformation(&zone);
+    long bias = zone.Bias;
+    if (part == TIME_ZONE_ID_STANDARD) bias += zone.StandardBias;
+    if (part == TIME_ZONE_ID_DAYLIGHT) bias += zone.DaylightBias;
+    return part == TIME_ZONE_ID_INVALID ? LONG_MIN : -bias * 60;
+}
+
 proto::Response RimeHost::ProcessKey(RimeSessionId s, uint32_t keysym, uint32_t mask) {
     proto::Response r;
     if (!started_ || !s) return r;
+    if (keysym == 'i') {
+        // For isj, the time (data/rime/lua/ay_modes.lua): the C library of the engine asks for the
+        // time zone only once, and a laptop travels.
+        const char* input = api_->get_input(s);
+        const long offset = input && *input ? LONG_MIN : ZoneOffset();
+        if (offset != LONG_MIN) api_->set_property(s, "ay_zone", std::to_string(offset).c_str());
+    }
     if (api_->process_key(s, int(keysym), int(mask))) r.flags |= proto::kEaten;
     FillResponse(s, r);
     return r;

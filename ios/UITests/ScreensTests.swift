@@ -138,8 +138,8 @@ final class ScreensTests: XCTestCase {
         save("keyboard")
         for _ in 0..<3 where !app.keys["空格"].exists && !app.keys["分词"].exists {
             let globe = app.buttons["Next keyboard"].firstMatch
-            guard globe.exists else { break }
-            globe.tap()
+            // Newer versions draw the globe below the keyboard, where it cannot be asked for by name.
+            if globe.exists { globe.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap() }
             pause(3)
             save("keyboard-switched")
         }

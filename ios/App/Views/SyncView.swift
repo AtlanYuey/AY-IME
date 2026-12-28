@@ -82,7 +82,7 @@ struct SyncView: View {
             } header: {
                 Text("这台设备")
             } footer: {
-                Text("其他设备上显示的名字。")
+                Text(peers.isEmpty ? "其他设备会看到这个名称。" : "其他设备会看到这个名称。离开后，已经同步过来的词语仍留在这台设备上。")
             }
         }
         .navigationTitle("设备互联")

@@ -63,12 +63,12 @@ struct KeyboardStyle: Equatable {
     var separator: UIColor { isDark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.11) }
     var pressedCandidate: UIColor { isDark ? UIColor(white: 1, alpha: 0.2) : UIColor(white: 0, alpha: 0.13) }
     var popupFill: UIColor { isDark ? UIColor(white: Self.isModernDesign ? 0.32 : 0.42, alpha: 1) : .white }
-    var panelBackground: UIColor {
-        isDark ? UIColor(white: 0.115, alpha: 0.96) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 0.97)
-    }
     /// Approximates the system keyboard backdrop, for previews inside the app.
     var previewBackground: UIColor {
-        isDark ? UIColor(white: 0.133, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
+        guard Self.isModernDesign else {
+            return isDark ? UIColor(white: 0.133, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
+        }
+        return isDark ? UIColor(white: 0.09, alpha: 1) : UIColor(red: 0.886, green: 0.894, blue: 0.91, alpha: 1)
     }
     /// Behind the first candidate: the accent colour, a little calmer than on a key.
     var candidateFill: UIColor { accent.blended(with: isDark ? .black : .white, fraction: isDark ? 0.14 : 0.06) }

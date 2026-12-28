@@ -29,6 +29,9 @@ final class KeyboardRootView: UIView {
     /// The translation strip sits above everything else.
     private var stripHeight: CGFloat { isTranslating ? TranslateStrip.height(isLandscape: isCompact) : 0 }
 
+    /// The two large panels lie on the bare background of the keyboard, with nothing under them.
+    private var stripAlpha: CGFloat { isTranslating && !isExpanded && !isClipboardOpen ? 1 : 0 }
+
     init(style: KeyboardStyle, layout: KeyboardLayout) {
         self.style = style
         bar = CandidateBar(style: style)
@@ -125,6 +128,7 @@ final class KeyboardRootView: UIView {
             self.panel.transform = expanded ? .identity : CGAffineTransform(translationX: 0, y: -10)
             self.keys.alpha = expanded ? 0 : 1
             self.bar.alpha = expanded ? 0 : 1
+            self.strip.alpha = self.stripAlpha
         }
         let done: (Bool) -> Void = { _ in
             if !self.isExpanded { self.panel.isHidden = true; self.panel.transform = .identity }
@@ -193,7 +197,7 @@ final class KeyboardRootView: UIView {
         isTranslating = on
         if on { strip.isHidden = false } else if isChoosing { setChoosing(false, animated: animated) }
         setNeedsLayout()
-        let changes = { self.strip.alpha = on ? 1 : 0 }
+        let changes = { self.strip.alpha = self.stripAlpha }
         let done: (Bool) -> Void = { _ in if !self.isTranslating { self.strip.isHidden = true } }
         if animated {
             UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
@@ -244,6 +248,7 @@ final class KeyboardRootView: UIView {
             self.clipboard.transform = open ? .identity : CGAffineTransform(translationX: 0, y: 12)
             self.keys.alpha = open ? 0 : 1
             self.bar.alpha = open ? 0 : 1
+            self.strip.alpha = self.stripAlpha
         }
         let done: (Bool) -> Void = { _ in
             if !self.isClipboardOpen { self.clipboard.isHidden = true; self.clipboard.transform = .identity }

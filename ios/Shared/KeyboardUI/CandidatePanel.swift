@@ -19,7 +19,6 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     private var hasMoreCandidates = false
     private let press = CandidatePress()
     private var lastCollectionSize = CGSize.zero
-    private let backdrop = UIVisualEffectView(effect: nil)
     private let header = UIView()
     private let preeditLabel = UILabel()
     private let collapseButton = RoundToolButton()
@@ -110,9 +109,6 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     }
 
     private func applyStyle() {
-        // Frosted: the keys and the app behind show through, softly.
-        backdrop.effect = UIBlurEffect(style: style.isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
-        backgroundColor = style.panelBackground.withAlphaComponent(0.55)
         preeditLabel.font = style.preeditFont
         preeditLabel.textColor = style.secondaryText
         collapseButton.apply(style: style)
@@ -128,8 +124,6 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
-        if backdrop.superview == nil { insertSubview(backdrop, at: 0) }
-        backdrop.frame = b
         header.frame = CGRect(x: 0, y: 0, width: b.width, height: headerHeight)
         let size = CandidateBar.toolSize
         collapseButton.frame = CGRect(x: b.width - 12 - size, y: (headerHeight - size) / 2, width: size, height: size)

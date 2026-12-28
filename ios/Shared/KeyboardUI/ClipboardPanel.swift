@@ -22,7 +22,6 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     private var fullAccess = true
     private var clearArmed = false
     private var clearArmToken = 0
-    private let backdrop = UIVisualEffectView(effect: nil)
     private let header = UIView()
     private let titleLabel = UILabel()
     private let summaryLabel = UILabel()
@@ -38,8 +37,6 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     init(style: KeyboardStyle) {
         self.style = style
         super.init(frame: .zero)
-        addSubview(backdrop)
-
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.text = "剪贴板"
         header.addSubview(titleLabel)
@@ -170,8 +167,6 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     }
 
     private func applyStyle() {
-        backdrop.effect = UIBlurEffect(style: style.isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
-        backgroundColor = style.panelBackground.withAlphaComponent(0.55)
         titleLabel.textColor = style.keyText
         closeButton.apply(style: style)
         headerLine.backgroundColor = style.separator
@@ -189,7 +184,6 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
-        backdrop.frame = b
         header.frame = CGRect(x: 0, y: 0, width: b.width, height: headerHeight)
         let size = CandidateBar.toolSize
         closeButton.frame = CGRect(x: b.width - 12 - size, y: (headerHeight - size) / 2, width: size, height: size)

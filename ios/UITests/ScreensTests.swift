@@ -198,6 +198,10 @@ final class ScreensTests: XCTestCase {
         save("copied-elsewhere")
         chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         expect(text, "电脑上刚复制的一句话", "one tap types it")
+        letters("nihao", in: app)
+        pause(0.5)
+        press("空格", in: app)
+        expect(text, "电脑上刚复制的一句话你好", "typed after it")
         text.press(forDuration: 1.2)
         pause(1)
         save("long-press")
@@ -206,8 +210,13 @@ final class ScreensTests: XCTestCase {
         for name in ["拷贝", "Copy"] where app.menuItems[name].exists { app.menuItems[name].tap(); break }
         pause(3)
         save("copied-here")
+        // iOS asks before the keyboard may read what another app copied.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["允许粘贴"].firstMatch
+        if allow.exists { allow.tap() }
+        pause(2)
         press("剪贴板", in: app)
         pause(2)
+        XCTAssertTrue(app.staticTexts["电脑上刚复制的一句话你好"].exists, "the copy is not in the list")
         save("clipboard")
     }
 

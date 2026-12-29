@@ -448,11 +448,11 @@ final class ScreensTests: XCTestCase {
     func testSense() throws {
         continueAfterFailure = true
         let app = XCUIApplication()
-        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
-        pause(3)
-        var whole = ""
         for (words, last, right) in [(["women", "zai", "haibian", "diaole", "henduo"], "yu", "我们在海边钓了很多鱼"),
                                      (["wo", "jiejie", "zuotian", "huilai", "le"], "ta", "我姐姐昨天回来了，她")] {
+            // An empty page for each: a sentence without an end in front would be read as well.
+            guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+            pause(3)
             for word in words {
                 letters(word, in: app)
                 press("空格", in: app)
@@ -464,11 +464,7 @@ final class ScreensTests: XCTestCase {
             pause(1)
             save("sense-\(last)")
             press("空格", in: app)
-            whole += right
-            print("VALUE: understood: [\(text.value as? String ?? "")]")
-            expect(text, whole, "the last word by the whole text")
-            press("。", in: app)
-            whole = text.value as? String ?? ""
+            expect(text, right, "the last word by the whole text")
         }
     }
 

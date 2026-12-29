@@ -341,6 +341,7 @@ final class ScreensTests: XCTestCase {
         pause(2)
         let limit = Date().addingTimeInterval(240)
         while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
+        app.swipeUp()   // the field is not in the list before that
         let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
         for _ in 0..<3 where !field.isHittable { app.swipeUp() }
         field.tap()

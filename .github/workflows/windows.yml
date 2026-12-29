@@ -200,7 +200,7 @@ jobs:
           Copy-Item build/x64/Release/AYIMELoadTest.x64.exe, build/x86/Release/AYIMELoadTest.x86.exe, `
                     build/arm64/Release/AYIMELoadTest.arm64.exe, build/x64/Release/AYIMEPipeTest.exe, `
                     build/x64/Release/AYIMETypeTest.exe, build/x64/Release/AYIMESenseTest.exe, `
-                    windows/tests/reach.ps1 tests/
+                    windows/tests/reach.ps1, windows/tests/together.py, ios/UITests/cloud.py tests/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -329,6 +329,14 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: '& tests/reach.ps1 -Server (Get-Process AYIMEServer | Select-Object -First 1).Path'
+
+      - name: Cloud storages, settings and the group
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          python -m pip install -q cryptography
+          python tests/together.py
 
       - name: Type in Notepad
         # Exploratory: real key events through TSF, with a screenshot after every step.

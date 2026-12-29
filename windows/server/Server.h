@@ -133,6 +133,9 @@ private:
     void OnPaired(const std::string& name) override;
     std::string AiSync(const json::Value& remote) override;
     std::string AiTranslate(const json::Value& request) override;
+    void SetupChanged();
+    json::Value CloudConfig();
+    void TakeCloudConfig(const json::Value& v);
     void ApplySync(const Settings& s);   // UI thread
     void OnClipboardUpdate();            // UI thread
     void StartHotwordUpdate(bool userInitiated);

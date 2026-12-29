@@ -81,7 +81,7 @@ public:
         const http::Response r = Send("PROPFIND", "", ask, {{"Depth", "1"}, {"Content-Type", "application/xml; charset=utf-8"}});
         if (r.status == 207) {
             out = ParsePropfind(r.body);
-            std::erase_if(out, [](const Entry& e) { return !IsWordsFile(e.name); });
+            std::erase_if(out, [](const Entry& e) { return !IsOurFile(e.name); });
             return "";
         }
         // Some servers say 409 and not 404 when a folder is missing.
@@ -143,7 +143,7 @@ public:
         }
         for (fs::directory_iterator it(root_, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = WideToUtf8(it->path().filename().wstring());
-            if (!IsWordsFile(name)) continue;
+            if (!IsOurFile(name)) continue;
             std::error_code e;
             const uintmax_t size = it->file_size(e);
             const auto time = it->last_write_time(e);
@@ -217,7 +217,7 @@ public:
                     const std::string name = json::Text(f, "name"), id = json::Text(f, "id");
                     if (json::Text(f, "mimeType") == "application/vnd.google-apps.folder") {
                         if (name == kFolder && folder_.empty()) folder_ = id;   // the oldest one
-                    } else if (IsWordsFile(name) && std::none_of(out.begin(), out.end(), [&](const Entry& e) { return e.name == name; })) {
+                    } else if (IsOurFile(name) && std::none_of(out.begin(), out.end(), [&](const Entry& e) { return e.name == name; })) {
                         out.push_back({name, json::Text(f, "md5Checksum") + json::Text(f, "modifiedTime"), id});
                     }
                 }
@@ -333,8 +333,8 @@ std::string Decoded(const std::string& s) {   // XML entities
 
 }  // namespace
 
-bool IsWordsFile(const std::string& name) {
-    if (name.size() != 24 || (name.compare(16, 8, ".all.ayw") != 0 && name.compare(16, 8, ".new.ayw") != 0)) return false;
+bool IsOurFile(const std::string& name) {
+    if (name.size() != 24 || (name.compare(16, 8, ".all.ayw") != 0 && name.compare(16, 8, ".new.ayw") != 0 && !IsConfigFile(name))) return false;
     return std::all_of(name.begin(), name.begin() + 16, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 

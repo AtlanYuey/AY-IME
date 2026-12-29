@@ -31,6 +31,7 @@ struct Value {
 bool Parse(const std::string& text, Value& out);
 std::string Quote(const std::string& s);
 std::string Dump(const Value& v);   // one line
+std::string Pretty(const Value& v);   // for files that people read
 
 inline Value Str(std::string s) { Value v; v.type = Value::Type::String; v.string = std::move(s); return v; }
 inline Value Num(double d) { Value v; v.type = Value::Type::Number; v.number = d; return v; }

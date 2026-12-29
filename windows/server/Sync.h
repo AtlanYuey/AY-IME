@@ -41,7 +41,7 @@ public:
     virtual void SetClipboardText(const std::wstring& text, const std::string& fromName) = 0;
     // A new device finished pairing.
     virtual void OnPaired(const std::string& name) = 0;
-    // Exchanges the AI services and preferences and the account of the cloud dictionary, and
+    // Exchanges the settings, the AI services with their preferences and the cloud storages, and
     // translates for a device. JSON answers.
     virtual std::string AiSync(const json::Value& remote) = 0;
     virtual std::string AiTranslate(const json::Value& request) = 0;
@@ -54,6 +54,7 @@ public:
         bool clipboard = true;
         bool dictionary = true;
         bool ai = true;
+        bool settings = true;
     };
 
     explicit SyncService(SyncHost& host);
@@ -71,8 +72,12 @@ public:
     // Something else was copied: older texts of other devices must not replace it.
     void ClipboardTaken();
     std::string Name() const;   // of this computer, as the others see it
-    // The AI settings or the cloud account of this computer changed.
+    // The settings, the AI services or the cloud storages of this computer changed.
     void AiChanged();
+    // Who has the sync password of a cloud storage belongs to the same person: devices with a common
+    // storage are one group, without a QR code.
+    json::Value CloudMembers();
+    void HearFromCloud(const json::Value& members);
     // Another computer of the group translates with its ChatGPT account. JSON as from
     // `ai.translate`; empty when there is none.
     std::string TranslateElsewhere(const std::string& text, const std::string& target);
@@ -101,7 +106,13 @@ private:
         crypto::Bytes secret;
         std::chrono::steady_clock::time_point expires;
         std::string url;
-        std::string pairedName;   // set once a device used it
+        std::vector<std::string> joined;   // each code is for one device; the next one follows at once
+    };
+    // What a member gave this computer for another one that may never have heard of it.
+    struct Ticket {
+        std::string by;
+        double joined = 0;
+        std::string mac;   // base64
     };
     struct PeerFailures {
         int count = 0;
@@ -134,6 +145,10 @@ private:
     std::map<std::string, std::string> Labels() const;       // the names to show, this computer included
     std::string MembersJson();                               // "[…]", this computer included
     void Hear(const json::Value& members, const std::string& sender);
+    bool Admit(const std::string& id, const json::Value& hello);   // a device that another one vouches for
+    std::string Introductions(const std::string& id);        // ",\"intro\":{…}", what `id` can show to the others
+    void Keep(const json::Value* intro, const std::string& by);
+    void NewCode();                                          // for the next device that wants to join
     void Forget(Device& d);                                  // drops its keys and connections
     void StartPeers();
     bool TakeClips(const json::Value& items, group::Clip& forClipboard);
@@ -165,6 +180,7 @@ private:
     crypto::Bytes privateKey_;
     group::Member self_;
     std::vector<Device> devices_;        // removed ones too, so that they stay out
+    std::map<std::string, Ticket> tickets_;   // by the member they are for
     uint64_t membersVersion_ = 1;
     uint64_t aiVersion_ = 1;
     std::atomic<bool> accountElsewhere_{false};

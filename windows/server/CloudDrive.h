@@ -1,4 +1,4 @@
-// The places where the personal dictionary can be kept in the cloud (docs/CLOUD.md): a WebDAV
+// The places where the personal dictionary and the configuration can be kept in the cloud (docs/CLOUD.md): a WebDAV
 // server, Google Drive, or a folder that another program syncs (iCloud Drive, OneDrive…).
 //
 // Every call blocks and returns "" or what went wrong: "auth", "forbidden", "offline", "tls",
@@ -30,7 +30,7 @@ struct Entry {
 class Drive {
 public:
     virtual ~Drive() = default;
-    // The dictionary files, and nothing else that may be there. Makes the folder if it is missing.
+    // The files of the devices, and nothing else that may be there. Makes the folder if it is missing.
     virtual std::string List(std::vector<Entry>& out) = 0;
     virtual std::string Get(const Entry& entry, std::string& data) = 0;
     virtual std::string Put(const std::string& name, const std::string& data) = 0;
@@ -39,8 +39,10 @@ public:
 
 std::unique_ptr<Drive> OpenDrive(const Account& account);
 
-// "<16 hex digits>.all.ayw" or ".new.ayw": one of the files of a device.
-bool IsWordsFile(const std::string& name);
+// One of the files of a device: "<16 hex digits>.all.ayw" and ".new.ayw" with words, ".cfg.ayw"
+// with its configuration.
+bool IsOurFile(const std::string& name);
+inline bool IsConfigFile(const std::string& name) { return name.size() == 24 && name.compare(16, 8, ".cfg.ayw") == 0; }
 
 // Where iCloud for Windows keeps the folder of the iPhone app; empty when it is not there (yet).
 std::filesystem::path ICloudFolder();

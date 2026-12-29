@@ -428,7 +428,7 @@
     <!-- ============================================================ 同步 -->
     <section class="page" id="page-sync">
       <h1>同步</h1>
-      <p class="lede">同一个局域网里的电脑、iPhone 和 iPad 两两直接相连，剪贴板、个人词库和 AI 设置处处一致，哪台关机都不影响其他设备。设备不在一起时，个人词库还可以经过你自己的网盘同步。内容都是端到端加密的。</p>
+      <p class="lede">所有设备在同一个组里，每台只加入一次，就和其他设备全部互联，哪台关机都不影响。在同一个局域网里直接相连；不在一起时，经过你自己的网盘同步。内容都是端到端加密的。</p>
 
       <div class="group">
         <div class="card">
@@ -444,29 +444,16 @@
       </div>
 
       <div class="group sync-only">
-        <div class="header">同步内容</div>
-        <div class="card">
+        <div class="header" id="sync-group">设备组</div>
+        <div class="card" id="sync-removed" hidden>
           <div class="row">
-            <div class="text"><div class="title">剪贴板</div><div class="detail">在任何一台设备上复制，到其他设备上直接粘贴。手机键盘的候选栏也会显示刚复制的文字，点一下就输入。</div></div>
-            <label class="switch"><input type="checkbox" data-bind="sync.clipboard"><span class="track"></span></label>
-          </div>
-          <div class="row">
-            <div class="text"><div class="title">个人词库</div><div class="detail">自造词和常用词在每台设备上都存一份，互相合并、不会覆盖。换设备或重装后，配对一次就能找回。<span id="sync-words"></span></div></div>
-            <label class="switch"><input type="checkbox" data-bind="sync.dictionary"><span class="track"></span></label>
-          </div>
-          <div class="row">
-            <div class="text"><div class="title">AI 翻译</div><div class="detail">服务、密钥、模型和目标语言在所有设备上保持一致，还能借用其中一台电脑登录的 ChatGPT。</div></div>
-            <label class="switch"><input type="checkbox" data-bind="sync.ai"><span class="track"></span></label>
+            <div class="text"><div class="title">这台电脑已被移出设备组</div><div class="detail">要重新加入，点「添加设备」，用组里的手机扫一次二维码。</div></div>
           </div>
         </div>
-      </div>
-
-      <div class="group sync-only">
-        <div class="header">设备</div>
         <div class="card" id="sync-devices">
           <div class="row link" id="sync-add" tabindex="0" role="button">
             <span class="device-glyph add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
-            <div class="text"><div class="title accent">添加设备…</div><div class="detail">只需配对一次，它就认识你的所有设备。要加入另一台电脑，用手机扫一下那台电脑的二维码。</div></div>
+            <div class="text"><div class="title accent">添加设备…</div><div class="detail">每台新设备只要扫一次码，就和组里所有设备互联，不用一台一台配对。连着同一个网盘的设备会自动进组。</div></div>
           </div>
         </div>
         <div class="footer" id="sync-address"></div>
@@ -475,6 +462,29 @@
       <div class="group">
         <div class="header">网盘同步</div>
         <div class="card" id="cloud-card"></div>
+        <div class="footer">可以同时连几个网盘，每个里都有完整的一份：个人词库、输入法设置、AI 服务和设备组。只需在一台设备上连接，组里的其他设备会自动接上。</div>
+      </div>
+
+      <div class="group sync-any">
+        <div class="header">同步内容</div>
+        <div class="card">
+          <div class="row sync-only">
+            <div class="text"><div class="title">剪贴板</div><div class="detail">在任何一台设备上复制，到其他设备上直接粘贴。手机键盘的候选栏也会显示刚复制的文字，点一下就输入。只在局域网里传。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.clipboard"><span class="track"></span></label>
+          </div>
+          <div class="row sync-only">
+            <div class="text"><div class="title">个人词库</div><div class="detail">自造词和常用词在每台设备上都存一份，互相合并、不会覆盖。换设备或重装后，进组一次就能找回。网盘里始终同步。<span id="sync-words"></span></div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.dictionary"><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">输入法设置</div><div class="detail">外观、输入习惯、模糊音、按键手感等，在所有设备上保持一致，以最后一次修改为准。字体、键盘高度这类和设备有关的，只在同类设备之间同步。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.settings"><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="text"><div class="title">AI 翻译</div><div class="detail">服务、密钥、模型和目标语言在所有设备上保持一致。在同一个局域网里，还能借用其中一台电脑登录的 ChatGPT。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="sync.ai"><span class="track"></span></label>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -517,13 +527,10 @@
     <header><span>添加设备</span><button class="button" id="pair-close">取消</button></header>
     <div class="pair-body">
       <div class="qr" id="pair-qr"><div class="spinner"></div></div>
-      <div class="pair-done" id="pair-done" hidden>
-        <svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7.5 7.5L37 19"/></svg>
-      </div>
       <div class="pair-title" id="pair-title">正在准备…</div>
       <ol class="steps" id="pair-steps">
         <li>在 iPhone 或 iPad 上打开「相机」，对准二维码。</li>
-        <li>轻点出现的链接，在月影输入法中确认配对。</li>
+        <li>轻点出现的链接，在月影输入法里点「加入」。</li>
       </ol>
       <div class="pair-note" id="pair-note"></div>
       <div class="pair-firewall firewall" hidden><span>Windows 防火墙挡住了手机</span><button class="button primary" data-firewall>允许</button></div>
@@ -554,7 +561,7 @@
 </div>
 <div class="sheet-backdrop" id="cloud-sheet">
   <div class="sheet ai-edit">
-    <header><span>网盘同步</span><button class="button" id="cloud-close">关闭</button></header>
+    <header><span>添加网盘</span><button class="button" id="cloud-close">关闭</button></header>
     <div class="ai-form">
       <div class="cloud-kinds" id="cloud-kinds" data-for="webdav icloud gdrive folder">
         <button data-kind="webdav">WebDAV</button><button data-kind="icloud">iCloud 云盘</button><button data-kind="gdrive">Google Drive</button><button data-kind="folder">其他网盘</button>
@@ -564,13 +571,13 @@
       <label data-for="webdav">用户名<input class="field" id="cloud-user" spellcheck="false" autocomplete="off"></label>
       <label data-for="webdav">密码<input class="field" id="cloud-pass" type="password" spellcheck="false" autocomplete="new-password"></label>
       <p data-for="webdav">坚果云要用「账户信息 → 安全选项 → 第三方应用管理」里生成的应用密码，不是登录密码。</p>
-      <p data-for="icloud">词库存在 iCloud 云盘的「月影输入法」文件夹里，和 iPhone 上选「iCloud」时是同一个地方。</p>
+      <p data-for="icloud">内容存在 iCloud 云盘的「月影输入法」文件夹里，和 iPhone 上选「iCloud」时是同一个地方。</p>
       <p data-for="icloud" id="cloud-no-icloud">这台电脑还没有 iCloud 云盘。请先从 Microsoft Store 安装「iCloud」，登录并打开「iCloud 云盘」，再在 iPhone 上选一次 iCloud。</p>
       <p data-for="gdrive" id="cloud-google">在浏览器里登录 Google。输入法只能看到它自己创建的文件，看不到网盘里的其他内容。</p>
-      <p data-for="gdrive" id="cloud-google-phone">请在 iPhone 上打开月影输入法，选 Google Drive 并登录。这台电脑和它配对后会自动接上，不用再登录。</p>
+      <p data-for="gdrive" id="cloud-google-phone">请在 iPhone 上打开月影输入法，选 Google Drive 并登录。这台电脑和它在同一个组里就会自动接上，不用再登录。</p>
       <p data-for="folder">选 OneDrive、Dropbox 或其他网盘在这台电脑上的文件夹，上传和下载由网盘自己的程序完成。</p>
       <label data-for="folder">文件夹<span class="with-button"><input class="field" id="cloud-folder" spellcheck="false" autocomplete="off"><button class="button" id="cloud-pick" type="button">选择…</button></span></label>
-      <p data-for="password">这个网盘里已经有词库了。请输入另一台设备上显示的同步密码。</p>
+      <p data-for="password">你的其他设备已经在用这个网盘了。请输入那台设备上显示的同步密码。</p>
       <label data-for="password">同步密码<input class="field" id="cloud-password" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" spellcheck="false" autocomplete="off"></label>
       <div class="ai-note" id="cloud-note"></div>
     </div>

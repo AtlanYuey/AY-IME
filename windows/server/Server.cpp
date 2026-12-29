@@ -221,7 +221,7 @@ int Server::Run() {
     ai_->Load();
     ai_->onChange = [this] {
         PostMessageW(hwnd_, WM_APP_TRANSLATE, 1, 0);
-        if (sync_) sync_->AiChanged();
+        SetupChanged();
     };
     ai_->accountElsewhere = [this] { return sync_ && sync_->AccountElsewhere(); };
     ai_->translateElsewhere = [this](const std::string& text, const std::string& target) {
@@ -231,8 +231,10 @@ int Server::Run() {
     cloud_ = std::make_unique<Cloud>(static_cast<SyncHost&>(*this));
     cloud_->onAccount = [this] { sync_->AiChanged(); };
     cloud_->deviceName = [this] { return sync_->Name(); };
-    cloud_->Start();
+    cloud_->config = [this] { return CloudConfig(); };
+    cloud_->onConfig = [this](const json::Value& v) { TakeCloudConfig(v); };
     ApplySync(settings_);
+    cloud_->Start();
     rime_.SetSense(&sense_);
     ApplySense(settings_.sense);
 
@@ -507,9 +509,9 @@ std::string Server::HandleControl(const std::string& text) {
     if (cmd == "cloud.connect") return cloud_->Connect(req);
     if (cmd == "cloud.signin") return cloud_->SignIn();
     if (cmd == "cloud.signinCancel") return cloud_->CancelSignIn(), cloud_->State();
-    if (cmd == "cloud.disconnect") return cloud_->Disconnect();
-    if (cmd == "cloud.again") return cloud_->StartAgain();
-    if (cmd == "cloud.on") return cloud_->SwitchOn(req.get("on") && req.get("on")->asBool(false)), cloud_->State();
+    if (cmd == "cloud.disconnect") return cloud_->Disconnect(json::Text(req, "id"));
+    if (cmd == "cloud.again") return cloud_->StartAgain(json::Text(req, "id"));
+    if (cmd == "cloud.on") return cloud_->SwitchOn(json::Text(req, "id"), req.get("on") && req.get("on")->asBool(false)), cloud_->State();
     if (cmd == "cloud.now") return cloud_->SyncNow(), cloud_->State();
     if (cmd == "sync.status" || cmd == "sync.pair") {
         LookAtFirewall();
@@ -1207,6 +1209,7 @@ void Server::ApplySync(const Settings& s) {
     o.clipboard = s.syncClipboard;
     o.dictionary = s.syncDictionary;
     o.ai = s.syncAi;
+    o.settings = s.syncSettings;
     sync_->Apply(o);
     const bool listen = s.syncEnabled && s.syncClipboard;
     if (listen == clipboardListening_) return;
@@ -1448,6 +1451,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             UpdateShortcut();
             UpdateTrayIcon();
             ApplySync(s);
+            SetupChanged();
             if (RenderRimeConfig(s).hash != EngineState::Load().deployedConfigHash) StartDeploy(kCheck);
             if (s.grammarModel) {
                 grammarCancel_ = false;

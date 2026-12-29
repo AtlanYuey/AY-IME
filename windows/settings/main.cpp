@@ -33,6 +33,7 @@
 #include "../common/Utf.h"
 #include "../server/Backdrop.h"
 #include "../server/Json.h"
+#include "../server/SettingsLog.h"
 #include "resource.h"
 
 namespace fs = std::filesystem;
@@ -448,6 +449,26 @@ void SendInit() {
     Post(msg);
 }
 
+// settings.json changes under the open window when another device changed something.
+void WatchSettings(HWND hwnd, HANDLE stop) {
+    const fs::path file = g.dataDir / L"settings.json";
+    const HANDLE change = FindFirstChangeNotificationW(g.dataDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
+    if (change == INVALID_HANDLE_VALUE) return;
+    std::string last = ReadText(file);
+    const HANDLE waits[2] = {change, stop};
+    while (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0) {
+        std::string now = ReadText(file);
+        json::Value tree;
+        if (now != last && json::Parse(now, tree)) {
+            last = std::move(now);
+            auto* out = new std::string("{\"type\":\"settings\",\"settings\":" + json::Dump(tree) + "}");
+            if (!PostMessageW(hwnd, WM_APP_POST, 0, reinterpret_cast<LPARAM>(out))) delete out;
+        }
+        if (!FindNextChangeNotification(change)) break;
+    }
+    FindCloseChangeNotification(change);
+}
+
 void CopyText(const std::wstring& text) {
     if (!OpenClipboard(g.hwnd)) return;
     EmptyClipboard();
@@ -558,10 +579,13 @@ void HandleMessage(const std::wstring& raw) {
     if (cmd == "init") {
         SendInit();
     } else if (cmd == "save") {
-        const std::string text = str("text");
-        json::Value parsed;
-        const bool ok = json::Parse(text, parsed) && parsed.type == json::Value::Type::Object &&
-                        WriteTextAtomic(g.dataDir / L"settings.json", text);
+        // Only what was changed in this window: the engine writes there too, what other devices changed.
+        json::Value tree, changes;
+        if (msg.get("changes")) changes = *msg.get("changes");
+        if (!json::Parse(ReadText(g.dataDir / L"settings.json"), tree) || tree.type != json::Value::Type::Object)
+            tree = msg.get("settings") ? *msg.get("settings") : json::Obj();
+        for (const auto& [path, value] : changes.object) prefs::Set(tree, path, value);
+        const bool ok = WriteTextAtomic(g.dataDir / L"settings.json", json::Pretty(tree));
         Post(std::string("{\"type\":\"saved\",\"ok\":") + (ok ? "true" : "false") + "}");
     } else if (cmd == "window") {
         WindowCommand(str("op"));
@@ -631,7 +655,7 @@ void HandleMessage(const std::wstring& raw) {
         }
         json::Value request = json::Obj();
         request.object["cmd"] = json::Str("cloud." + op);
-        for (const char* field : {"kind", "url", "user", "pass", "folder", "password", "on"})
+        for (const char* field : {"id", "kind", "url", "user", "pass", "folder", "password", "on"})
             if (msg.get(field)) request.object[field] = *msg.get(field);
         const HWND hwnd = g.hwnd;
         std::thread([hwnd, op, head, request = json::Dump(request)] {
@@ -977,12 +1001,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int show) {
     }
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
+    const HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::thread watcher(WatchSettings, hwnd, stop);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    SetEvent(stop);
+    watcher.join();
+    CloseHandle(stop);
     CoUninitialize();
     if (single) CloseHandle(single);
     return 0;

@@ -94,6 +94,12 @@ inline bool FromJson(const json::Value& v, Member& m) {
     return ValidId(m.id);
 }
 
+// What one member signs to vouch for a new one, for a third that has never heard of it. The key of
+// the signature is the one those two share (docs/SYNC.md).
+inline std::string Introduced(const Member& m, double joined) {
+    return "AY-IME intro v1|" + m.id + "|" + m.key + "|" + std::to_string((long long)joined);
+}
+
 // Whoever gave a name last is right, whichever device it was on.
 inline bool MergeName(Member& known, const Member& heard) {
     if (heard.named <= known.named) return false;

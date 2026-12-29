@@ -24,6 +24,7 @@ inline Bytes Sha256(std::string_view s) { return Sha256(reinterpret_cast<const u
 bool VerifyRs256(const Bytes& modulus, const Bytes& exponent, std::string_view message, const Bytes& signature);
 
 Bytes HmacSha256(const Bytes& key, const uint8_t* data, size_t size);
+inline Bytes HmacSha256(const Bytes& key, std::string_view s) { return HmacSha256(key, reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
 // RFC 5869 HKDF with SHA-256.
 Bytes Hkdf(const Bytes& ikm, const Bytes& salt, std::string_view info, size_t length);
 

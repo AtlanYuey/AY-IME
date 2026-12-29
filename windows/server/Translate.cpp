@@ -236,11 +236,36 @@ void Server::UpdateShortcut() {
 
 std::string Server::AiSync(const json::Value& remote) {
     ai_->Merge(remote);
-    if (const json::Value* account = remote.get("cloud")) cloud_->Merge(*account);
+    cloud_->Merge(remote);
+    if (const json::Value* settings = remote.get("settings"); settings && MergeSettings(*settings)) SetupChanged();
     json::Value v = ai_->Export();
-    if (json::Value account = cloud_->Export(); !account.object.empty()) v.object["cloud"] = std::move(account);
+    cloud_->Export(v);
+    v.object["settings"] = SharedSettings();
     v.object["ok"] = json::Flag(true);
     return json::Dump(v);
+}
+
+// Something that the devices share is different now: all of them are told, wherever they are.
+void Server::SetupChanged() {
+    if (sync_) sync_->AiChanged();
+    if (cloud_) cloud_->ConfigChanged();
+}
+
+// The same through the cloud, as far as this computer shares it.
+json::Value Server::CloudConfig() {
+    const SyncService::Options share = sync_->Current();
+    json::Value v = share.ai ? ai_->Export() : json::Obj();
+    v.object.erase("account");
+    if (share.settings) v.object["settings"] = SharedSettings();
+    if (share.enabled) v.object["members"] = sync_->CloudMembers();
+    return v;
+}
+
+void Server::TakeCloudConfig(const json::Value& v) {
+    const SyncService::Options share = sync_->Current();
+    if (share.ai) ai_->Merge(v);
+    if (const json::Value* settings = v.get("settings"); settings && share.settings && MergeSettings(*settings)) SetupChanged();
+    if (const json::Value* members = v.get("members"); members && share.enabled) sync_->HearFromCloud(*members);
 }
 
 std::string Server::AiTranslate(const json::Value& request) {

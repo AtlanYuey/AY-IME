@@ -20,7 +20,7 @@ const DEFAULTS = {
     traditional: false,
   },
   hotwords: { autoUpdate: true },
-  sync: { enabled: false, clipboard: true, dictionary: true, ai: true },
+  sync: { enabled: false, clipboard: true, dictionary: true, ai: true, settings: true },
   windows: { candidateLayout: "horizontal", fontSize: 16, cornerRadius: 14, transparency: 60, trayIcon: false, toggleKey: "shift", pageKeys: ["minus_equal", "comma_period"], selectKeys: "none", grammarModel: true, translateShortcut: true, spanishShortcut: true, pairSymbols: true, candidateCount: 9, showPinyin: false },
 };
 
@@ -35,6 +35,7 @@ let userFonts = [];
 let loadedFontFaces = [];
 let bundledFont = true;
 let saveTimer = 0;
+let unsaved = {};            // path -> value
 let loaded = false;
 let previewSelected = 0;
 let systemAccent = { light: "#0067C0", dark: "#4CC2FF", light1: "#4CC2FF", base: "#0078D4" };
@@ -62,6 +63,7 @@ function set(path, value) {
   let o = doc;
   for (const k of keys.slice(0, -1)) { if (!isObject(o[k])) o[k] = {}; o = o[k]; }
   o[keys.at(-1)] = value;
+  unsaved[path] = value;
   changed(path);
 }
 
@@ -69,16 +71,25 @@ function flushSave() {
   if (!saveTimer) return;
   clearTimeout(saveTimer);
   saveTimer = 0;
-  send({ cmd: "save", text: JSON.stringify(doc, null, 2) + "\n" });
+  send({ cmd: "save", changes: unsaved, settings: doc });
+  unsaved = {};
+}
+
+// Somebody else wrote the file: another device changed something, or the input method did.
+function takeSettings(settings) {
+  const mine = Object.entries(unsaved);
+  doc = merge(DEFAULTS, settings);
+  for (const [path, value] of mine) {
+    const keys = path.split(".");
+    keys.slice(0, -1).reduce((o, k) => o[k], doc)[keys.at(-1)] = value;
+  }
+  render();
 }
 
 function changed(path) {
   render();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = 0;
-    send({ cmd: "save", text: JSON.stringify(doc, null, 2) + "\n" });
-  }, 350);
+  saveTimer = setTimeout(flushSave, 350);
   if (path === "windows.grammarModel") {
     setTimeout(() => send({ cmd: "status" }), 1200);
   }
@@ -377,7 +388,7 @@ let syncPoll = 0;
 let armedRemoveId = "";
 let armedRemoveTimer = 0;
 let renaming = null;        // { id, row }: the row whose name is being typed
-const pair = { open: false, requested: false, started: false, url: "", deadline: 0, done: false };
+const pair = { open: false, requested: false, started: false, url: "" };
 
 const syncCall = (op, extra = {}) => send({ cmd: "sync", op, ...extra });
 const syncPageVisible = () => $("#page-sync").classList.contains("active");
@@ -385,7 +396,6 @@ const syncPageVisible = () => $("#page-sync").classList.contains("active");
 function scheduleSyncPoll() {
   clearTimeout(syncPoll);
   if (!host || (!pair.open && !syncPageVisible())) return;
-  if (pair.open && pair.done) return;
   syncPoll = setTimeout(() => { syncCall("status"); scheduleSyncPoll(); }, pair.open ? 1000 : 4000);
 }
 
@@ -466,7 +476,7 @@ function deviceRow(d) {
   setName(row, name, d);
   if (d.online) $(".detail", row).innerHTML = `<span class="online"></span>已连接`;
   else if (recent) $(".detail", row).innerHTML = `<span class="online"></span>刚刚连接过`;
-  else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "由其他设备介绍加入，还没有直接连接过";
+  else $(".detail", row).textContent = d.lastSeen ? `上次连接：${relativeTime(d.lastSeen)}` : "已在组里，还没有直接连接过";
   if (get("sync.dictionary")) {
     const backup = document.createElement("div");
     backup.className = "detail";
@@ -519,6 +529,8 @@ function renderSync() {
   for (const d of (st && st.devices) || []) rows.push(deviceRow(d));
   if (!renaming) list.replaceChildren(...rows, add);   // the row somebody types in stays
   add.classList.toggle("disabled", !st || !st.listening);
+  $("#sync-group").textContent = rows.length > 1 ? `设备组 · ${rows.length} 台` : "设备组";
+  $("#sync-removed").hidden = !(st && st.removed);
   $("#sync-address").textContent = st && st.listening && st.addresses && st.addresses.length
     ? st.addresses.length > 1
       ? `这台电脑连着 ${st.addresses.length} 个网络：${st.addresses.join("、")}（端口 ${st.port}）。其他设备连着其中任何一个都行，会自己找到。`
@@ -530,20 +542,9 @@ function renderSync() {
 function renderPair() {
   if (!pair.open) return;
   const st = syncStatus;
-  const qr = $("#pair-qr"), done = $("#pair-done"), title = $("#pair-title"), note = $("#pair-note");
+  const qr = $("#pair-qr"), title = $("#pair-title"), note = $("#pair-note");
   const p = st && st.pairing;
 
-  if (pair.started && p && p.paired) {
-    pair.done = true;
-    clearTimeout(syncPoll);
-    qr.hidden = true;
-    done.hidden = false;
-    $("#pair-steps").hidden = true;
-    title.textContent = `已与「${p.paired}」配对`;
-    note.textContent = "它和你的其他设备已经互相认识，可以直接同步。";
-    $("#pair-close").textContent = "完成";
-    return;
-  }
   if (!st) { title.textContent = "输入法引擎未运行"; note.textContent = ""; return; }
   if (!st.listening) { title.textContent = "正在开启同步…"; note.textContent = ""; return; }
   if (!pair.requested) { pair.requested = true; syncCall("pair"); return; }
@@ -558,35 +559,22 @@ function renderPair() {
         qr.textContent = "二维码生成失败";
       }
     }
-    qr.classList.toggle("expired", false);
-    title.textContent = "用手机扫描二维码";
-    const left = Math.max(0, Math.round((pair.deadline - Date.now()) / 1000));
-    note.textContent = `二维码 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} 后失效，只能使用一次`;
-  } else {
-    qr.classList.toggle("expired", true);
-    title.textContent = "二维码已失效";
-    // Do not clobber #pair-again on every 1 Hz poll tick while waiting for the user to click it.
-    if (!$("#pair-again", note)) {
-      note.innerHTML = `<button class="button primary" id="pair-again">重新生成</button>`;
-      $("#pair-again", note).addEventListener("click", () => {
-        pair.requested = false;
-        pair.started = false;
-        pair.url = "";
-        note.textContent = "";
-        renderPair();
-      });
-    }
+    const joined = p.joined || [];
+    title.textContent = joined.length ? `${joined.map((n) => `「${n}」`).join("")}已进组` : "用手机扫描二维码";
+    title.classList.toggle("good", joined.length > 0);
+    $("#pair-close").textContent = joined.length ? "完成" : "取消";
+    note.textContent = joined.length ? "已经和组里所有设备互联。还有设备就接着扫。" : "每台新设备只扫一次，就和组里所有设备互联。";
+  } else {   // too old: the next one
+    Object.assign(pair, { requested: false, started: false });
+    renderPair();
   }
 }
 
 function openPair() {
   if (!syncStatus || !syncStatus.listening) return;
-  Object.assign(pair, { open: true, requested: false, started: false, url: "", deadline: 0, done: false });
-  $("#pair-qr").hidden = false;
-  $("#pair-qr").classList.toggle("expired", false);
+  Object.assign(pair, { open: true, requested: false, started: false, url: "" });
   $("#pair-qr").innerHTML = `<div class="spinner"></div>`;
-  $("#pair-done").hidden = true;
-  $("#pair-steps").hidden = false;
+  $("#pair-title").classList.remove("good");
   $("#pair-close").textContent = "取消";
   $("#pair-title").textContent = "正在准备…";
   $("#pair-note").textContent = "";
@@ -599,7 +587,7 @@ function closePair() {
   if (!pair.open) return;
   pair.open = false;
   $("#pair-sheet").classList.toggle("open", false);
-  if (!pair.done) syncCall("cancelPair");
+  syncCall("cancelPair");
   syncCall("status");
   scheduleSyncPoll();
 }
@@ -608,10 +596,7 @@ function onSyncMessage(msg) {
   const r = msg.result || {};
   if (r.ok) syncStatus = r;
   else if (r.error !== "disabled") syncStatus = null;
-  if (msg.op === "pair" && r.ok && r.pairing) {
-    pair.started = true;
-    pair.deadline = Date.now() + (r.pairing.expiresIn || 300) * 1000;
-  }
+  if (msg.op === "pair" && r.ok && r.pairing) pair.started = true;
   renderSync();
 }
 
@@ -778,6 +763,9 @@ function onMessage(msg) {
       renderUserFonts();
       renderFontSelect();
       if (msg.fontError) toast(msg.fontError);
+      break;
+    case "settings":
+      if (loaded) takeSettings(msg.settings);
       break;
     case "saved":
       toast(msg.ok ? "已保存" : "保存失败，请检查磁盘空间");

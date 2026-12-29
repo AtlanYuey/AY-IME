@@ -8,11 +8,12 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
-#include <functional>
+#include <mutex>
 #include <sstream>
 #include <vector>
 
 #include "Json.h"
+#include "SettingsLog.h"
 
 namespace ayime {
 namespace fs = std::filesystem;
@@ -89,17 +90,20 @@ static std::string ReadFile(const fs::path& p) {
 }
 
 std::optional<Settings> Settings::TryLoad() {
-    Settings s;
     const fs::path path = FilePath();
     std::error_code ec;
-    if (!fs::exists(path, ec)) return s.Sanitized();
+    if (!fs::exists(path, ec)) return Settings().Sanitized();
 
     std::string text;
     if (!ReadFileStrict(path, text)) return std::nullopt;
     StripUtf8Bom(text);
     json::Value root;
     if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) return std::nullopt;
+    return FromJson(root);
+}
 
+Settings Settings::FromJson(const json::Value& root) {
+    Settings s;
     if (auto a = root.get("appearance")) {
         if (auto v = a->get("theme")) s.theme = v->asString(s.theme);
         if (auto v = a->get("fontFamily")) s.fontFamily = v->asString(s.fontFamily);
@@ -128,6 +132,7 @@ std::optional<Settings> Settings::TryLoad() {
         if (auto v = y->get("clipboard")) s.syncClipboard = v->asBool(s.syncClipboard);
         if (auto v = y->get("dictionary")) s.syncDictionary = v->asBool(s.syncDictionary);
         if (auto v = y->get("ai")) s.syncAi = v->asBool(s.syncAi);
+        if (auto v = y->get("settings")) s.syncSettings = v->asBool(s.syncSettings);
     }
     if (auto w = root.get("windows")) {
         if (auto v = w->get("candidateLayout")) s.candidateLayout = v->asString(s.candidateLayout);
@@ -174,15 +179,7 @@ Settings Settings::Sanitized() const {
     return s;
 }
 
-void Settings::Save() const {
-    // Keep keys we do not know about (e.g. iOS-only ones) by editing the parsed tree.
-    json::Value root;
-    std::string text;
-    if (ReadFileStrict(FilePath(), text)) StripUtf8Bom(text);
-    if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) {
-        root = json::Value();
-        root.type = json::Value::Type::Object;
-    }
+void Settings::Put(json::Value& root) const {
     auto obj = [](json::Value& parent, const char* key) -> json::Value& {
         json::Value& v = parent.object[key];
         if (v.type != json::Value::Type::Object) { v = json::Value(); v.type = json::Value::Type::Object; }
@@ -216,7 +213,7 @@ void Settings::Save() const {
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");
     boo(y, "enabled", s.syncEnabled); boo(y, "clipboard", s.syncClipboard); boo(y, "dictionary", s.syncDictionary);
-    boo(y, "ai", s.syncAi);
+    boo(y, "ai", s.syncAi); boo(y, "settings", s.syncSettings);
     auto& w = obj(root, "windows");
     str(w, "candidateLayout", s.candidateLayout); num(w, "fontSize", s.fontSize);
     num(w, "cornerRadius", s.cornerRadius);
@@ -230,53 +227,81 @@ void Settings::Save() const {
     if (s.pageMinusEqual) { json::Value x; x.type = json::Value::Type::String; x.string = "minus_equal"; pages.array.push_back(x); }
     if (s.pageCommaPeriod) { json::Value x; x.type = json::Value::Type::String; x.string = "comma_period"; pages.array.push_back(x); }
     w.object["pageKeys"] = pages;
+}
 
-    std::string out;
-    std::function<void(const json::Value&, int)> dump = [&](const json::Value& v, int indent) {
-        std::string pad(indent * 2, ' ');
-        switch (v.type) {
-            case json::Value::Type::Null: out += "null"; break;
-            case json::Value::Type::Boolean: out += v.boolean ? "true" : "false"; break;
-            case json::Value::Type::Number: {
-                char buf[32];
-                if (!std::isfinite(v.number)) {
-                    out += "0";
-                } else if (std::fabs(v.number) < 9007199254740992.0 &&
-                           v.number == static_cast<double>(static_cast<long long>(v.number))) {
-                    snprintf(buf, sizeof buf, "%lld", static_cast<long long>(v.number));
-                    out += buf;
-                } else {
-                    snprintf(buf, sizeof buf, "%.10g", v.number);
-                    out += buf;
-                }
-                break;
-            }
-            case json::Value::Type::String: out += json::Quote(v.string); break;
-            case json::Value::Type::Array: {
-                out += "[";
-                for (size_t i = 0; i < v.array.size(); ++i) {
-                    if (i) out += ", ";
-                    dump(v.array[i], indent + 1);
-                }
-                out += "]";
-                break;
-            }
-            case json::Value::Type::Object: {
-                out += "{\n";
-                size_t i = 0;
-                for (auto& [k, child] : v.object) {
-                    out += pad + "  " + json::Quote(k) + ": ";
-                    dump(child, indent + 1);
-                    out += (++i < v.object.size()) ? ",\n" : "\n";
-                }
-                out += pad + "}";
-                break;
-            }
-        }
-    };
-    dump(root, 0);
-    out += "\n";
-    WriteFileAtomic(FilePath(), out);
+void Settings::Save() const {
+    // Keep keys we do not know about (e.g. iOS-only ones) by editing the parsed tree.
+    json::Value root;
+    std::string text;
+    if (ReadFileStrict(FilePath(), text)) StripUtf8Bom(text);
+    if (text.empty() || !json::Parse(text, root) || root.type != json::Value::Type::Object) root = json::Obj();
+    Put(root);
+
+    WriteFileAtomic(FilePath(), json::Pretty(root));
+}
+
+// ---------------------------------------------------------------- shared settings
+
+namespace {
+std::mutex shareMutex;
+
+fs::path LogPath() { return Settings::Directory() / L"settings-log.json"; }
+
+prefs::Values ValuesOf(const Settings& s) {
+    json::Value tree = json::Obj();
+    s.Put(tree);
+    return prefs::ByKey(tree, "pc");
+}
+
+// When settings.json was written, ms since 1970: what is different in it was changed then.
+double Written() {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(Settings::FilePath().c_str(), GetFileExInfoStandard, &data)) return 1;
+    const ULARGE_INTEGER t{{data.ftLastWriteTime.dwLowDateTime, data.ftLastWriteTime.dwHighDateTime}};
+    return std::max(1.0, std::floor(double(t.QuadPart) / 10000.0 - 11644473600000.0));
+}
+
+void WriteLog(const prefs::Log& log) { WriteFileAtomic(LogPath(), json::Dump(log.ToJson())); }
+
+// Requires shareMutex.
+prefs::Log Noted() {
+    prefs::Log log;
+    json::Value v;
+    std::string text;
+    std::error_code ec;
+    if (fs::exists(LogPath(), ec) && ReadFileStrict(LogPath(), text) && json::Parse(text, v)) log = prefs::Log::FromJson(v);
+    // Half-written settings say nothing.
+    if (const auto now = Settings::TryLoad(); now && log.Note(ValuesOf(*now), ValuesOf(Settings()), Written())) WriteLog(log);
+    return log;
+}
+}  // namespace
+
+json::Value SharedSettings() {
+    std::lock_guard lock(shareMutex);
+    return Noted().Shared();
+}
+
+bool MergeSettings(const json::Value& remote) {
+    if (remote.object.empty()) return false;
+    std::lock_guard lock(shareMutex);
+    prefs::Log log = Noted();
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    const ULARGE_INTEGER t{{ft.dwLowDateTime, ft.dwHighDateTime}};
+    if (!log.Merge(remote, double(t.QuadPart) / 10000.0 - 11644473600000.0)) return false;
+    WriteLog(log);   // first: these are not changes of this computer
+    const auto now = Settings::TryLoad();
+    if (!now) return true;
+    const prefs::Values due = log.Due(ValuesOf(*now));
+    if (due.empty()) return true;
+    json::Value tree = json::Obj();
+    now->Put(tree);
+    for (const auto& [key, value] : due) prefs::Set(tree, prefs::Path(key, "pc"), value);
+    const Settings next = Settings::FromJson(tree);
+    next.Save();
+    log.Written(due, ValuesOf(next));
+    WriteLog(log);
+    return true;
 }
 
 // ---------------------------------------------------------------- Rime patches

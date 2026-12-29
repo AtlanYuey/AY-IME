@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 
+#include "Json.h"
+
 namespace ayime {
 
 struct Settings {
@@ -36,6 +38,7 @@ struct Settings {
     bool syncClipboard = true;
     bool syncDictionary = true;
     bool syncAi = true;                          // AI services and preferences
+    bool syncSettings = true;                    // these settings themselves; also through the cloud
     // windows
     std::string candidateLayout = "horizontal";  // horizontal | vertical
     int cornerRadius = 14;
@@ -55,7 +58,16 @@ struct Settings {
     static Settings Load();
     void Save() const;
     Settings Sanitized() const;
+    static Settings FromJson(const json::Value& root);
+    void Put(json::Value& root) const;            // keeps what else is there, e.g. settings of the iOS edition
 };
+
+// The settings as the other devices get them: every one with the time of its last change, kept in
+// settings-log.json (SettingsLog.h). What was changed in settings.json since then is noted first.
+json::Value SharedSettings();
+// From another device; returns whether something was new. Writes settings.json when it concerns
+// this computer, and then all of it goes on like after a change in the settings window.
+bool MergeSettings(const json::Value& remote);
 
 // Renders the Rime patch files for `s`. Must match ios/Shared/RimeConfigWriter.swift
 // for the shared parts.

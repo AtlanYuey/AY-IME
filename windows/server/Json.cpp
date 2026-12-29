@@ -1,5 +1,7 @@
 #include "Json.h"
 
+#include <functional>
+
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -282,6 +284,54 @@ std::string Dump(const Value& v) {
         }
     }
     return "null";
+}
+
+std::string Pretty(const Value& root) {
+    std::string out;
+    std::function<void(const Value&, int)> dump = [&](const Value& v, int indent) {
+        std::string pad(indent * 2, ' ');
+        switch (v.type) {
+            case Value::Type::Null: out += "null"; break;
+            case Value::Type::Boolean: out += v.boolean ? "true" : "false"; break;
+            case Value::Type::Number: {
+                char buf[32];
+                if (!std::isfinite(v.number)) {
+                    out += "0";
+                } else if (std::fabs(v.number) < 9007199254740992.0 &&
+                           v.number == static_cast<double>(static_cast<long long>(v.number))) {
+                    snprintf(buf, sizeof buf, "%lld", static_cast<long long>(v.number));
+                    out += buf;
+                } else {
+                    snprintf(buf, sizeof buf, "%.10g", v.number);
+                    out += buf;
+                }
+                break;
+            }
+            case Value::Type::String: out += Quote(v.string); break;
+            case Value::Type::Array: {
+                out += "[";
+                for (size_t i = 0; i < v.array.size(); ++i) {
+                    if (i) out += ", ";
+                    dump(v.array[i], indent + 1);
+                }
+                out += "]";
+                break;
+            }
+            case Value::Type::Object: {
+                out += "{\n";
+                size_t i = 0;
+                for (auto& [k, child] : v.object) {
+                    out += pad + "  " + Quote(k) + ": ";
+                    dump(child, indent + 1);
+                    out += (++i < v.object.size()) ? ",\n" : "\n";
+                }
+                out += pad + "}";
+                break;
+            }
+        }
+    };
+    dump(root, 0);
+    return out + "\n";
 }
 
 }  // namespace ayime::json

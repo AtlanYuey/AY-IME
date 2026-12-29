@@ -1,10 +1,11 @@
 "use strict";
-// 「网盘同步」: the personal dictionary in the user's own cloud storage. The engine keeps the
-// account and does all the talking.
+// 「网盘同步」: the personal dictionary and the configuration in the user's own cloud storages. The
+// engine keeps the accounts and does all the talking.
 
 let cloudState = null;       // null: engine not reachable
 let cloudPoll = 0;
 let cloudSeq = 0;
+let cloudOpen = "";          // the storage whose details are shown
 const cloudWaiting = new Map();
 const cloudForm = { open: false, kind: "", asking: false, busy: false, signing: false };
 
@@ -33,7 +34,7 @@ const cloudProblems = {
   engine: "输入法引擎正忙，稍后会再试",
   disk: "这台电脑的磁盘写不进去",
   listen: "无法在本机接收登录结果",
-  password: "同步密码不对，网盘里的词库是用另一个密码加密的",
+  password: "同步密码不对，网盘里的内容是用另一个密码加密的",
   "password-typo": "同步密码抄错了，请再核对一遍",
   "no-client": "请在 iPhone 上登录 Google Drive",
 };
@@ -60,7 +61,7 @@ async function refreshCloud() {
   cloudState = answer.ok ? answer : null;
   renderCloud();
   clearTimeout(cloudPoll);
-  const quick = cloudForm.signing || (cloudState && cloudState.busy);
+  const quick = cloudForm.signing || (cloudState && cloudState.accounts.some((a) => a.busy));
   if (host && (cloudForm.open || syncPageVisible())) cloudPoll = setTimeout(refreshCloud, quick ? 1000 : 4000);
 }
 
@@ -83,57 +84,98 @@ function cloudRow(title, detail, ...rest) {
   return row;
 }
 
+// One storage: the row, and what belongs to it when it is open.
+function cloudPlace(a) {
+  const where = { webdav: `${hostOf(a.url)} · ${a.user}`, gdrive: a.email, folder: a.folder, icloud: "" }[a.kind];
+  let detail = a.busy ? "正在同步…" : a.lastSync ? `${ago(a.lastSync)}同步过 · ${a.words.toLocaleString("zh-CN")} 个词` : "还没有同步过";
+  if (!a.on) detail = "已在这台电脑上关闭";
+  else if (a.error) detail = cloudProblem(a.error);
+  const toggle = document.createElement("label");
+  toggle.className = "switch";
+  toggle.innerHTML = '<input type="checkbox"><span class="track"></span>';
+  toggle.firstChild.checked = a.on;
+  toggle.firstChild.setAttribute("aria-label", "在这台电脑上同步");
+  toggle.firstChild.addEventListener("change", async (e) => { await cloudCall("on", { id: a.id, on: e.target.checked }); refreshCloud(); });
+  const chevron = document.createElement("span");
+  chevron.className = "chevron";
+  chevron.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6.2 4 4 4-4"/></svg>';
+  const main = cloudRow(cloudKinds[a.kind].name, [where, detail].filter(Boolean).join(" · "), toggle, chevron);
+  main.prepend(cloudGlyph(a.kind));
+  const isOpen = cloudOpen === a.id;
+  main.classList.add("link", "cloud-place");
+  main.classList.toggle("open", isOpen);
+  main.classList.toggle("problem", a.on && !!a.error);
+  main.tabIndex = 0;
+  main.setAttribute("role", "button");
+  main.setAttribute("aria-expanded", String(isOpen));
+  const flip = (e) => {
+    if (e.target.closest(".switch") || (e.type === "keydown" && e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    cloudOpen = isOpen ? "" : a.id;
+    renderCloud();
+  };
+  main.addEventListener("click", flip);
+  main.addEventListener("keydown", flip);
+  const rows = [main];
+  if (a.strangers) rows.push(cloudRow("有设备用的是另一个同步密码", "读不到它的内容。请在那台设备上输入这个网盘的同步密码。"));
+  if (!isOpen) return rows;
+
+  const others = a.devices.map((d) => `${d.name || "未命名"}（${ago(d.time)}）`).join("、");
+  rows.push(cloudRow("其他设备", others || "还没有其他设备连上这个网盘"));
+
+  const code = document.createElement("span");
+  code.className = "cloud-code";
+  code.textContent = a.password;
+  rows.push(cloudRow("同步密码", "组里的设备会自动拿到。组外的设备连接同一个网盘时，要输入它。",
+    code, smallButton("复制", () => { send({ cmd: "copy", text: a.password }); toast("已复制同步密码"); })));
+
+  const off = smallButton("断开", () => {
+    if (!off.classList.contains("confirm")) {
+      off.classList.add("confirm");
+      off.textContent = "确定断开";
+      off.dataset.armed = "1";
+      setTimeout(() => { delete off.dataset.armed; renderCloud(); }, 4000);
+      return;
+    }
+    delete off.dataset.armed;
+    cloudCall("disconnect", { id: a.id }).then(refreshCloud);
+  }, "button destructive");
+  const change = { webdav: "修改…", gdrive: "重新登录…" }[a.kind];
+  const tools = cloudRow("", a.kind === "folder" ? "断开只影响这台电脑，网盘里的文件会留着。"
+    : "断开后，组里的其他设备也会断开它，网盘里的文件会留着。只想在这台电脑上停用，请关闭上面的开关。",
+    smallButton("立即同步", async () => { await cloudCall("now"); refreshCloud(); }),
+    ...(change ? [smallButton(change, () => openCloud(a))] : []), off);
+  tools.querySelector(".title").textContent = "这个网盘";
+  rows.push(tools);
+  rows.slice(1).forEach((row) => row.classList.add("cloud-more"));
+  return rows;
+}
+
 function renderCloud() {
   const st = cloudState;
-  const rows = [];
-  if (!st || !st.kind) {
-    const button = smallButton("设置…", openCloud, "button primary");
-    button.disabled = !st;
-    rows.push(cloudRow("用网盘同步个人词库", "设备不在同一个网络里、不同时开机也能同步。先加密再上传，网盘那边看不到内容。", button));
-  } else {
-    const where = { webdav: `${hostOf(st.url)} · ${st.user}`, gdrive: st.email, folder: st.folder, icloud: "" }[st.kind];
-    let detail = st.busy ? "正在同步…" : st.lastSync ? `${ago(st.lastSync)}同步过` : "还没有同步过";
-    if (!st.on) detail = "已在这台电脑上关闭";
-    else if (st.error) detail = cloudProblem(st.error);
-    const toggle = document.createElement("label");
-    toggle.className = "switch";
-    toggle.innerHTML = '<input type="checkbox"><span class="track"></span>';
-    toggle.firstChild.checked = st.on;
-    toggle.firstChild.setAttribute("aria-label", "在这台电脑上同步");
-    toggle.firstChild.addEventListener("change", async (e) => { await cloudCall("on", { on: e.target.checked }); refreshCloud(); });
-    const main = cloudRow(cloudKinds[st.kind].name, [where, detail].filter(Boolean).join(" · "), toggle);
-    main.prepend(cloudGlyph(st.kind));
-    main.classList.toggle("problem", st.on && !!st.error);
-    rows.push(main);
-
-    if (st.strangers) rows.push(cloudRow("有设备用的是另一个同步密码", "读不到它的词。请在那台设备上输入下面这个同步密码。"));
-    const others = st.devices.map((d) => `${d.name || "未命名"}（${ago(d.time)}）`).join("、");
-    rows.push(cloudRow("其他设备", others || "还没有其他设备连上这个网盘"));
-
-    const code = document.createElement("span");
-    code.className = "cloud-code";
-    code.textContent = st.password;
-    rows.push(cloudRow("同步密码", "配对过的设备会自动拿到。没有配对的设备设置同一个网盘时，要输入它。",
-      code, smallButton("复制", () => { send({ cmd: "copy", text: st.password }); toast("已复制同步密码"); })));
-
-    const off = smallButton("断开", () => {
-      if (!off.classList.contains("confirm")) {
-        off.classList.add("confirm");
-        off.textContent = "确定断开";
-        off.dataset.armed = "1";
-        setTimeout(() => { delete off.dataset.armed; renderCloud(); }, 4000);
-        return;
-      }
-      delete off.dataset.armed;
-      cloudCall("disconnect").then(refreshCloud);
-    }, "button destructive");
-    const tools = cloudRow("", st.kind === "folder" ? "断开只影响这台电脑，网盘里的文件会留着。" : "断开会同时作用于配对过的设备，网盘里的文件会留着。",
-      smallButton("立即同步", async () => { await cloudCall("now"); refreshCloud(); }), smallButton("更换…", openCloud), off);
-    tools.querySelector(".title").remove();
-    rows.push(tools);
-  }
+  const accounts = (st && st.accounts) || [];
+  $("#page-sync").classList.toggle("cloud-on", accounts.length > 0);
+  const add = cloudRow(accounts.length ? "再连一个网盘…" : "添加网盘…",
+    "iCloud、Google Drive、WebDAV，或者 OneDrive 等网盘的文件夹。先加密再上传，网盘那边看不到内容。");
+  const glyph = document.createElement("span");
+  glyph.className = "device-glyph add";
+  glyph.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+  add.prepend(glyph);
+  add.id = "cloud-add";
+  add.classList.add("link");
+  add.classList.toggle("disabled", !st);
+  $(".title", add).classList.add("accent");
+  add.tabIndex = 0;
+  add.setAttribute("role", "button");
+  add.addEventListener("click", () => openCloud());
+  add.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCloud(); } });
   const card = $("#cloud-card");
-  if (!card.querySelector("[data-armed]")) card.replaceChildren(...rows);
+  if (!card.querySelector("[data-armed]")) {
+    const parts = () => $$("[tabindex], button, input", card);
+    const focused = parts().indexOf(document.activeElement);
+    card.replaceChildren(...accounts.flatMap(cloudPlace), add);
+    if (focused >= 0 && parts()[focused]) parts()[focused].focus({ preventScroll: true });
+  }
   if (cloudForm.open) followSignIn();
 }
 
@@ -148,7 +190,10 @@ function showCloudKind(kind) {
   const st = cloudState || {};
   cloudForm.kind = kind;
   cloudForm.asking = false;
-  $$("#cloud-kinds button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.kind === kind)));
+  $$("#cloud-kinds button").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+    b.hidden = b.dataset.kind === "icloud" && (st.accounts || []).some((a) => a.kind === "icloud");   // there is only one
+  });
   $$("#cloud-sheet [data-for]").forEach((e) => { e.hidden = !e.dataset.for.split(" ").includes(kind); });
   $("#cloud-again").hidden = true;
   const google = kind === "gdrive" && !st.canGoogle;
@@ -160,16 +205,16 @@ function showCloudKind(kind) {
   cloudNote("");
 }
 
-function openCloud() {
-  const st = cloudState || {};
+// `a`: an account to change; otherwise another one.
+function openCloud(a = {}) {
   Object.assign(cloudForm, { open: true, busy: false, signing: false });
-  $("#cloud-url").value = st.kind === "webdav" ? st.url : "";
-  $("#cloud-user").value = st.kind === "webdav" ? st.user : "";
+  $("#cloud-url").value = a.url || "";
+  $("#cloud-user").value = a.user || "";
   $("#cloud-pass").value = "";
-  $("#cloud-pass").placeholder = st.kind === "webdav" ? "留空表示不改" : "";
-  $("#cloud-folder").value = st.kind === "folder" ? st.folder : "";
+  $("#cloud-pass").placeholder = a.kind === "webdav" ? "留空表示不改" : "";
+  $("#cloud-folder").value = "";
   $("#cloud-password").value = "";
-  showCloudKind(st.kind || "webdav");
+  showCloudKind(a.kind || "webdav");
   $("#cloud-sheet").classList.add("open");
   refreshCloud();
 }
@@ -238,14 +283,14 @@ function followSignIn() {
   cloudBusy(false);
   if (st.signInError) cloudNote(cloudProblem(st.signInError), "bad");
   else if (st.pending === "gdrive") askCloudPassword();
-  else if (st.kind === "gdrive") cloudDone();
+  else if (st.accounts.some((a) => a.kind === "gdrive")) cloudDone();
 }
 
 async function startCloudAgain(e) {
   const button = e.target;
   if (!button.classList.contains("confirm")) {
     button.classList.add("confirm");
-    button.textContent = "确定清空网盘里的词库";
+    button.textContent = "确定清空网盘里的内容";
     setTimeout(() => { button.classList.remove("confirm"); button.textContent = "忘记密码，重新开始"; }, 4000);
     return;
   }

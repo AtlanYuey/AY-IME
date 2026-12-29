@@ -35,6 +35,10 @@ AY_SENSE_API void ay_sense_read(ay_sense *sense, const char *before);
 /// constant that is the same for all words of the call. Returns how many were scored, 0 on failure.
 AY_SENSE_API int ay_sense_score(ay_sense *sense, const char *before, const char *const *words, int count, float *scores);
 
+/// Words that are likely to come after `before`, the best one first, with tabs between them: Chinese
+/// characters only. Returns how many there are, at most AY_SENSE_WORDS.
+AY_SENSE_API int ay_sense_next(ay_sense *sense, const char *before, char *out, int size);
+
 /// The size of an answer.
 #define AY_SENSE_ANSWER 256
 

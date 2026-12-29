@@ -26,6 +26,8 @@ check("nothing after an unknown word", words.continuations(of: "囧囧囧").isEm
 check("nothing after nothing", words.after("").isEmpty)
 check("first and last line", !words.continuations(of: "一").isEmpty && !words.continuations(of: "龙").isEmpty)
 
+let merged = NextWords.merge(model: ["小", "累", "困"], table: ["困", "点", "小"])
+check("model and table", merged == ["小", "困", "累", "点"], "\(merged)")
 var history = WordHistory()
 history.learn("开会", after: "明天", now: 1)
 check("once is no habit", history.words(after: "明天").isEmpty && history.words(after: "明天", rest: true) == ["开会"])

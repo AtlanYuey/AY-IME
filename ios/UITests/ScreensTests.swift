@@ -443,6 +443,34 @@ final class ScreensTests: XCTestCase {
         }
     }
 
+    /// The small model reads the whole text: without it the last word of the first two is 与 and 他.
+    func testSense() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        pause(3)
+        var whole = ""
+        for (words, last, right) in [(["women", "zai", "haibian", "diaole", "henduo"], "yu", "我们在海边钓了很多鱼"),
+                                     (["wo", "jiejie", "zuotian", "huilai", "le"], "ta", "我姐姐昨天回来了，她")] {
+            for word in words {
+                letters(word, in: app)
+                press("空格", in: app)
+            }
+            if right.contains("，") { press("，", in: app) }
+            pause(1)
+            save("sense-\(last)-next")   // what may come next, by the whole text
+            letters(last, in: app)
+            pause(1)
+            save("sense-\(last)")
+            press("空格", in: app)
+            whole += right
+            print("VALUE: understood: [\(text.value as? String ?? "")]")
+            expect(text, whole, "the last word by the whole text")
+            press("。", in: app)
+            whole = text.value as? String ?? ""
+        }
+    }
+
     /// The number page, paired symbols, both bottom rows, in dark and light.
     func testOwnSymbols() throws {
         continueAfterFailure = true

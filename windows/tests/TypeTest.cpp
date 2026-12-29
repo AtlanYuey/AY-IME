@@ -133,6 +133,19 @@ std::wstring ClipboardText() {
     return text;
 }
 
+void CopyText(const std::wstring& text) {
+    for (int i = 0; i < 10 && !OpenClipboard(nullptr); ++i) Sleep(100);
+    EmptyClipboard();
+    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t))) {
+        if (void* p = GlobalLock(memory)) {
+            memcpy(p, text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(memory);
+            SetClipboardData(CF_UNICODETEXT, memory);
+        }
+    }
+    CloseClipboard();
+}
+
 HWND FindNotepad() {
     for (int i = 0; i < 100; ++i) {
         if (HWND w = FindWindowW(L"Notepad", nullptr)) return w;
@@ -973,6 +986,23 @@ int wmain(int argc, wchar_t** argv) {
     // 。 and 好 deleted after the composition was emptied.
     if (text.size() < 5 || text.compare(text.size() - 5, 5, L"今天天气很") != 0) {
         std::printf("FAILED: a held Backspace did not go on to delete committed text\n");
+        ok = false;
+    }
+    // Text that did not come from us: the model reads it in the document. 与 without it.
+    CopyText(L"我们在海边钓了很多");
+    Chord(VK_CONTROL, 'A');
+    Chord(VK_CONTROL, 'V');
+    Sleep(500);
+    Type("yu");
+    Shot(L"typing-behind-pasted-text");
+    Tap(VK_SPACE);
+    Chord(VK_CONTROL, 'A');
+    Chord(VK_CONTROL, 'C');
+    Sleep(500);
+    const std::wstring read = ClipboardText();
+    std::printf("behind pasted text: [%s]\n", Utf8(read).c_str());
+    if (read.find(L"很多鱼") == std::wstring::npos) {
+        std::printf("FAILED: the text in the document was not understood\n");
         ok = false;
     }
     if (ok) std::printf("OK: typed in Notepad\n");

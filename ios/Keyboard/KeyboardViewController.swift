@@ -262,6 +262,7 @@ final class KeyboardViewController: UIInputViewController {
             refreshSnapshot()
         }
         saveHistory()
+        if hasAccess { KeyboardSense.shared.report() }
         root?.setExpanded(false, animated: false)
         root?.setClipboardOpen(false, animated: false)
         root?.setEditing(false, animated: false)
@@ -1269,16 +1270,32 @@ final class KeyboardViewController: UIInputViewController {
         run = String((end.count == text.count ? run + end : end).suffix(WordHistory.maxLength))
         lastWord = WordHistory.isWord(text) ? text : ""
         guard !run.isEmpty else { return }
-        // The table is in simplified characters.
+        // The table is in simplified characters, and so is the model.
         let offered = settings.input.traditional ? [] : Prediction.words?.after(run) ?? []
+        nextWords = suggestions(offered, after: text)
+        guard settings.input.sense, !settings.input.traditional else { return }
+        // The model has read more than the last word. It answers a moment later, long before anybody
+        // has looked at the bar.
+        let known = hasDraft ? translator.draft : preceding.text
+        let shown = nextWords
+        KeyboardSense.shared.next(after: known.hasSuffix(text) ? known : known + text) { [weak self] words in
+            guard let self, !self.isComposing, self.nextWords == shown, self.lastWord == text else { return }
+            self.nextWords = self.suggestions(NextWords.merge(model: words, table: offered), after: text)
+            self.showCandidates()
+        }
+    }
+
+    /// What the user typed here before, then the likely words, and faces for a mood.
+    private func suggestions(_ offered: [String], after text: String) -> [String] {
         var words = history.words(after: lastWord)
         for word in offered + history.words(after: lastWord, rest: true) where !words.contains(word) {
             words.append(word)
         }
-        nextWords = Array(words.prefix(16))
+        words = Array(words.prefix(16))
         if settings.input.faces, let faces = Prediction.faces?.after(text), !faces.isEmpty {
-            nextWords.insert(contentsOf: faces, at: min(2, nextWords.count))
+            words.insert(contentsOf: faces, at: min(2, words.count))
         }
+        return words
     }
 
     // MARK: Spanish

@@ -43,6 +43,8 @@ final class KeyboardSense: @unchecked Sendable {
         return sysctlbyname("hw.optional.arm.FEAT_DotProd", &has, &size, nil, 0) == 0 && has != 0
     }()
 
+    private static let log = Logger(subsystem: "com.atlanyuey.ayime", category: "model")
+
     /// Loads the model in the background, unless it is there or was given back a moment ago.
     func open() {
         let start = lock.withLock {
@@ -53,6 +55,7 @@ final class KeyboardSense: @unchecked Sendable {
         guard start else { return }
         queue.async { [self] in
             var opened: OpaquePointer?
+            let began = ProcessInfo.processInfo.systemUptime
             if let url = Self.url, Self.isFast, os_proc_available_memory() == 0 || os_proc_available_memory() > Self.room {
                 opened = ay_sense_open(url.path, 2)
                 ay_sense_read(opened, "今天")   // gets it from the disk
@@ -65,6 +68,10 @@ final class KeyboardSense: @unchecked Sendable {
                 opening = false
                 if opened == nil { closedAt = ProcessInfo.processInfo.systemUptime }
             }
+            Self.log.notice("""
+                model \(opened == nil ? "not opened" : "opened", privacy: .public) after \
+                \(Int((ProcessInfo.processInfo.systemUptime - began) * 1000)) ms, \(os_proc_available_memory() >> 20) MB left
+                """)
         }
     }
 
@@ -86,6 +93,21 @@ final class KeyboardSense: @unchecked Sendable {
         queue.async { [self] in lock.withLock { ay_sense_read(model, text) } }
     }
 
+    /// What is likely to come after `text`, the best word first; nothing while there is no model.
+    func next(after text: String, _ done: @escaping @MainActor @Sendable ([String]) -> Void) {
+        queue.async { [self] in
+            let words = lock.withLock { () -> [String] in
+                guard model != nil else { return [] }
+                var out = [CChar](repeating: 0, count: 512)
+                guard ay_sense_next(model, text, &out, Int32(out.count)) > 0 else { return [] }
+                let bytes = out.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                return String(decoding: bytes, as: UTF8.self).split(separator: "\t").map(String.init)
+            }
+            guard !words.isEmpty else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(words) } }
+        }
+    }
+
     /// Answers the engine: the property "ay_ask" went by.
     func answer(_ ask: UnsafePointer<CChar>) {
         lock.withLock {
@@ -96,6 +118,11 @@ final class KeyboardSense: @unchecked Sendable {
         }
     }
 
-    /// Milliseconds that an answer took lately, 0 before the first one.
-    var time: Double { lock.withLock { Double(ay_sense_time(model)) } }
+    /// Tells the app how long an answer took lately, for its settings page.
+    func report() {
+        let time = lock.withLock { Double(ay_sense_time(model)) }
+        guard time > 0 else { return }
+        UserDefaults(suiteName: AppGroup.identifier)?.set(time, forKey: AppGroup.senseTimeKey)
+        Self.log.notice("an answer takes \(time, format: .fixed(precision: 1)) ms, \(os_proc_available_memory() >> 20) MB left")
+    }
 }

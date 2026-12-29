@@ -34,7 +34,7 @@ struct InputSettingsView: View {
                 Toggle("拼音纠错", isOn: $model.settings.input.fixTypos)
                 Toggle("推荐表情和颜表情", isOn: $model.settings.input.faces)
             } footer: {
-                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。\n联想会记住你常连着输入的词，只保存在这台手机上，关闭时一并删除。\n成对输入时，按一下「《」就出现「《》」，光标停在中间；再按「》」会跳到后面。\n理解前文：先读完光标前的整段话再挑字，例如「我们在海边钓了很多」后面打 yu 会先给「鱼」。由手机里的小模型完成，不联网，适用于 iPhone 11 及更新的机型。\n拼音纠错：按到了旁边的键，或者漏了、多了、打反了字母，也能认出来，例如 nijao → 你好。\n打「哈哈」「无语」这类词时，候选里会带上 😂 和 (≧▽≦)。")
+                Text("关闭空格选词后，空格会直接上屏输入的拼音字母。繁体输出也可在键盘工具栏随时切换。\n联想会记住你常连着输入的词，只保存在这台手机上，关闭时一并删除。\n成对输入时，按一下「《」就出现「《》」，光标停在中间；再按「》」会跳到后面。\n理解前文：先读完光标前的整段话再挑字，例如「我们在海边钓了很多」后面打 yu 会先给「鱼」。由手机里的小模型完成，不联网，适用于 iPhone 11 及更新的机型。\(senseTime)\n拼音纠错：按到了旁边的键，或者漏了、多了、打反了字母，也能认出来，例如 nijao → 你好。\n打「哈哈」「无语」这类词时，候选里会带上 😂 和 (≧▽≦)。")
             }
 
             Section {
@@ -55,6 +55,12 @@ struct InputSettingsView: View {
         }
         .navigationTitle("输入")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// How long the model needs on this phone, once it has been used.
+    private var senseTime: String {
+        let time = UserDefaults(suiteName: AppGroup.identifier)?.double(forKey: AppGroup.senseTimeKey) ?? 0
+        return time > 0 ? "这台手机上每次约需 \(max(1, Int(time.rounded()))) 毫秒。" : ""
     }
 
     private func fuzzy(_ title: String, _ key: WritableKeyPath<AYSettings.Fuzzy, Bool>) -> some View {

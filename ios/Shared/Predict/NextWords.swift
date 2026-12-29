@@ -26,6 +26,22 @@ struct NextWords: Sendable {
         return found
     }
 
+    /// The words of the small model, which has read the whole text, and those of the table in one list.
+    /// A word that both have goes ahead; the model counts more (measured with tools/sense).
+    static func merge(model: [String], table: [String]) -> [String] {
+        var worth: [String: Double] = [:]
+        var order: [String] = []
+        for (list, weight) in [(model, 1.0), (table, 0.7)] {
+            for (place, word) in list.enumerated() {
+                if worth[word] == nil { order.append(word) }
+                worth[word, default: 0] += weight / Double(3 + place)
+            }
+        }
+        return order.enumerated()
+            .sorted { (worth[$0.element]!, $1.offset) > (worth[$1.element]!, $0.offset) }
+            .map(\.element)
+    }
+
     func continuations(of word: String) -> [String] {
         let key = Array(word.utf8)
         guard !key.isEmpty else { return [] }

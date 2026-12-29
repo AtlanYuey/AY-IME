@@ -8,6 +8,8 @@ enum AppGroup {
     static let identifier = "group.com.atlanyuey.ayime"
     /// Shared defaults key the keyboard sets when it runs with Full Access.
     static let keyboardSeenKey = "keyboardLastSeen"
+    /// … and how long the small model took to answer, in milliseconds.
+    static let senseTimeKey = "senseTime"
 
     static let containerURL: URL? = FileManager.default
         .containerURL(forSecurityApplicationGroupIdentifier: identifier)

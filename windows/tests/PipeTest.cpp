@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -53,7 +54,7 @@ public:
     }
 
     bool Send(proto::Command command, uint32_t arg0, uint32_t arg1, proto::Response& response,
-              const RECT* rect = nullptr) {
+              const RECT* rect = nullptr, const std::wstring& text = {}) {
         proto::Request req;
         req.command = command;
         req.session = session_;
@@ -67,7 +68,10 @@ public:
         }
         std::vector<uint8_t> buffer(proto::kMaxMessage);
         DWORD read = 0;
-        if (!TransactNamedPipe(pipe_, &req, sizeof(req), buffer.data(), DWORD(buffer.size()), &read, nullptr)) {
+        std::vector<uint8_t> message(sizeof(req) + text.size() * sizeof(wchar_t));
+        std::memcpy(message.data(), &req, sizeof(req));
+        if (!text.empty()) std::memcpy(message.data() + sizeof(req), text.data(), text.size() * sizeof(wchar_t));
+        if (!TransactNamedPipe(pipe_, message.data(), DWORD(message.size()), buffer.data(), DWORD(buffer.size()), &read, nullptr)) {
             std::printf("FAILED: pipe transaction (error %lu)\n", GetLastError());
             return false;
         }
@@ -248,6 +252,21 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("FAILED: expected 你好\n");
         return 1;
     }
+
+    // The small model has read the text in front: without it all of these begin with 与 or 他.
+    const struct { const wchar_t* front; const char* keys; const wchar_t* word; } sensed[] = {
+        {L"我们在海边钓了很多", "yu", L"鱼"}, {L"外面下了一整天的", "yu", L"雨"}, {L"那只猫饿了，", "ta", L"它"}};
+    int understood = 0;
+    for (const auto& one : sensed) {
+        const RECT told{1, 0, 0, 0};
+        bool first = true;
+        for (const char* key = one.keys; *key; ++key, first = false)
+            if (!pipe.Send(proto::Command::ProcessKey, uint32_t(*key), 0, r, first ? &told : nullptr, first ? one.front : L"")) return 1;
+        if (!pipe.Send(proto::Command::ProcessKey, proto::key::Space, 0, r)) return 1;
+        std::printf("%s + %s: %s\n", Utf8(one.front).c_str(), one.keys, Utf8(r.commit).c_str());
+        understood += r.commit == one.word;
+    }
+    std::printf(understood == 3 ? "ok     the text in front is understood\n" : "FAILED: the text in front is not understood\n");
     std::printf("OK: typed 你好\n");
 
     // Capitals. Windows reports Caps Lock as it is after the key.

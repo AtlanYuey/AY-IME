@@ -17,6 +17,7 @@ constexpr int kContext = 256;    // tokens, text in front and all words together
 constexpr int kBatch = 64;
 constexpr size_t kFar = 72;      // characters in front that are read
 constexpr size_t kNear = 40;     // at least so many when the text is cut at the end of a sentence
+constexpr float kGoesOn = -0.5f; // a word goes on when the next token is as likely as this (logarithm)
 constexpr float kPatience = 60;  // milliseconds that an answer may take on average
 constexpr int kPause = 300;      // questions that are left out when it took longer
 
@@ -36,6 +37,18 @@ std::string Tail(const std::string &text) {
             if (mark == end) return text.substr(at[i + 1]);
     }
     return text.substr(at[at.size() - kFar]);
+}
+
+/// Whole characters from the main block of Chinese ones, nothing else.
+bool Chinese(const std::string &text) {
+    if (text.empty() || text.size() % 3) return false;
+    for (size_t i = 0; i < text.size(); i += 3) {
+        const auto a = static_cast<unsigned char>(text[i]), b = static_cast<unsigned char>(text[i + 1]),
+                   c = static_cast<unsigned char>(text[i + 2]);
+        const int code = (a & 0x0F) << 12 | (b & 0x3F) << 6 | (c & 0x3F);
+        if ((a & 0xF0) != 0xE0 || (b & 0xC0) != 0x80 || (c & 0xC0) != 0x80 || code < 0x4E00 || code > 0x9FFF) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -67,6 +80,12 @@ struct ay_sense {
                                      static_cast<int>(text.size() + 8), false, false);
         out.resize(start.size() + static_cast<size_t>(std::max(n, 0)));
         return out;
+    }
+
+    std::string Piece(llama_token token) const {
+        char text[64];
+        const int length = llama_token_to_piece(words, token, text, sizeof text, 0, false);
+        return length > 0 ? std::string(text, static_cast<size_t>(length)) : std::string();
     }
 
     void Add(llama_token token, size_t place, int sequence, bool ask) {
@@ -217,6 +236,66 @@ int ay_sense_score(ay_sense *sense, const char *before, const char *const *words
     }
     if (!ok) sense->Forget();
     return ok ? done : 0;
+}
+
+int ay_sense_next(ay_sense *sense, const char *before, char *out, int size) {
+    if (size > 0) *out = 0;
+    if (!sense || size <= 0 || !before || !*before) return 0;
+    std::lock_guard<std::mutex> lock(sense->one);
+    const Tokens text = sense->Split(Tail(before));
+    if (text.empty() || !sense->Read(text)) return 0;
+
+    struct Word { std::string text; Tokens tokens; float score; bool whole; };
+    std::vector<int> order(static_cast<size_t>(sense->size));
+    for (size_t i = 0; i < order.size(); i++) order[i] = static_cast<int>(i);
+    const size_t looked = std::min<size_t>(order.size(), 64);
+    std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(looked), order.end(),
+                      [&](int a, int b) { return sense->next[static_cast<size_t>(a)] > sense->next[static_cast<size_t>(b)]; });
+    std::vector<Word> found;
+    for (size_t i = 0; i < looked && found.size() < AY_SENSE_WORDS; i++) {
+        const std::string piece = sense->Piece(order[i]);
+        if (Chinese(piece)) found.push_back({piece, {order[i]}, sense->next[static_cast<size_t>(order[i])], false});
+    }
+    // A word can have several tokens: it goes on as long as one of them is by far the most likely.
+    llama_memory_t memory = llama_get_memory(sense->context);
+    for (size_t step = 0; step < 3 && !found.empty(); step++) {
+        sense->batch.n_tokens = 0;
+        std::vector<int> rows(found.size(), -1);
+        for (size_t i = 0; i < found.size(); i++) {
+            if (found[i].whole) continue;
+            const int sequence = static_cast<int>(i) + 1;
+            if (step == 0) llama_memory_seq_cp(memory, 0, sequence, -1, -1);
+            rows[i] = sense->batch.n_tokens;
+            sense->Add(found[i].tokens.back(), text.size() + step, sequence, true);
+        }
+        if (!sense->batch.n_tokens) break;
+        if (llama_decode(sense->context, sense->batch)) { sense->Forget(); return 0; }
+        for (size_t i = 0; i < found.size(); i++) {
+            if (rows[i] < 0) continue;
+            const float *row = llama_get_logits_ith(sense->context, rows[i]);
+            const int best = static_cast<int>(std::max_element(row, row + sense->size) - row);
+            const float chance = row[best] - sense->Sum(row);
+            const std::string piece = sense->Piece(best);
+            if (chance < kGoesOn || !Chinese(piece) || found[i].text.size() + piece.size() > 12) {
+                found[i].whole = true;
+                continue;
+            }
+            found[i].text += piece;
+            found[i].tokens.push_back(best);
+            found[i].score += chance;
+        }
+    }
+    for (int i = 1; i <= static_cast<int>(found.size()); i++) llama_memory_seq_rm(memory, i, -1, -1);
+    std::stable_sort(found.begin(), found.end(), [](const Word &a, const Word &b) { return a.score > b.score; });
+    std::string all;
+    int count = 0;
+    for (const Word &word : found) {
+        if (("\t" + all + "\t").find("\t" + word.text + "\t") != std::string::npos) continue;
+        if (all.size() + word.text.size() + 2 > static_cast<size_t>(size)) break;
+        all += (count++ ? "\t" : "") + word.text;
+    }
+    std::memcpy(out, all.c_str(), all.size() + 1);
+    return count;
 }
 
 void ay_sense_answer(ay_sense *sense, const char *before, const char *ask, char out[AY_SENSE_ANSWER]) {

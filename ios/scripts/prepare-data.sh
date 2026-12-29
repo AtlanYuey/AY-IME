@@ -77,6 +77,7 @@ cp "$ROOT/LICENSE" "$IOS_DIR/App/Resources/Legal/LICENSE.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$IOS_DIR/App/Resources/Legal/THIRD_PARTY_NOTICES.md"
 cat "$ROOT/data/ai/NOTICE" "$ROOT/data/ai/LICENSE" "$ROOT/data/ai/icons/LICENSE.txt" \
   > "$IOS_DIR/App/Resources/Legal/AI-Catalog-LICENSE.txt"
+cp "$ROOT/data/sense/LICENSE.txt" "$IOS_DIR/App/Resources/Legal/Sense-LICENSE.txt"
 
 echo "==> small language model"
 rm -rf "$IOS_DIR/Keyboard/Sense"

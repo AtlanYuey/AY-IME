@@ -90,5 +90,6 @@ ls -la "$STAGE/fonts"
 echo "==> legal"
 cp "$ROOT/LICENSE" "$STAGE/legal/LICENSE.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/legal/THIRD_PARTY_NOTICES.md"
+cp "$ROOT/data/sense/LICENSE.txt" "$STAGE/legal/Sense-LICENSE.txt"
 
 du -sh "$DATA" "$STAGE/fonts"

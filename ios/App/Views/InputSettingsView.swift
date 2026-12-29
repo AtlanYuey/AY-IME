@@ -234,6 +234,7 @@ struct AboutView: View {
                 NavigationLink("开源许可") { LegalTextView(title: "开源许可", resource: "THIRD_PARTY_NOTICES") }
                 NavigationLink("字体许可证") { LegalTextView(title: "SIL OFL 1.1", resource: "AtlanYueySans-OFL") }
                 NavigationLink("AI 服务目录许可证") { LegalTextView(title: "Apache 2.0", resource: "AI-Catalog-LICENSE") }
+                NavigationLink("小模型许可证") { LegalTextView(title: "Apache 2.0、MIT", resource: "Sense-LICENSE") }
                 NavigationLink("MIT 许可证") { LegalTextView(title: "MIT 许可证", resource: "LICENSE") }
                 Link(destination: URL(string: "https://github.com/AtlanYuey/AY-IME")!) {
                     LabeledContent("源代码", value: "GitHub")

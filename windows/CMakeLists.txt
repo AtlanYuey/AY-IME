@@ -121,6 +121,8 @@ if(AYIME_BUILD_SERVER)
   # Types into Notepad through TSF with real key events and takes screenshots (CI).
   add_executable(AYIMETypeTest tests/TypeTest.cpp)
   target_link_libraries(AYIMETypeTest PRIVATE ole32 uuid user32 gdi32 shell32 advapi32 ws2_32 dbghelp)
+  # How long the small model takes on this computer (CI).
+  add_executable(AYIMESenseTest tests/SenseTest.cpp)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
   add_executable(AYIMELatinTest tests/LatinTest.cpp server/Latin.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)

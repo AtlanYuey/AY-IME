@@ -199,7 +199,8 @@ jobs:
           Copy-Item stage/AYIME.x86.dll, stage/AYIME.x64.dll, stage/AYIME.arm64x.dll tests/
           Copy-Item build/x64/Release/AYIMELoadTest.x64.exe, build/x86/Release/AYIMELoadTest.x86.exe, `
                     build/arm64/Release/AYIMELoadTest.arm64.exe, build/x64/Release/AYIMEPipeTest.exe, `
-                    build/x64/Release/AYIMETypeTest.exe, windows/tests/reach.ps1 tests/
+                    build/x64/Release/AYIMETypeTest.exe, build/x64/Release/AYIMESenseTest.exe, `
+                    windows/tests/reach.ps1 tests/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -313,6 +314,8 @@ jobs:
           & tests/AYIMEPipeTest.exe 600 (Join-Path $PWD candidate.bmp)
           $code = $LASTEXITCODE
           if ($code) { Write-Host "::error::typing test failed ($code)" }
+          & tests/AYIMESenseTest.exe $app
+          if ($LASTEXITCODE) { Write-Host '::error::the small model cannot be used'; $code = 1 }
           # The hot words are a separate dictionary; make sure deployment compiled it.
           $build = Join-Path $env:APPDATA 'AY-IME\Rime\build'
           Get-ChildItem $build -Filter 'ay_hotwords*' | Select-Object Name, Length | Format-Table | Out-String | Write-Host

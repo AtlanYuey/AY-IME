@@ -129,7 +129,10 @@ void Sense::ReadSoon(std::string before) {
 void Sense::Answer(const std::string& before, const char* ask) {
     char out[AY_SENSE_ANSWER];
     if (!ready_) return;
+    const ULONGLONG started = GetTickCount64();
     library_->answer(static_cast<ay_sense*>(model_), before.c_str(), ask, out);
+    if (const ULONGLONG ms = GetTickCount64() - started; ms > 100)
+        log::Write("model: slow answer, " + std::to_string(ms) + " ms, " + std::to_string(int(Time())) + " ms on average");
     // Always the same size, so there is nothing to cut off and the file can stay open.
     OVERLAPPED start{};
     DWORD written = 0;

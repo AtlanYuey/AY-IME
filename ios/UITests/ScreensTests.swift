@@ -232,7 +232,11 @@ final class ScreensTests: XCTestCase {
 
     /// iOS gives its own key the same name in Chinese; the language key only we have.
     private static let globe = "下一个键盘"
-    private func isOurs(_ app: XCUIApplication) -> Bool { element("切换语言，上滑选择", in: app).exists }
+    /// The first page of the app shows a picture of the keyboard with the same keys, further up.
+    private func isOurs(_ app: XCUIApplication) -> Bool {
+        let keys = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "切换语言，上滑选择"))
+        return keys.allElementsBoundByIndex.contains { $0.exists && $0.frame.minY > app.frame.midY }
+    }
 
     /// Settings > General > Keyboard > Keyboards > Add New Keyboard.
     private func addKeyboard() {

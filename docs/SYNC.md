@@ -8,11 +8,16 @@
 |---|---|
 | 剪贴板 | 在任意一台设备上复制，其他设备的系统剪贴板随即变成同样的内容，长按就能粘贴；iOS 键盘的候选栏还会直接给出 |
 | 个人词库与词频 | 使用 librime 自带的 `sync_user_data` 快照合并，不会互相覆盖；合并后每台设备都有全部的词，重装或换机后加入一次即可找回 |
+| 输入法设置 | 每一项以最后修改的为准。字体、键盘高度这类和设备有关的只在同类设备之间同步 |
 | AI 翻译 | 服务、密钥、模型、目标语言：每一项以最后修改的为准，删除也会同步。ChatGPT 的登录只留在电脑上，其他设备通过这台电脑翻译 |
 
 电脑一直在线。iPhone / iPad 上，系统只允许键盘显示着或 App 打开时联网，其余时间不参与；下次打开键盘时会立刻补上错过的内容。
 
+不在同一个网络时，剪贴板以外的内容经过用户自己的网盘同步，见 [CLOUD.md](CLOUD.md)。
+
 ## 设备组
+
+每台设备只加入一次，就和组里所有设备互联：5 台设备扫 4 次码，而不是两两配对的 10 次。连着同一个网盘的设备自动在同一个组里。
 
 每台设备保存一份成员表，每个成员是：
 
@@ -31,6 +36,19 @@
 - 公钥一旦知道就不再改变，除非那台设备重新配对过。
 - 每次连接时交换成员表，所以新设备只需与组里任意一台配对一次，其余的会自动认识它。最多 64 个成员。
 
+### 介绍信
+
+新设备加入时，组里可能有设备关着机，还不知道它。介绍信让它直接上门，不必等介绍人在场：
+
+```
+mac = HMAC-SHA256(key = 介绍人与收信设备的 memberKey, "AY-IME intro v1|" + 新设备ID + "|" + 新设备公钥 + "|" + joined)
+```
+
+- 配对的回复里带上给组里其他每台设备的介绍信：`"intro":{"joined":…,"macs":{"<设备ID>":"<mac 的 base64>"}}`。之后还有没连上过的设备时，`ping` 带 `"strange":true` 可以再要一次。
+- 新设备连接还没见过的成员时，在 hello 里附上自己的成员记录和介绍信：`"member":{…},"intro":{"by":"<介绍人ID>","joined":…,"mac":"…"}`。对方验证通过就让它进组。
+- 介绍信只证明当时加入过：之后被移除的设备（`removed` 更新）拿着它也进不来。
+- 被移除的设备会收到 `{"error":"unpaired","removed":true}`，于是退出组并告诉用户；没有 `removed` 的拒绝只表示对方还不认识它。
+
 ## 发现
 
 - 能接受连接的设备用 DNS-SD 注册服务 `_ayime._tcp`（电脑的 TXT 记录带 `id=<设备 ID>`、`v=1`）。
@@ -40,7 +58,7 @@
 
 ## 配对
 
-任意一台设备（电脑：「设置 → 同步 → 添加设备」，手机：「设备互联 → 添加设备」）生成一次性的 32 字节随机密钥 `S`（5 分钟内有效，只能用一次），显示为二维码：
+任意一台设备（电脑：「设置 → 同步 → 添加设备」，手机：「设备互联 → 添加设备」）生成一次性的 32 字节随机密钥 `S`（5 分钟内有效，只能用一次），显示为二维码。一台设备进组后马上换下一个码，可以接着扫下一台：
 
 ```
 ayime://pair?v=1&id=<本机ID>&n=<名称>&sn=<服务实例名>&a=<IP1>,<IP2>&p=<端口>&s=<S 的 base64url>[&k=phone|pad]
@@ -64,8 +82,8 @@ memberKey = HKDF-SHA256(ikm = SHA256(ECDH(自己的私钥, 对方的公钥) 的 
 
 TCP。每一帧是 4 字节大端长度加内容。握手前单帧不超过 4 KB，握手后不超过 64 MB。
 
-1. 客户端发送明文 JSON：`{"v":1,"op":"hello","id":"<设备ID>","nonce":"<16 字节 base64>","pair":false,"m":1}`。`"m":1` 表示使用 memberKey；没有它就是 v1 设备，使用配对时的 deviceKey。
-2. 服务端回复明文 JSON：`{"v":1,"id":"<服务端设备ID>","nonce":"<16 字节 base64>"}`，或 `{"v":1,"error":"unpaired" | "no-pairing" | "busy"}` 后断开。
+1. 客户端发送明文 JSON：`{"v":1,"op":"hello","id":"<设备ID>","nonce":"<16 字节 base64>","pair":false,"m":1}`。`"m":1` 表示使用 memberKey；没有它就是 v1 设备，使用配对时的 deviceKey。第一次见面时附上介绍信。
+2. 服务端回复明文 JSON：`{"v":1,"id":"<服务端设备ID>","nonce":"<16 字节 base64>"}`，或 `{"v":1,"error":"unpaired" | "no-pairing" | "busy"}` 后断开（已被移除的设备另有 `"removed":true`）。
 3. 两边计算会话密钥：
 
    ```
@@ -83,12 +101,12 @@ TCP。每一帧是 4 字节大端长度加内容。握手前单帧不超过 4 KB
 
 | 请求 | 响应 |
 |---|---|
-| `{"op":"pair","name":"…","member":{…},"members":[…]}`（仅配对连接的第一条） | `{"ok":true,"name":"…","addresses":[…],"port":…,"serviceName":"…","members":[…]}` |
-| `{"op":"ping","members":[…]}` | `{"ok":true,"name":"…","addresses":[…],"port":…,"serviceName":"…","clipboard":true,"dictionary":true,"ai":true,"members":[…],"mv":<成员表版本>}`；没有 `members` 就是 v1 设备 |
+| `{"op":"pair","name":"…","member":{…},"members":[…]}`（仅配对连接的第一条） | `{"ok":true,"name":"…","addresses":[…],"port":…,"serviceName":"…","members":[…],"intro":{…}}` |
+| `{"op":"ping","members":[…],"strange":true}` | `{"ok":true,"name":"…","addresses":[…],"port":…,"serviceName":"…","clipboard":true,"dictionary":true,"ai":true,"sharesSettings":true,"members":[…],"mv":<成员表版本>}`，要了就有 `intro`；没有 `members` 就是 v1 设备 |
 | `{"op":"clip.sync","have":{"<id>":<时间>},"seen":{…},"items":[…],"wait":<秒>,"mv":…,"av":…}` | `{"ok":true,"items":[…],"want":["<id>"],"mv":…,"av":…}`，见「剪贴板」 |
 | `{"op":"dict.get"}` | 先执行一次 `sync_user_data`，再返回 `{"ok":true,"installation":"<安装ID>","files":[{"name":"wanxiang.userdb.txt","data":"<base64>"}]}` |
 | `{"op":"dict.put","installation":"<安装ID>","files":[…]}` | `{"ok":true}`，写入 `sync/<安装ID>/` 后在后台合并（单次最多 64 个文件、合计 44 MB） |
-| `{"op":"ai.sync","services":[…],"prefs":{…},"cloud":{…}}` | 合并后返回同样格式的最新内容，外加 `"account"`（这台电脑是否登录了 ChatGPT）和 `"av"`（这些设置的版本）。`cloud` 是个人词库用的网盘和同步密码（[CLOUD.md](CLOUD.md)），`modified` 较新的为准，关闭了词库同步的设备不发也不收 |
+| `{"op":"ai.sync","services":[…],"prefs":{…},"settings":{…},"clouds":[…],"cloud":{…}}` | 合并后返回同样格式的最新内容，外加 `"account"`（这台电脑是否登录了 ChatGPT）和 `"av"`（这些设置的版本）。`settings` 见「设置的合并」，关闭了「输入法设置」的设备不发也不收。`clouds` 是全部网盘和同步密码（[CLOUD.md](CLOUD.md)），每个以 `modified` 较新的为准，关闭了词库同步的设备不发也不收；`cloud` 是其中一个，给只支持一个网盘的旧版本 |
 | `{"op":"ai.translate","text":"…","service":"chatgpt 或服务 ID","target":"en"}` | `{"ok":true,"text":"<译文>"}`，或 `{"ok":false,"error":"translate","message":"<原因>"}` |
 | v1：`{"op":"clip.get","after":<序号>}`、`{"op":"clip.put","text":"…"}` | 电脑仍然支持，供旧版 App 使用 |
 
@@ -113,6 +131,20 @@ iOS 不允许在后台读取剪贴板，手机上复制的内容在下一次显�
 3. `dict.put`：把自己的快照发给对方，对方合并。
 
 librime 的合并按词条的使用次数和时间计算，重复合并同一份快照不会改变结果。
+
+## 设置的合并
+
+`settings` 是一张表，每一项带着值和最后修改的时间（毫秒）：
+
+```json
+{"input.fuzzy.zh_z":{"v":true,"t":0},"pc:appearance.fontFamily":{"v":"system","t":0}}
+```
+
+- 键就是它在 `settings.json` 里的路径（[SETTINGS.md](SETTINGS.md)）。字体和字重前面加 `pc:` 或 `ios:`，键盘高度和默认布局前面加 `pc:`、`phone:` 或 `pad:`，只在同类设备之间同步；自己用不到的项也照样保存和转交。
+- `sync.*` 只属于各台设备自己，不同步。
+- 每一项以 `t` 较新的为准。`t` 为 0 是从没改过的默认值，不会盖掉别人改过的。
+- 比本机时钟快 24 小时以上的修改会被忽略。最多 400 项，每项只能是布尔、数字、不超过 256 字节的文字或文字列表。
+- 导入的字体文件不同步；没有这个字体的设备用默认字体显示。
 
 ## AI 翻译的合并
 

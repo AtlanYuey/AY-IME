@@ -498,7 +498,7 @@ button:focus-visible, select:focus-visible, input[type="range"]:focus-visible, .
 .cloud-code { font-size: 13px; font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--secondary); user-select: text; white-space: nowrap; }
 #cloud-card .row.cloud-place .chevron { transition: transform .18s ease; }
 #cloud-card .row.cloud-place.open .chevron { transform: rotate(180deg); }
-#cloud-card .row.cloud-more { padding-left: 62px; }
+#cloud-card .row.cloud-more { padding-left: 64px; }
 #cloud-card .row.problem .detail { color: #FF3B30; }
 :root[data-dark="true"] #cloud-card .row.problem .detail { color: #FF6961; }
 

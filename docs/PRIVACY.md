@@ -15,9 +15,9 @@
 | 功能 | 发送的内容 | 发给谁 |
 |---|---|---|
 | 热词和语言模型更新 | 普通的下载请求，不含任何输入内容 | GitHub |
-| 局域网互联（可选） | 剪贴板、个人词库、AI 翻译设置，端到端加密 | 只发给你自己配对的设备 |
+| 局域网互联（可选） | 剪贴板、个人词库、输入法设置、AI 翻译设置和网盘账号，端到端加密 | 只发给你自己配对的设备 |
 | AI 翻译（可选） | 你要翻译的那段文字 | 你自己选择并填写密钥或登录的翻译服务，适用该服务的隐私政策 |
-| 网盘同步（可选） | 加密后的个人词库 | 你自己选择的 WebDAV、iCloud 或 Google Drive |
+| 网盘同步（可选） | 加密后的个人词库、输入法设置、AI 翻译设置（包括密钥）、网盘账号和设备列表 | 你自己选择的 WebDAV、iCloud 或 Google Drive |
 
 可选功能不打开就不会联网。除此之外，月影输入法不会发送任何内容，开发者也收不到你的任何数据。
 
@@ -26,10 +26,10 @@
 只有在你选择用 Google Drive 同步并登录 Google 账号之后，才会用到 Google 的数据：
 
 - **访问范围**：只能读写月影输入法自己在你的 Google Drive 里创建的文件，看不到你的其他文件。
-- **用途**：只用来在你自己的设备之间同步个人词库。
+- **用途**：只用来在你自己的设备之间同步个人词库和输入法的配置。
 - **存放**：文件在上传之前已经在你的设备上加密，密钥只在你的设备上。
 - **分享**：不会分享、出售或转移给任何人，不用于广告，不用于训练 AI 模型，也没有任何人会查看。
-- **登录凭证**：只保存在你自己的设备上，并且只会通过加密连接传给你自己配对的设备。
+- **登录凭证**：只保存在你自己的设备上，并且只会加密后传给你自己的其他设备：通过局域网的加密连接，或者放在你连接的网盘里（用只有你的设备知道的同步密码加密）。
 - **停用和删除**：在设置里关闭网盘同步即可停用；在 Google Drive 里删除对应文件即可删除数据；在 [Google 账号的第三方连接](https://myaccount.google.com/connections) 里可以随时撤销授权。
 
 ## 联系方式
@@ -42,15 +42,15 @@
 
 AY-IME is a free, open-source input method. It has no servers of its own, no accounts, no ads and no analytics. What you type is processed on your own devices, and the developer receives none of your data.
 
-**Network use.** Updates of the word list and language model are plain downloads from GitHub. Everything else is optional and off until you turn it on: sync between your own paired devices on the local network (end-to-end encrypted), AI translation (the text you translate goes to the service you chose), and cloud sync of your personal dictionary (encrypted on your device, stored in the WebDAV, iCloud or Google Drive storage you chose).
+**Network use.** Updates of the word list and language model are plain downloads from GitHub. Everything else is optional and off until you turn it on: sync between your own paired devices on the local network (end-to-end encrypted), AI translation (the text you translate goes to the service you chose), and cloud sync of your personal dictionary, the input method's settings, your AI services with their keys, your storage accounts and your device list (encrypted on your device, stored in the WebDAV, iCloud or Google Drive storage you chose).
 
 **Google user data.** Only if you choose Google Drive for sync and sign in:
 
 - *Access*: AY-IME can only read and write the files that it created itself in your Google Drive. It cannot see your other files.
-- *Use*: solely to sync your personal dictionary between your own devices.
+- *Use*: solely to sync your personal dictionary and the input method's configuration between your own devices.
 - *Storage*: files are encrypted on your device before upload; the key stays on your devices.
 - *Sharing*: the data is never shared, sold or transferred to anyone, never used for advertising or to train AI models, and never read by humans.
-- *Credentials*: sign-in tokens are kept only on your own devices, protected by Windows DPAPI or the iOS Keychain, and are passed only to devices you paired yourself, over an encrypted connection.
+- *Credentials*: sign-in tokens are kept only on your own devices, protected by Windows DPAPI or the iOS Keychain, and are passed only to your own other devices: over an encrypted connection, or inside a file in the storage you connected, encrypted with a sync password that only your devices know.
 - *Deletion*: turn cloud sync off in the settings, delete the files in Google Drive, and revoke access at any time in your [Google Account](https://myaccount.google.com/connections).
 
 AY-IME's use and transfer to any other app of information received from Google APIs will adhere to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.

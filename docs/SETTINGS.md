@@ -54,7 +54,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "clipboard": true,          // 剪贴板
     "sendCopies": true,         // 仅 iOS：键盘显示时，把这台设备上复制的内容发给其他设备
     "dictionary": true,         // 用户词库（自造词与词频）
-    "ai": true                  // AI 翻译的服务、密钥、模型与目标语言
+    "settings": true,           // 本文件里 sync 以外的设置（局域网和网盘）
+    "ai": true                  // AI 翻译的服务、密钥、模型与目标语言（局域网和网盘）
   },
   "windows": {                  // 仅 Windows
     "candidateLayout": "horizontal", // horizontal | vertical
@@ -96,6 +97,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 | 文件 | 内容 |
 | --- | --- |
 | `settings.json` | 本文件；设置窗口与服务进程共用，服务进程监视它并立即应用 |
+| `settings-log.json` | 每一项设置最后修改的时间，设备之间同步设置时用（[SYNC.md](SYNC.md)） |
 | `state.json` | 已部署的词库版本、配置哈希、热词版本与上次检查时间 |
 | `Rime\` | Rime 用户目录：用户词库、生成的补丁、下载的热词 |
 | `Fonts\` | 导入的字体 |
@@ -103,6 +105,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 | `ai.dat` | AI 翻译的服务、密钥、模型与目标语言，用 DPAPI 加密（只有当前 Windows 用户能解开） |
 | `chatgpt.dat` | ChatGPT 登录凭证，用 DPAPI 加密，不会同步到其他设备 |
 | `sync\devices.json` | 局域网同步：本机 ID、私钥与设备组成员，密钥用 DPAPI 加密 |
+| `cloud\` | 网盘同步：账号（用 DPAPI 加密），每个网盘一个文件夹记录进度（[CLOUD.md](CLOUD.md)） |
 
 ## iOS 端的其他文件
 
@@ -111,4 +114,5 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 | 文件 | 内容 |
 | --- | --- |
 | `sync.json` | 设备互联：本机 ID、设备组成员与地址、词库同步进度。私钥存在钥匙串里 |
+| `settings-log.json` | 每一项设置最后修改的时间 |
 | `clips.json` | 剪贴板列表：本机和其他设备复制的内容 |

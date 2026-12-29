@@ -30,6 +30,7 @@ local LIMIT = 32             -- as many as the language model has looked at
 -- that was chosen often gives way less easily.
 local LEARNED_CHAR = 1.2
 local LEARNED_WORD = 5
+local NEAR = 0.7             -- how much the text in front counts for a single letter, which says so little
 local SHORT = math.log(0.5)  -- what the engine takes off for a syllable of which only the initial is there
 local AGAIN = 4              -- a word that was chosen for the same initials before
 
@@ -40,6 +41,7 @@ local ASKED = 12             -- AY_SENSE_WORDS
 local SENSE = 2              -- how much the model counts
 local CLOSE, BEYOND = 2, 0.5 -- the engine's lead counts by half behind the first two points
 local HOLD = 6               -- the most that the model takes from a word that was chosen once
+local AGAINST = 1            -- how much of what ay_chars.txt says counts no more: the model knows it itself
 
 local chars                  -- ay_chars.txt
 local spoken = {}            -- keys → { character → logarithm of how likely it is meant, least = … }, or false
@@ -94,6 +96,7 @@ local function sense(env, list)
     file:close()
     if numbers[1] ~= M.asked or #numbers ~= #ask - 1 then return false end
     local top, best = -math.huge, -math.huge
+    for _, item in ipairs(list) do item.score = item.score - (item.shift or 0) * AGAINST end
     for i = 2, #numbers do
         top, best = math.max(top, list[i - 1].score), math.max(best, numbers[i])
     end
@@ -202,8 +205,10 @@ local function weigh(env, found, keys)
             local likely = list[item.cand.text]
             local own = likely and sum + likely or math.min(item.own, sum + list.least)
             if not item.learned then
+                item.shift = own - item.alone
                 -- Rounded, or equal ones lose their order.
-                item.score, item.alone = math.floor((item.score + own - item.alone) * 1e6 + 0.5) / 1e6, own
+                local far = item.score - item.alone
+                item.score, item.alone = math.floor((own + far * (#keys == 1 and NEAR or 1)) * 1e6 + 0.5) / 1e6, own
             end
             item.own = own
         end

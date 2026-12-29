@@ -368,11 +368,14 @@ int wmain(int argc, wchar_t** argv) {
     type("li");
     press(k::Space);
     check("a character", r.commit == L"里");
-    type("l");
-    press(k::Space);
+    auto behind = [&](const wchar_t* front, char key) {
+        const RECT told{1, 0, 0, 0};
+        pipe.Send(proto::Command::ProcessKey, uint32_t(key), 0, r, &told, front);
+        press(k::Space);
+    };
+    behind(L"我已经告诉他", 'l');
     check("了 for l, all the same", r.commit == L"了");
-    type("b");
-    press(k::Space);
+    behind(L"这件事情我", 'b');
     check("不 for b", r.commit == L"不");
     type("shengyiwu");
     press(k::Space);

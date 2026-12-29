@@ -19,7 +19,7 @@
 
 ## 单个字
 
-万象的单字权重来自分好词的书面文本：「不」大多在「不是」里，单独的「不」反而很少，于是 `b` 先出「吧」；「在」和「再」几乎一样重。[`tools/spoken/build_chars.py`](../tools/spoken/build_chars.py) 从 Tatoeba 的 8 万多句日常中文里数单独成词的字，按音节和首字母各出一张表（`data/rime/ay_chars.txt`），数得少的字仍以万象为准。
+万象的单字权重来自分好词的书面文本：「不」大多在「不是」里，单独的「不」反而很少，于是 `b` 先出「吧」；「在」和「再」几乎一样重。[`tools/spoken/build_chars.py`](../tools/spoken/build_chars.py) 从 Tatoeba 的 8 万多句日常中文里数单独成词的字，按音节和首字母各出一张表（`data/rime/ay_chars.txt`），数得少的字仍以万象为准。小模型读得到前文时不再用这张表：它自己就知道哪个字常用。
 
 ## 排序
 

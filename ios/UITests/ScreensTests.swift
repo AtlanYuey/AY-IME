@@ -325,6 +325,113 @@ final class ScreensTests: XCTestCase {
         try? app.debugDescription.write(toFile: dir + "/tree-\(name).txt", atomically: true, encoding: .utf8)
     }
 
+    // MARK: Full Access
+
+    /// The keyboard as the extension it is, with Full Access. When something was copied in another app,
+    /// iOS asks whether the keyboard may read it: behind the question the keyboard has to be whole, and
+    /// after the answer it has to type. It only reads for other devices: runs after testDevices.
+    func testWithFullAccess() throws {
+        continueAfterFailure = true
+        guard allowFullAccess() else { return XCTFail("no Full Access") }
+        UIPasteboard.general.string = "别处复制的一句话"
+
+        let app = XCUIApplication()
+        app.launchArguments = []
+        app.launch()
+        pause(2)
+        let limit = Date().addingTimeInterval(240)
+        while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
+        let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+        for _ in 0..<3 where !field.isHittable { app.swipeUp() }
+        field.tap()
+        pause(4)
+        save("access-field")
+        // The question first: a keyboard that waits for the answer does not answer the test either.
+        for _ in 0..<6 where question("Allow Paste", "允许粘贴") == nil && !isOurs(app) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap()
+            pause(3)
+            save("access-switched")
+            if question("Allow Paste", "允许粘贴") == nil { closeTip(app) }
+        }
+        guard let allow = question("Allow Paste", "允许粘贴") else {
+            tree(app, "access")
+            tree(XCUIApplication(bundleIdentifier: "com.apple.springboard"), "access-system")
+            return XCTFail("iOS does not ask")
+        }
+        save("access-asked")
+        checkWhole(app, "behind the question")
+        allow.tap()
+        pause(4)
+        save("access-answered")
+        checkWhole(app, "after the answer")
+        type("nihao", in: app)
+        pause(1)
+        save("access-typing")
+        app.keys["空格"].firstMatch.tap()
+        expect(field, "你好", "the extension types")
+
+        // Once more while the keyboard stands, and now the answer is no.
+        UIPasteboard.general.string = "还有一句"
+        pause(4)
+        save("access-asked-again")
+        let deny = question("Don’t Allow Paste", "不允许粘贴")
+        print("VALUE: asked again: \(deny != nil)")
+        checkWhole(app, "behind the second question")
+        deny?.tap()
+        pause(2)
+        save("access-denied")
+        type("shijie", in: app)
+        pause(1)
+        app.keys["空格"].firstMatch.tap()
+        expect(field, "你好世界", "types after a no")
+        press("剪贴板", in: app)
+        pause(2)
+        save("access-list")
+        print("VALUE: in the list: \(element("别处复制的一句话", in: app).exists), refused: \(element("还有一句", in: app).exists)")
+        XCTAssertTrue(element("别处复制的一句话", in: app).exists, "what was allowed is not in the list")
+    }
+
+    private func question(_ answers: String...) -> XCUIElement? {
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        return answers.map { system.buttons[$0].firstMatch }.first { $0.exists }
+    }
+
+    /// All rows of keys are there, one below the other, and on the screen.
+    private func checkWhole(_ app: XCUIApplication, _ when: String) {
+        let frames = ["Q", "A", "Z", "空格"].map { element($0, in: app) }.map { $0.exists ? $0.frame : .null }
+        print("VALUE: \(when): \(frames.map { $0.isNull ? "-" : "\(Int($0.minY))+\(Int($0.height))" })")
+        XCTAssertFalse(frames.contains { $0.isNull || $0.height > 90 || $0.maxY > app.frame.maxY }, "not whole \(when)")
+        XCTAssertTrue(zip(frames, frames.dropFirst()).allSatisfy { $0.minY < $1.minY }, "rows out of place \(when)")
+    }
+
+    /// Settings > General > Keyboard > Keyboards > 月影输入法 > Allow Full Access.
+    private func allowFullAccess() -> Bool {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        pause(3)
+        for row in ["General", "Keyboard", "Keyboards"] where !openRow(row, in: settings) { return false }
+        if !openRow("月影输入法", in: settings) {
+            guard openRow("Add New Keyboard", in: settings), openRow("月影输入法", in: settings),
+                  openRow("月影输入法", in: settings) else { return false }
+        }
+        save("access-settings")
+        tree(settings, "access-settings")
+        let toggle = settings.switches.firstMatch
+        guard toggle.waitForExistence(timeout: 5) else { return false }
+        if toggle.value as? String != "1" {
+            let knob = toggle.switches.firstMatch
+            if knob.exists { knob.tap() } else { toggle.tap() }
+            pause(1.5)
+            save("access-warning")
+            let allow = settings.alerts.buttons["Allow"].firstMatch
+            if allow.waitForExistence(timeout: 5) { allow.tap() } else { question("Allow")?.tap() }
+            pause(1.5)
+        }
+        save("access-on")
+        print("VALUE: full access: \(String(describing: toggle.value))")
+        return toggle.value as? String == "1"
+    }
+
     // MARK: other devices
 
     /// Pairs with the computer that the workflow runs next to the simulator (computer.py); what is

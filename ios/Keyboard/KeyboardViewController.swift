@@ -32,6 +32,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     private var wroteText = false
     /// How the return key looks now, and the next look at whether that is still right.
     private var returnShown = true
+    private var globeShown = false
     private var returnCheck: DispatchWorkItem?
     private var layoutKind: AYSettings.Layout = .qwerty
     private var snapshot = RimeSnapshot()
@@ -209,6 +210,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         refreshStyle()
     }
 
+    /// iOS may find out late, or change its mind, whether the keyboard has to have a globe: iPads and
+    /// iPhones with a Home button draw none of their own.
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        refreshGlobe()
+    }
+
+    private func refreshGlobe() {
+        if root != nil, needsInputModeSwitchKey != globeShown { refreshLayout() }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         refreshStyle()
@@ -225,6 +237,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         refreshStyle()
+        refreshGlobe()
         deliverTouchesAtOnce()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
     }
@@ -343,10 +356,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
             self.shiftIsAuto = false
             self.refreshLayout()
         }
-        root.keys.onGlobe = { [weak self] view, event in
-            guard let self, let event else { return }
-            self.handleInputModeList(from: view, with: event)
-        }
+        root.keys.onGlobe = { [weak self] view, event in self?.handleInputModeList(from: view, with: event) }
         root.keys.onSideListSelect = { [weak self] index in self?.sideListSelected(index) }
         root.keys.letterCosts = { [weak self] in self?.letterCosts() }
         root.bar.onPress = { [weak self] in self?.feedback.keyDown(KeyModel(action: .none)) }
@@ -542,6 +552,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         guard let root else { return }
         let context = layoutContext()
         returnShown = context.returnEnabled
+        globeShown = context.needsGlobe
         root.update(style: makeStyle(), layout: KeyboardLayouts.make(context),
                     showPinyin: showsPinyinInBar)
         root.keys.calloutsEnabled = settings.keyboard.keyPopup

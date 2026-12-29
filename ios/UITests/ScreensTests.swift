@@ -178,6 +178,125 @@ final class ScreensTests: XCTestCase {
         print("VALUE:", String(describing: field.value))
     }
 
+    // MARK: switching to another keyboard
+
+    /// The globe of our keyboard: a tap goes to the next keyboard, holding it shows the list. Needs an
+    /// iPad or an iPhone with a Home button, and the keyboard as the extension that it is on a phone;
+    /// it is added in Settings, the way a person does it.
+    func testGlobe() throws {
+        continueAfterFailure = true
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        pause(3)
+        for (i, name) in ["General", "Keyboard", "Keyboards", "Add New Keyboard"].enumerated() {
+            guard openRow(name, in: settings) else {
+                save("globe-settings-stuck-\(i)")
+                tree(settings, "globe-settings-\(i)")
+                break
+            }
+        }
+        save("globe-add")
+        if openRow("月影输入法", in: settings) { save("globe-added") } else { tree(settings, "globe-add") }
+
+        let app = XCUIApplication()
+        for hardware in [false, true] {
+            let name = hardware ? "globe-hardware" : "globe"
+            app.launchArguments = hardware ? ["-hardwareKeyboard"] : []
+            app.launch()
+            let deploying = app.staticTexts["正在准备词库…"]
+            pause(2)
+            let limit = Date().addingTimeInterval(240)
+            while deploying.exists, Date() < limit { pause(2) }
+            let field = app.textFields["在这里试试输入…"].firstMatch.exists ? app.textFields["在这里试试输入…"].firstMatch
+                : app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+            for _ in 0..<3 where !field.isHittable { app.swipeUp() }
+            field.tap()
+            pause(3)
+            save(name + "-field")
+            if hardware { tree(app, name) }
+            for i in 0..<5 where !element(Self.globe, in: app).exists {
+                let system = app.buttons["Next keyboard"].firstMatch
+                guard system.exists else { break }
+                system.tap()
+                pause(3)
+                save("\(name)-system-\(i)")
+            }
+            let ours = element(Self.globe, in: app)
+            print("VALUE: \(name): our keyboard is there: \(ours.exists)")
+            guard ours.exists else {
+                tree(app, name + "-missing")
+                continue
+            }
+            save(name + "-ours")
+            let place = ours.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            place.press(forDuration: 1.5)
+            pause(0.5)
+            save(name + "-held")
+            tree(app, name + "-held")
+            let listed = ["English (US)", "Keyboard Settings…", "键盘设置…"].filter { element($0, in: app).exists }
+            print("VALUE: \(name): the list after holding: \(listed)")
+            XCTAssertFalse(listed.isEmpty, "holding the globe shows no list")
+            field.tap()
+            pause(2)
+            save(name + "-list-closed")
+            if element(Self.globe, in: app).exists {
+                press(Self.globe, in: app)
+                pause(3)
+            }
+            save(name + "-tapped")
+            print("VALUE: \(name): our keyboard is there after a tap: \(element(Self.globe, in: app).exists)")
+            XCTAssertFalse(element(Self.globe, in: app).exists, "a tap on the globe does not switch")
+        }
+    }
+
+    /// The same key while the keyboard is part of the test page.
+    func testGlobeInApp() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard openTestPage(app) != nil else { return XCTFail("the keyboard is not there") }
+        let globe = element(Self.globe, in: app)
+        print("VALUE: globe in the app: \(globe.exists) \(globe.exists ? "\(globe.frame)" : "")")
+        guard globe.exists else { return }
+        let key = globe.frame
+        var finger = Fingers()
+        finger.tap(CGPoint(x: key.midX, y: key.midY), at: 0, for: 2.5)
+        XCTAssertNil(finger.begin())
+        pause(1.5)
+        save("globe-in-app-holding")
+        pause(2)
+        save("globe-in-app-held")
+        tree(app, "globe-in-app")
+    }
+
+    /// The globe as our keyboard calls it for VoiceOver.
+    private static let globe = "下一个键盘"
+
+    /// Taps the row of a list in Settings, also one further down.
+    private func openRow(_ name: String, in app: XCUIApplication) -> Bool {
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+                                                                       name, name + ",", name + "…"))
+        for _ in 0..<5 {
+            let all = rows.allElementsBoundByIndex
+            if let row = all.last(where: { $0.isHittable && $0.elementType != .navigationBar && $0.elementType != .other }) {
+                print("VALUE: settings: \(name): \(row.elementType.rawValue) \(row.frame)")
+                row.tap()
+                pause(1.5)
+                return true
+            }
+            // The right half: on an iPad that is the page, on an iPhone it makes no difference.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.35)))
+            pause(1)
+        }
+        print("VALUE: settings: no row \(name)")
+        return false
+    }
+
+    private func tree(_ app: XCUIApplication, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["SHOT_DIR"] else { return }
+        try? app.debugDescription.write(toFile: dir + "/tree-\(name).txt", atomically: true, encoding: .utf8)
+    }
+
     // MARK: other devices
 
     /// Pairs with the computer that the workflow runs next to the simulator (computer.py); what is

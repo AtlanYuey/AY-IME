@@ -10,14 +10,15 @@ import UIKit
 /// character types that character, swiping up on delete clears everything before
 /// the cursor and swiping down brings it back, and dragging the space bar moves
 /// the cursor. Keys with `choices` show them in a bubble when held; the language key does so as soon
-/// as the finger moves up.
+/// as the finger moves up. The globe is a real button: iOS switches the keyboard and shows the list
+/// of keyboards only for touches that belong to the view it is given.
 final class KeysView: UIView {
     var onAction: ((KeyAction) -> Void)?
     var onKeyDown: ((KeyModel) -> Void)?           // feedback: every press and repeat
     var onPress: ((KeyModel) -> Void)?             // a finger lands on a key
     var onTouch: (() -> Void)?                     // … and before that: what other fingers rest on counts now
     var onDisabledKey: (() -> Void)?               // it was a key that is off; it may be on by now
-    var onGlobe: ((UIView, UIEvent?) -> Void)?
+    var onGlobe: ((UIView, UIEvent) -> Void)?       // every touch on the globe, and the view that has it
     var onCursorMove: ((Int) -> Void)?
     var onCursorMoveVertical: ((Int) -> Void)?
     var onCursorModeChange: ((Bool) -> Void)?
@@ -59,8 +60,7 @@ final class KeysView: UIView {
     private enum DeleteSwipe { case none, up, down }
     private var tracked: [ObjectIdentifier: Tracked] = [:]
     private var lastLanding: TimeInterval = 0
-    private var globeTouch: ObjectIdentifier?
-    private var globeKeyIndex: Int?
+    private let globe = UIButton(type: .custom)   // lies over its key and shows nothing itself
     private var layoutGeneration = 0
     nonisolated(unsafe) private var repeatTimer: Timer?
     nonisolated(unsafe) private var spaceHoldTimer: Timer?
@@ -76,6 +76,9 @@ final class KeysView: UIView {
         sideList.onSelect = { [weak self] index in self?.onSideListSelect?(index) }
         sideList.onTouch = { [weak self] in self?.commitWaiting() }
         addSubview(sideList)
+        globe.isAccessibilityElement = false   // its key is
+        globe.addTarget(self, action: #selector(globeTouched(_:with:)), for: .allTouchEvents)
+        addSubview(globe)
         rebuild()
         addSubview(callout)
         addSubview(choices)
@@ -117,7 +120,7 @@ final class KeysView: UIView {
         layoutGeneration += 1
         keyViews.forEach { $0.removeFromSuperview() }
         keyViews = layout.keys.map { KeyView(model: $0.model, style: style) }
-        for v in keyViews { insertSubview(v, belowSubview: callout.superview == nil ? sideList : callout) }
+        for v in keyViews { insertSubview(v, belowSubview: globe) }
         sideList.style = style
         sideList.isHidden = layout.sideList == nil
     }
@@ -152,6 +155,16 @@ final class KeysView: UIView {
                                     width: side.width * g.unit, height: side.height * g.row)
                 .insetBy(dx: style.keyGap / 2, dy: rowGap / 2)
         }
+        globe.isHidden = globeIndex == nil
+        if let i = globeIndex { globe.frame = keyViews[i].frame }
+    }
+
+    /// Touches near the globe are the button's from the start, also beside its key.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        guard hit === self || hit === globe else { return hit }
+        guard let i = keyIndex(at: point), keyViews[i].model.action == .nextKeyboard else { return self }
+        return globe
     }
 
     /// The key nearest to `p`, bounded so off-keyboard touches do not register.
@@ -247,19 +260,8 @@ final class KeysView: UIView {
             sideList.finishTap()
             guard let initialIndex = keyIndex(at: p), initialIndex < keyViews.count else { continue }
             if !keyViews[initialIndex].model.enabled { onDisabledKey?() }
-            guard initialIndex < keyViews.count else { continue }
-            let initialModel = keyViews[initialIndex].model
-            guard initialModel.enabled else { continue }
+            guard initialIndex < keyViews.count, keyViews[initialIndex].model.enabled else { continue }
             let id = ObjectIdentifier(touch)
-
-            if initialModel.action == .nextKeyboard {
-                globeTouch = id
-                globeKeyIndex = initialIndex
-                press(initialIndex)
-                onKeyDown?(initialModel)
-                onGlobe?(keyViews[initialIndex], event)
-                continue
-            }
 
             commitWaiting()
 
@@ -293,11 +295,6 @@ final class KeysView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
-            if id == globeTouch {
-                let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
-                onGlobe?(target, event)
-                continue
-            }
             guard var t = tracked[id], t.index < keyViews.count else { continue }
             let p = touch.location(in: self)
             let model = keyViews[t.index].model
@@ -394,14 +391,6 @@ final class KeysView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
-            if id == globeTouch {
-                let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
-                onGlobe?(target, event)
-                globeTouch = nil
-                globeKeyIndex = nil
-                releaseAll(where: { $0.model.action == .nextKeyboard })
-                continue
-            }
             guard var t = tracked.removeValue(forKey: id) else { continue }
             guard t.index < keyViews.count else { continue }
             let model = keyViews[t.index].model
@@ -442,14 +431,6 @@ final class KeysView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
-            if id == globeTouch {
-                let target: UIView = (globeKeyIndex.flatMap { $0 < keyViews.count ? keyViews[$0] : nil }) ?? self
-                onGlobe?(target, event)
-                globeTouch = nil
-                globeKeyIndex = nil
-                releaseAll(where: { $0.model.action == .nextKeyboard })
-                continue
-            }
             guard let t = tracked.removeValue(forKey: id), t.index < keyViews.count else { continue }
             let model = keyViews[t.index].model
             if model.repeats { stopRepeat() }
@@ -506,11 +487,36 @@ final class KeysView: UIView {
         let hadCursor = tracked.values.contains { $0.cursorMode }
         for t in tracked.values where t.index < keyViews.count { release(t.index, linger: false) }
         tracked.removeAll()
-        globeTouch = nil
-        globeKeyIndex = nil
+        releaseGlobe()
         hideCalloutImmediately()
         if hadCursor { onCursorModeChange?(false) }
     }
+
+    // MARK: the globe
+
+    @objc private func globeTouched(_ sender: UIButton, with event: UIEvent) {
+        switch event.touches(for: sender)?.first?.phase {
+        case .began: pressGlobe()
+        case .ended, .cancelled: releaseGlobe()
+        default: break
+        }
+        onGlobe?(sender, event)
+    }
+
+    private func pressGlobe() {
+        onTouch?()
+        sideList.finishTap()
+        commitWaiting()
+        guard let i = globeIndex, !keyViews[i].isPressed else { return }
+        press(i)
+        onKeyDown?(keyViews[i].model)
+    }
+
+    private func releaseGlobe() {
+        if let i = globeIndex { release(i) }
+    }
+
+    private var globeIndex: Int? { keyViews.firstIndex { $0.model.action == .nextKeyboard } }
 
     // MARK: visuals
 
@@ -555,10 +561,6 @@ final class KeysView: UIView {
         calloutHideWork = nil
         callout.hide()
         calloutOwner = nil
-    }
-
-    private func releaseAll(where predicate: (KeyView) -> Bool) {
-        for (i, v) in keyViews.enumerated() where predicate(v) { release(i, linger: false) }
     }
 
     private func showCallout(text: String, for i: Int, force: Bool = false) {

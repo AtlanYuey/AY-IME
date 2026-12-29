@@ -22,6 +22,9 @@ on:
         description: Only the pictures, no IPA
         type: boolean
         default: false
+      device:
+        description: iPhone or iPad, for the pictures
+        default: iPhone
       only_test:
         description: Only these walks (for example "testIcon testModes")
         default: ''
@@ -218,6 +221,7 @@ jobs:
       - name: Build for the simulator
         env:
           BELOW: ${{ inputs.screens == 'macos-15' && 26 || 99 }}   # that image is there to try an earlier iOS
+          DEVICE: ${{ inputs.device || 'iPhone' }}
         run: |
           set -o pipefail
           cd ios
@@ -225,11 +229,13 @@ jobs:
           import json, os, sys
           runtimes = json.load(sys.stdin)["devices"]
           version = lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")]
-          newest = max((r for r in runtimes if ".iOS-" in r and any(d["name"].startswith("iPhone") for d in runtimes[r])
+          device = os.environ["DEVICE"]
+          newest = max((r for r in runtimes if ".iOS-" in r and any(d["name"].startswith(device) for d in runtimes[r])
                         and version(r)[0] < int(os.environ["BELOW"])), key=version)
-          print("iOS", version(newest), file=sys.stderr)
-          found = [d for d in runtimes[newest] if d["name"].startswith("iPhone")]
-          print(next((d for d in found if "Pro" in d["name"]), found[0])["udid"])')
+          found = [d for d in runtimes[newest] if d["name"].startswith(device)]
+          chosen = next((d for d in found if "Pro" in d["name"]), found[0])
+          print("iOS", version(newest), chosen["name"], file=sys.stderr)
+          print(chosen["udid"])')
           echo "UDID=$udid" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl boot "$udid"
@@ -266,6 +272,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
             ${only[@]+"${only[@]}"} \
             test-without-building 2>&1 | grep --line-buffered -E 'error:|KEYS:|VALUE:|NO KEY|Test Case|\*\* ' || true
+          xcrun simctl spawn "$UDID" defaults read -g AppleKeyboards || true
           # The icon once more, in dark.
           xcrun simctl ui "$UDID" appearance dark
           sleep 5

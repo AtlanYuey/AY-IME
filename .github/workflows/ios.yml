@@ -216,14 +216,18 @@ jobs:
           cd ios && xcodegen generate
 
       - name: Build for the simulator
+        env:
+          BELOW: ${{ inputs.screens == 'macos-15' && 26 || 99 }}   # that image is there to try an earlier iOS
         run: |
           set -o pipefail
           cd ios
           udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, os, sys
           runtimes = json.load(sys.stdin)["devices"]
-          newest = max((r for r in runtimes if ".iOS-" in r and any(d["name"].startswith("iPhone") for d in runtimes[r])),
-                       key=lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")])
+          version = lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")]
+          newest = max((r for r in runtimes if ".iOS-" in r and any(d["name"].startswith("iPhone") for d in runtimes[r])
+                        and version(r)[0] < int(os.environ["BELOW"])), key=version)
+          print("iOS", version(newest), file=sys.stderr)
           found = [d for d in runtimes[newest] if d["name"].startswith("iPhone")]
           print(next((d for d in found if "Pro" in d["name"]), found[0])["udid"])')
           echo "UDID=$udid" >> "$GITHUB_ENV"

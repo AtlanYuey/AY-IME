@@ -364,6 +364,25 @@ int wmain(int argc, wchar_t** argv) {
     type("jintiantisnqi");
     press(k::Space);
     check("in a longer one", r.commit == L"今天天气");
+    // What was chosen for "li" says nothing about "l"; games are in the dictionary, first and learned.
+    type("li");
+    press(k::Space);
+    check("a character", r.commit == L"里");
+    type("l");
+    press(k::Space);
+    check("了 for l, all the same", r.commit == L"了");
+    type("b");
+    press(k::Space);
+    check("不 for b", r.commit == L"不");
+    type("shengyiwu");
+    press(k::Space);
+    check("a word of a game", r.commit == L"圣遗物");
+    type("naxida");
+    press(k::Space);
+    check("a name of the same game", r.commit == L"纳西妲");
+    type("cangjian");
+    press(k::Space);
+    check("a word of another game", r.commit == L"藏剑");
     type("video");
     press(k::Space);
     check("v also begins English words", r.commit.find(L"video") != std::wstring::npos);

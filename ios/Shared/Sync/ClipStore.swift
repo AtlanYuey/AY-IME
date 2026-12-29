@@ -57,50 +57,87 @@ enum ClipStore {
 
     // MARK: system clipboard
 
-    /// Looks whether something was copied. `exact`: it was just now, not at some time since the last look.
-    static func look(read: Bool, share: Bool, exact: Bool) -> Look {
-        let board = UIPasteboard.general
-        let count = board.changeCount
+    private struct Content: Sendable {
+        var isProtected = false
+        var hasText = false
+        var text: String?
+    }
+
+    /// Reads what is on the clipboard. iOS may ask the user first, or fetch it from another device of
+    /// theirs, and holds whoever reads until that is done. On the main thread the keyboard would stand
+    /// still for so long, maybe half drawn: the question comes while it appears.
+    private static func read(_ then: @escaping @MainActor (Content) -> Void) {
+        let sensitive = sensitiveTypes
+        DispatchQueue.global(qos: .userInitiated).async {
+            let board = UIPasteboard.general
+            var content = Content(isProtected: !Set(board.types).isDisjoint(with: sensitive), hasText: board.hasStrings)
+            if !content.isProtected, content.hasText { content.text = board.string }
+            let found = content
+            Task { @MainActor in then(found) }
+        }
+    }
+
+    /// The text on the clipboard, for the user who wants to paste it.
+    static func text(_ then: @escaping @MainActor (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let text = UIPasteboard.general.string
+            Task { @MainActor in then(text) }
+        }
+    }
+
+    /// The text is being read, or iOS is asking whether it may be.
+    private static var isReading = false
+
+    private static var started: Double { Date().timeIntervalSince1970 - ProcessInfo.processInfo.systemUptime }
+
+    /// Notes that something was copied, without reading it.
+    static func glance() {
+        let count = UIPasteboard.general.changeCount
+        guard !isReading, count != load().boardCount else { return }
+        update {
+            $0.boardChanged(now: now)
+            $0.boardCount = count
+            $0.started = started
+        }
+    }
+
+    /// Looks whether something was copied, and reads it. `exact`: it was just now, not at some time
+    /// since the last look. `then` comes at once if there is nothing to read.
+    static func look(share: Bool, exact: Bool, then: @escaping @MainActor (Look) -> Void) {
+        let count = UIPasteboard.general.changeCount
         let log = load()
         let isNew = count != log.boardCount
-        guard isNew || (read && count != log.readCount) else { return .nothing }
+        guard !isReading, isNew || count != log.readCount else { return then(.nothing) }
+        let seen = now, started = Self.started
         // The count starts over with every start of the device; what is on the clipboard may be old.
-        let started = Date().timeIntervalSince1970 - ProcessInfo.processInfo.systemUptime
         let restarted = abs(started - (log.started ?? started)) > 120
 
-        func note(_ change: (inout ClipLog) -> Void) {
-            update {
-                change(&$0)
-                $0.boardCount = count
-                $0.started = started
-                if read { $0.readCount = count }
+        isReading = true
+        read { content in
+            isReading = false
+            // Copied again meanwhile: the next look finds that.
+            guard UIPasteboard.general.changeCount == count else { return then(.nothing) }
+            @MainActor func note(_ change: (inout ClipLog) -> Void) {
+                update {
+                    change(&$0)
+                    $0.boardCount = count
+                    $0.readCount = count
+                    $0.started = started
+                }
             }
+            guard let text = content.text, text.contains(where: { !$0.isWhitespace }) else {
+                note { if isNew { $0.boardChanged(now: seen) } }
+                return then(content.isProtected ? .protected : content.hasText && content.text == nil ? .denied : .nothing)
+            }
+            let id = SyncCrypto.clipID(text)
+            if restarted, log.items.contains(where: { $0.id == id }) {
+                note { _ in }
+                return then(.nothing)
+            }
+            let me = SyncStore.load().deviceID
+            note { $0.copied(id: id, text: text, by: me, shared: share, since: exact ? nil : log.looked, now: seen) }
+            then(.copied)
         }
-        guard read else {
-            note { $0.boardChanged(now: now) }
-            return .nothing
-        }
-        let isProtected = !Set(board.types).isDisjoint(with: sensitiveTypes)
-        guard !isProtected, board.hasStrings else {
-            note { if isNew { $0.boardChanged(now: now) } }
-            return isProtected ? .protected : .nothing
-        }
-        guard let text = board.string else {
-            note { if isNew { $0.boardChanged(now: now) } }
-            return .denied
-        }
-        guard text.contains(where: { !$0.isWhitespace }) else {
-            note { if isNew { $0.boardChanged(now: now) } }
-            return .nothing
-        }
-        let id = SyncCrypto.clipID(text)
-        if restarted, log.items.contains(where: { $0.id == id }) {
-            note { _ in }
-            return .nothing
-        }
-        let me = SyncStore.load().deviceID
-        note { $0.copied(id: id, text: text, by: me, shared: share, since: exact ? nil : $0.looked, now: now) }
-        return .copied
     }
 
     /// Copied with the keyboard or the app itself.
@@ -136,7 +173,7 @@ enum ClipStore {
     private static func seen(_ log: inout ClipLog) {
         log.boardCount = UIPasteboard.general.changeCount
         log.readCount = log.boardCount
-        log.started = Date().timeIntervalSince1970 - ProcessInfo.processInfo.systemUptime
+        log.started = started
     }
 
     /// Takes over texts of another device. The newest goes on the clipboard, unless something was
@@ -144,12 +181,12 @@ enum ClipStore {
     static func take(_ items: [ClipItem]) {
         guard !items.isEmpty else { return }
         let me = SyncStore.load().deviceID
-        _ = look(read: false, share: false, exact: true)
+        glance()
         let clips = items.filter { Member.isValidID($0.from) && !$0.text.isEmpty }.map {
             Clip(id: SyncCrypto.clipID($0.text), text: $0.text, time: $0.time.rounded(.down), from: $0.from)
         }
         let newest = update { log -> Clip? in
-            guard log.take(clips, now: now) else { return nil }
+            guard log.take(clips, now: now), !isReading else { return nil }   // something was copied here just now
             return log.forBoard(me: me)
         }
         if let newest { place(newest.text) }

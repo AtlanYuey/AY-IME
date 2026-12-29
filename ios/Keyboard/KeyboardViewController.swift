@@ -419,15 +419,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         root.clipboard.onRemove = { [weak self] clip in self?.sync.remove(clip) }
         root.clipboard.onRead = { [weak self] in
             guard let self, self.hasAccess else { return }
-            let message = switch self.sync.readClipboard() {
-            case .copied: self.sync.isSharing ? "已读取，其他设备也能看到" : "已读取当前剪贴板"
-            case .protected: "剪贴板包含受保护内容，已跳过"
-            case .denied: "没有粘贴权限"
-            case .nothing: "剪贴板里没有新的文字"
+            self.sync.readClipboard { [weak self] look in
+                guard let self else { return }
+                let message = switch look {
+                case .copied: self.sync.isSharing ? "已读取，其他设备也能看到" : "已读取当前剪贴板"
+                case .protected: "剪贴板包含受保护内容，已跳过"
+                case .denied: "没有粘贴权限"
+                case .nothing: "剪贴板里没有新的文字"
+                }
+                self.reloadClipboardPanel()
+                self.root?.clipboard.flash(message)
             }
             self.sync.reconnect()
-            self.reloadClipboardPanel()
-            self.root?.clipboard.flash(message)
         }
         root.clipboard.onClear = { [weak self] in
             self?.sync.clear()
@@ -665,7 +668,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         }
         sync.hideSuggestion()
         if isComposing { commitHighlighted() }
-        _ = sync.readClipboard()
+        sync.readClipboard { [weak self] look in
+            if look == .copied { self?.reloadClipboardPanel() }
+        }
         reloadClipboardPanel()
         root.setClipboardOpen(true, animated: true)
         sync.reconnect()
@@ -773,9 +778,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         case .copy, .cut: copySelection(cut: command == .cut)
         case .paste:
             guard fullAccess else { toast("需要开启「完全访问」"); return }
-            guard let text = UIPasteboard.general.string, !text.isEmpty else { toast("剪贴板是空的"); return }
-            deleteSelection()
-            insertIntoDocument(text)
+            ClipStore.text { [weak self] text in
+                guard let self, self.view.window != nil else { return }
+                guard let text, !text.isEmpty else { return self.toast("剪贴板是空的") }
+                self.deleteSelection()
+                self.insertIntoDocument(text)
+                self.updateAutoShift()
+            }
         case .delete:
             if !deleteSelection() { deleteBackward() }
         case .close:

@@ -96,7 +96,15 @@ final class KeyboardRootView: UIView {
             isCompact = isLandscape
             setNeedsLayout()
         }
-        return stripHeight + barHeight + style.keysHeight(isLandscape: isLandscape, isPad: isPad)
+        wantedHeight = stripHeight + barHeight + style.keysHeight(isLandscape: isLandscape, isPad: isPad)
+        return wantedHeight
+    }
+    private var wantedHeight: CGFloat = 0
+    /// Until iOS has given a new keyboard its height, it is as high as the screen: the first row of keys
+    /// would fill the keyboard and the others lie below it.
+    private var space: CGRect {
+        guard wantedHeight > 0, bounds.height > wantedHeight * 1.6 else { return bounds }
+        return CGRect(x: 0, y: 0, width: bounds.width, height: wantedHeight)
     }
 
     func update(style: KeyboardStyle, layout: KeyboardLayout, showPinyin: Bool) {
@@ -277,7 +285,7 @@ final class KeyboardRootView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let b = bounds
+        let b = space
         let h = barHeight
         let top = stripHeight
         strip.frame = CGRect(x: 0, y: 0, width: b.width, height: TranslateStrip.height(isLandscape: isCompact))

@@ -42,7 +42,7 @@ final class SyncNode {
         if changed || !isRunning { stopLinks() }
         isRunning = true
         // What is on the clipboard now is newer than anything the others copied before.
-        if settings.clipboard { _ = ClipStore.look(read: false, share: false, exact: true) }
+        if settings.clipboard { ClipStore.glance() }
         connect()
     }
 

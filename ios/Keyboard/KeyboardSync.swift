@@ -77,16 +77,20 @@ final class KeyboardSync {
     private var toldDenied = false
     private func look(exact: Bool) {
         guard hasAccess else { return }
-        switch ClipStore.look(read: sendsCopies, share: true, exact: exact) {
-        case .copied:
-            node.push(clips: true)
-            changed()
-        case .denied:
-            guard !toldDenied else { return }
-            toldDenied = true
-            onNotice?("没有粘贴权限，复制的文字没有发到其他设备")
-        case .nothing, .protected:
-            break
+        guard sendsCopies else { return ClipStore.glance() }
+        ClipStore.look(share: true, exact: exact) { [weak self] look in
+            guard let self, self.isVisible else { return }   // gone before the user answered
+            switch look {
+            case .copied:
+                self.node.push(clips: true)
+                self.changed()
+            case .denied:
+                guard !self.toldDenied else { return }
+                self.toldDenied = true
+                self.onNotice?("没有粘贴权限，复制的文字没有发到其他设备")
+            case .nothing, .protected:
+                break
+            }
         }
     }
 
@@ -102,11 +106,12 @@ final class KeyboardSync {
     }
 
     /// The user wants the clipboard in the list, and with the others if there are any.
-    func readClipboard() -> ClipStore.Look {
-        guard hasAccess else { return .nothing }
-        let look = ClipStore.look(read: true, share: isSharing, exact: true)
-        if look == .copied { node.push(clips: true) }
-        return look
+    func readClipboard(_ then: @escaping @MainActor (ClipStore.Look) -> Void) {
+        guard hasAccess else { return then(.nothing) }
+        ClipStore.look(share: isSharing, exact: true) { [weak self] look in
+            if look == .copied { self?.node.push(clips: true) }
+            then(look)
+        }
     }
 
     /// Copies with the keyboard. From a password field the text stays out of the list.

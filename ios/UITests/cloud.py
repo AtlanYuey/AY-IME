@@ -16,7 +16,7 @@ PORT, LOG = int(sys.argv[1]), open(os.path.join(sys.argv[2], "cloud.txt"), "a", 
 PASSWORD, ME = "ABCDEFGHJKLMNPQRSTUF", "0123456789abcdef"
 LOGIN = "Basic " + base64.b64encode("ayu:gutes pass".encode()).decode()
 key = lambda info, n: HKDF(hashes.SHA256(), n, b"AY-IME cloud v1", info.encode()).derive(PASSWORD.encode())
-folders, files, mine = {"/dav", "/dav2"}, {}, [("yuè yǐng dié yī ", "月影蝶衣", 6)]
+folders, files, mine = {"/dav", "/dav2"}, {}, [("yuè yǐng dié yī ", "月颖蝶漪", 6)]
 now = lambda: int(time.time() * 1000)
 
 

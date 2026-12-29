@@ -164,7 +164,7 @@ try:
     until("the own configuration in both", lambda: all(
         json.loads(cloud("config" + at))["settings"]["input.fixTypos"]["v"] is False for at in ("", "?in=/dav2")))
     until("both are read and written", lambda: all(a["lastSync"] and not a["error"] for a in ask("cloud.get")["accounts"]), 150)
-    until("a word of the first storage is in the second", lambda: "月影蝶衣" in cloud("words?in=/dav2"), 90)
+    until("a word of the first storage is in the second", lambda: "月颖蝶漪" in cloud("words?in=/dav2"), 90)
 
     print("--- a change here")
     change(windows=dict(cornerRadius=9))

@@ -605,6 +605,12 @@ enum RimeSyncFiles {
     /// Merging our own export into the dictionary that it came from takes long and changes nothing.
     static func beforeMerge() {
         guard let own = installationID() else { return }
+        // librime notes the whole path of `sync`; on a phone set up from a backup it is another one.
+        let info = AppGroup.rimeUserDir.appendingPathComponent("installation.yaml")
+        if let text = try? String(contentsOf: info, encoding: .utf8), !text.contains(syncDir.path + "\"") {
+            let lines = text.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("sync_dir:") } + ["sync_dir: \"\(syncDir.path)\"\n"]
+            try? lines.joined(separator: "\n").write(to: info, atomically: true, encoding: .utf8)
+        }
         try? FileManager.default.removeItem(at: syncDir.appendingPathComponent(own, isDirectory: true))
         // A new dictionary: what the others send counts as new again.
         if !FileManager.default.fileExists(atPath: AppGroup.rimeUserDir.appendingPathComponent("wanxiang.userdb").path) {

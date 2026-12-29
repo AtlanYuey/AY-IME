@@ -60,6 +60,7 @@ ios/App/Resources/RimeShared/
 ios/App/Resources/Legal/
 ios/Keyboard/Fonts/
 ios/Keyboard/Predict/
+ios/Keyboard/Sense/
 
 # Windows build output
 windows/build/

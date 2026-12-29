@@ -31,6 +31,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var pairSymbols = true             // 《 gives 《》 with the caret in between
         var faces = true                   // 哈哈 also offers 😂 and (≧▽≦)
         var fixTypos = true                // nijao also offers 你好
+        var sense = true                   // 理解前文: a small model reads the text in front of the caret
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -43,6 +44,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             pairSymbols = (try? c.decode(Bool.self, forKey: .pairSymbols)) ?? true
             faces = (try? c.decode(Bool.self, forKey: .faces)) ?? true
             fixTypos = (try? c.decode(Bool.self, forKey: .fixTypos)) ?? true
+            sense = (try? c.decode(Bool.self, forKey: .sense)) ?? true
         }
     }
 

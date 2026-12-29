@@ -193,6 +193,7 @@ final class KeyboardViewController: UIInputViewController {
         refreshLayout()
         if engine.isStale { engine.reload(hasAccess: hasAccess) }
         else { engine.start(schema: schemaID, hasAccess: hasAccess) }
+        applySense()
         sync.keyboardAppeared(settings: settings, hasAccess: hasAccess)
         cloud.appeared(hasAccess: hasAccess)
         if page == .numbers { showCandidates() }
@@ -270,6 +271,7 @@ final class KeyboardViewController: UIInputViewController {
         super.didReceiveMemoryWarning()
         clearedText = ""
         deletedThisPress = ""
+        KeyboardSense.shared.close()
         if !isComposing, snapshot.candidates.count > 40 {
             snapshot = RimeSnapshot()
             showCandidates()
@@ -595,9 +597,14 @@ final class KeyboardViewController: UIInputViewController {
         feedback.configure(settings.keyboard, fullAccess: fullAccess)
         if engine.traditional != settings.input.traditional { engine.setTraditional(settings.input.traditional) }
         if !settings.input.nextWords { loadHistory() }
+        applySense()
         updateMarkedText()
         refreshLayout()
         updateHeight()
+    }
+
+    private func applySense() {
+        if hasAccess, settings.input.sense { KeyboardSense.shared.open() } else { KeyboardSense.shared.close(again: true) }
     }
 
     @objc private func dataDidDeploy() {
@@ -1081,6 +1088,7 @@ final class KeyboardViewController: UIInputViewController {
         mirror.reset()
         lastSelfEditTime = CACurrentMediaTime()
         preceding.wrote(text, now: lastSelfEditTime)
+        if chinese { KeyboardSense.shared.readSoon(preceding.text) }
         latin.typed(text, now: lastSelfEditTime)
         wroteText = true
         if marked.isEmpty {

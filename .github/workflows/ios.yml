@@ -7,6 +7,8 @@ on:
       - 'data/**'
       - 'tools/predict/**'
       - 'tools/grammar/**'
+      - 'tools/sense/**'
+      - 'shared/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
     inputs:
@@ -73,6 +75,26 @@ jobs:
             ios/Vendor/CRime.xcframework
             ios/Vendor/CRime.version.txt
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Restore the model library for iOS
+        id: sense
+        uses: actions/cache/restore@v6
+        with:
+          path: ios/Vendor/AYSense.xcframework
+          key: sense-ios-${{ hashFiles('ios/scripts/build-sense.sh', 'shared/sense/**', 'data/sense/model.json') }}
+
+      - name: Build the model library for iOS
+        if: steps.sense.outputs.cache-hit != 'true'
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          bash ios/scripts/build-sense.sh
+
+      - name: Save the model library for iOS
+        if: steps.sense.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ios/Vendor/AYSense.xcframework
+          key: ${{ steps.sense.outputs.cache-primary-key }}
 
       - name: Bundle Rime data
         run: bash ios/scripts/prepare-data.sh
@@ -154,12 +176,35 @@ jobs:
           key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
           fail-on-cache-miss: true
 
-      - name: Prepare
+      - name: Newest Xcode
         run: |
           if [[ "$(xcodebuild -version | head -1)" != "Xcode 26"* ]]; then
             sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           fi
           xcodebuild -version
+
+      - name: Restore the model library for iOS
+        id: sense
+        uses: actions/cache/restore@v6
+        with:
+          path: ios/Vendor/AYSense.xcframework
+          key: sense-ios-${{ hashFiles('ios/scripts/build-sense.sh', 'shared/sense/**', 'data/sense/model.json') }}
+
+      - name: Build the model library for iOS
+        if: steps.sense.outputs.cache-hit != 'true'
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          bash ios/scripts/build-sense.sh
+
+      - name: Save the model library for iOS
+        if: steps.sense.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ios/Vendor/AYSense.xcframework
+          key: ${{ steps.sense.outputs.cache-primary-key }}
+
+      - name: Prepare
+        run: |
           bash ios/scripts/prepare-data.sh
           # Homebrew has no ready-made one for Intel any more and would compile it for minutes.
           if ! command -v xcodegen >/dev/null; then

@@ -4,7 +4,7 @@ import Foundation
 /// The app tells about its text a moment after every change, and a fast typist has begun the next
 /// word by then, so the keyboard remembers what it wrote itself.
 struct Preceding {
-    private var text = ""        // in front of the caret, as far as known
+    private(set) var text = ""   // in front of the caret, as far as known
     private var last = ""        // the last text written …
     private var time = -Double.infinity   // … and when
 
@@ -12,9 +12,11 @@ struct Preceding {
     static let patience = 0.6
     /// The model looks back five characters.
     static let length = 8
+    /// The small model reads a little more than this (shared/sense).
+    static let memory = 80
 
     mutating func wrote(_ new: String, now: Double) {
-        text = String((text + new).suffix(64))
+        text = String((text + new).suffix(Self.memory))
         last = new
         time = now
     }
@@ -28,10 +30,10 @@ struct Preceding {
         String(line(told: told, now: now).reversed().prefix(Self.length).prefix(while: Self.isChinese).reversed())
     }
 
-    /// Everything known to be in front of the caret, up to 64 characters.
+    /// Everything known to be in front of the caret, up to 80 characters.
     mutating func line(told: String?, now: Double) -> String {
         let told = told ?? ""
-        if now - time >= Self.patience || last.isEmpty || told.hasSuffix(last) { text = String(told.suffix(64)) }
+        if now - time >= Self.patience || last.isEmpty || told.hasSuffix(last) { text = String(told.suffix(Self.memory)) }
         return text
     }
 

@@ -5,6 +5,8 @@ on:
     paths:
       - 'windows/**'
       - 'data/**'
+      - 'shared/**'
+      - 'tools/sense/**'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
@@ -104,6 +106,31 @@ jobs:
           & $dumpbin /nologo /loadconfig build/arm64x/AYIME.arm64x.dll | Select-String -Pattern 'dynamic|ARM64X|CHPE' | Select-Object -First 8
           & $dumpbin /nologo /exports build/arm64x/AYIME.arm64x.dll | Select-String 'Dll'
 
+      # The small language model as a library of its own, for processors with and without AVX2.
+      - name: Restore the model library
+        id: sense
+        uses: actions/cache@v6
+        with:
+          path: build/sense
+          key: sense-windows-${{ hashFiles('shared/sense/**', 'data/sense/model.json') }}
+
+      - name: Build the model library
+        if: steps.sense.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          tools/sense/fetch.sh runtime "$PWD/deps/llama"
+          for simd in OFF ON; do
+            (cmake -S shared/sense -B "build/sense-$simd" -A x64 -DLLAMA_DIR="$(cygpath -m "$PWD/deps/llama")" -DAY_SENSE_AVX2=$simd > "build/sense-$simd.log" 2>&1 &&
+             cmake --build "build/sense-$simd" --config Release --target ay_sense --parallel 2 >> "build/sense-$simd.log" 2>&1) &
+          done
+          wait
+          mkdir -p build/sense
+          for dll in base avx2; do
+            find build/sense-OFF build/sense-ON -name "AYIMESense.$dll.dll" -exec cp {} build/sense/ \;
+            test -s "build/sense/AYIMESense.$dll.dll" || { grep -hE "error|Error" build/sense-*.log | head -40; tail -20 build/sense-*.log; exit 1; }
+          done
+          ls -la build/sense
+
       - name: Rime data, fonts and licenses
         shell: bash
         env:
@@ -119,6 +146,7 @@ jobs:
           Copy-Item build/x86/Release/AYIME.x86.dll stage/
           Copy-Item build/arm64x/AYIME.arm64x.dll stage/
           Copy-Item "$env:RIME_BIN_DIR/*.dll" stage/
+          Copy-Item build/sense/*.dll stage/
           Copy-Item windows/resources/ayime.ico stage/
           New-Item -ItemType Directory -Force stage/settings | Out-Null
           Copy-Item windows/settings/ui/* stage/settings/

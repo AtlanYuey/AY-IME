@@ -67,6 +67,7 @@ final class KeyboardEngine {
             if oldSession != 0 { rime.destroySession(oldSession) }
             rime.shutDown()
             rime.setUp(appName: "keyboard")
+            rime.onAsk = { KeyboardSense.shared.answer($0) }
             rime.initialize(build: build)
             let s = rime.createSession()
             if s != 0 {
@@ -190,9 +191,11 @@ final class KeyboardEngine {
     }
 
     /// The text that the next word follows on: `text` for the language model (data/rime/lua/ay_context.lua),
-    /// the whole `line` for signs behind numbers (ay_symbols.lua).
+    /// the whole `line` for signs behind numbers (ay_symbols.lua) and for the small model.
     func follow(on text: String, line: String) {
         guard isReady else { return }
+        KeyboardSense.shared.follow(line)
+        rime.setProperty(session, "ay_sense", KeyboardSense.shared.path)
         rime.setProperty(session, "ay_line", line)
         rime.setProperty(session, "ay_before", text)
     }

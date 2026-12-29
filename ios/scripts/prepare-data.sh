@@ -6,8 +6,9 @@
 #   - AtlanYuey Sans SC and AtlanYuey Sans R SC (variable fonts), placed in the keyboard extension
 #   - what the keyboard needs to look ahead (next words, letter statistics), made from the dictionaries
 #   - license texts shown in the app
-# Output: ios/App/Resources/RimeShared (+ Legal files), ios/Keyboard/Fonts and ios/Keyboard/Predict,
-# ignored by git.
+#   - the small language model that reads the text in front of the caret (data/sense/model.json)
+# Output: ios/App/Resources/RimeShared (+ Legal files), ios/Keyboard/Fonts, ios/Keyboard/Predict and
+# ios/Keyboard/Sense, ignored by git.
 # Needs: gh (authenticated via GH_TOKEN in CI), curl, unzip, a C++ compiler.
 set -euo pipefail
 
@@ -76,6 +77,10 @@ cp "$ROOT/LICENSE" "$IOS_DIR/App/Resources/Legal/LICENSE.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$IOS_DIR/App/Resources/Legal/THIRD_PARTY_NOTICES.md"
 cat "$ROOT/data/ai/NOTICE" "$ROOT/data/ai/LICENSE" "$ROOT/data/ai/icons/LICENSE.txt" \
   > "$IOS_DIR/App/Resources/Legal/AI-Catalog-LICENSE.txt"
+
+echo "==> small language model"
+rm -rf "$IOS_DIR/Keyboard/Sense"
+bash "$ROOT/tools/sense/fetch.sh" model "$IOS_DIR/Keyboard/Sense/model.gguf"
 
 echo "==> AtlanYuey Sans"
 FONT_VERSION="1.0"

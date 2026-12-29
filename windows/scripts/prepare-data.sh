@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Collects what the Windows edition ships besides the binaries:
-#   data/   万象拼音 base package + today's AY hot words + version stamp
+#   data/   万象拼音 base package + today's AY hot words + version stamp + the small language model
 #   fonts/  AtlanYuey Sans SC and AtlanYuey Sans R SC (variable, unmodified, with their license)
 #   legal/  LICENSE and THIRD_PARTY_NOTICES.md
 # Usage: prepare-data.sh [stage-dir]   (default: windows/build/stage)
@@ -73,6 +73,9 @@ PYEOF
 )"
 echo "wx-${wx_version:-unknown}+hot-$hot_version+$data_hash" > "$DATA/ay_data_version.txt"
 cat "$DATA/ay_data_version.txt"
+
+echo "==> small language model"
+bash "$ROOT/tools/sense/fetch.sh" model "$DATA/sense/model.gguf"
 
 echo "==> AtlanYuey Sans"
 for package in AtlanYuey-Sans-SC AtlanYuey-Sans-R-SC; do

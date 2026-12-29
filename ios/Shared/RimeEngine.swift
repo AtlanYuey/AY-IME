@@ -33,6 +33,9 @@ final class RimeEngine: @unchecked Sendable {
     private var appName = "app"
     private(set) var isSetUp = false
     private(set) var isInitialized = false
+    /// The engine asks which word goes on from the text in front (data/rime/lua/ay_rank.lua). Called
+    /// from inside the engine: nothing may be told to it here.
+    var onAsk: ((UnsafePointer<CChar>) -> Void)?
 
     private init() {
         api = rime_get_api()
@@ -77,6 +80,12 @@ final class RimeEngine: @unchecked Sendable {
     func initialize(build: URL) {
         guard isSetUp, !isInitialized else { return }
         var traits = makeTraits(build: build)
+        if onAsk != nil {
+            api.pointee.set_notification_handler!({ _, _, type, value in
+                guard let type, let value, strcmp(type, "property") == 0, strncmp(value, "ay_ask=", 7) == 0 else { return }
+                RimeEngine.shared.onAsk?(value + 7)
+            }, nil)
+        }
         api.pointee.initialize!(&traits)
         // Dictionary sync runs as deployer tasks, which come with these modules.
         api.pointee.deployer_initialize!(&traits)

@@ -34,6 +34,9 @@ cp -R "$SRC/." "$DATA/"
 # Other front ends' configs, docs and samples are not used.
 rm -f "$DATA"/weasel*.yaml "$DATA"/squirrel*.yaml "$DATA"/*.trime.yaml "$DATA"/*.md "$DATA"/*.png
 rm -rf "$DATA"/.github "$DATA"/custom 2>/dev/null || true
+# 万象's examples of custom phrases go in front of everything: 吧 for "b", a whole poem for "jys".
+awk -F'\t' '$2 != "b" && $2 != "jys" && $2 != "xgsj"' "$DATA/custom_phrase.dict.yaml" > "$WORK/phrases"
+mv "$WORK/phrases" "$DATA/custom_phrase.dict.yaml"
 cp "$ROOT"/data/rime/lua/*.lua "$DATA/lua/"
 cp "$ROOT"/data/rime/*.txt "$ROOT"/data/rime/*.bin "$ROOT"/data/latin/es_words.tsv "$ROOT"/data/latin/es_next.tsv "$DATA/"
 

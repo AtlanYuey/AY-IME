@@ -36,6 +36,9 @@ rm -f "$OUT"/weasel*.yaml "$OUT"/squirrel*.yaml "$OUT"/*.md "$OUT"/*.png "$OUT"/
 rm -rf "$OUT"/.github "$OUT"/custom "$OUT"/简纯+.trime.yaml 2>/dev/null || true
 
 echo "==> language model"
+# 万象's examples of custom phrases go in front of everything: 吧 for "b", a whole poem for "jys".
+awk -F'\t' '$2 != "b" && $2 != "jys" && $2 != "xgsj"' "$OUT/custom_phrase.dict.yaml" > "$WORK/phrases"
+mv "$WORK/phrases" "$OUT/custom_phrase.dict.yaml"
 cp "$ROOT"/data/rime/lua/*.lua "$OUT/lua/"
 cp "$ROOT"/data/rime/*.txt "$ROOT"/data/rime/*.bin "$OUT/"
 curl -fsSL --retry 3 -o "$WORK/full.gram" \

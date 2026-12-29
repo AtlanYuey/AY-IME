@@ -202,7 +202,8 @@ local function weigh(env, found, keys)
             local likely = list[item.cand.text]
             local own = likely and sum + likely or math.min(item.own, sum + list.least)
             if not item.learned then
-                item.score, item.alone = item.score + own - item.alone, own
+                -- Rounded, or equal ones lose their order.
+                item.score, item.alone = math.floor((item.score + own - item.alone) * 1e6 + 0.5) / 1e6, own
             end
             item.own = own
         end

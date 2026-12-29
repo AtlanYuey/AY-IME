@@ -110,10 +110,16 @@ struct EngineState: Codable, Equatable, Sendable {
     var dataVersion: String = ""        // version of the bundled scheme data that was copied
     var deployedConfigHash: String = "" // hash of the generated config at last deploy
     var deployStamp: Double = 0         // time of last successful deploy
-    var hotwordsVersion: String = ""    // installed hot-word dictionary version
     var hotwordsCheckedAt: Double = 0
     var lastDeployError: String?
     private var build: String?          // folder with the compiled data in use; nil: "build"
+    private var words: String?          // optional: states written up to b20 do not have it
+
+    /// Version of the installed hot words and words of topics.
+    var wordsVersion: String {
+        get { words ?? "" }
+        set { words = newValue }
+    }
 
     var buildDir: URL { AppGroup.rimeUserDir.appendingPathComponent(build ?? "build", isDirectory: true) }
 

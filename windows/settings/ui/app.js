@@ -365,7 +365,7 @@ function renderGrammar(g = {}) {
 }
 
 function renderStatus(state = {}, running = true) {
-  $("#hot-version").textContent = state.hotwordsVersion || "随安装包";
+  $("#hot-version").textContent = state.wordsVersion || "随安装包";
   $("#hot-checked").textContent = relativeTime(state.hotwordsCheckedAt);
   const dv = String(state.dataVersion || "");
   const m = dv.match(/^wx-([^+]*)\+hot-([^+]*)/);
@@ -691,7 +691,7 @@ function setupChrome() {
 
   $("#hot-check").addEventListener("click", () => {
     send({ cmd: "hotwords" });
-    toast("正在检查热词…");
+    toast("正在检查词库更新…");
     setTimeout(() => send({ cmd: "status" }), 5000);
   });
   $("#deploy").addEventListener("click", () => {

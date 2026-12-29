@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Collects what the Windows edition ships besides the binaries:
-#   data/   万象拼音 base package + today's AY hot words + version stamp + the small language model
+#   data/   万象拼音 base package + today's AY words (hot words, games and other topics) + version stamp + the small language model
 #   fonts/  AtlanYuey Sans SC and AtlanYuey Sans R SC (variable, unmodified, with their license)
 #   legal/  LICENSE and THIRD_PARTY_NOTICES.md
 # Usage: prepare-data.sh [stage-dir]   (default: windows/build/stage)
@@ -37,23 +37,11 @@ rm -rf "$DATA"/.github "$DATA"/custom 2>/dev/null || true
 cp "$ROOT"/data/rime/lua/*.lua "$DATA/lua/"
 cp "$ROOT"/data/rime/*.txt "$ROOT"/data/rime/*.bin "$ROOT"/data/latin/es_words.tsv "$ROOT"/data/latin/es_next.tsv "$DATA/"
 
-echo "==> AY hot words"
-base="https://github.com/$REPO/releases/download/hotwords"
-curl -fsSL --retry 3 -o "$DATA/ay_hotwords.dict.yaml" "$base/ay_hotwords.dict.yaml"
-curl -fsSL --retry 3 -o "$DATA/ay_hotwords.manifest.json" "$base/manifest.json"
-"$PY" - "$DATA/ay_hotwords.dict.yaml" "$DATA/ay_hotwords.manifest.json" <<'PYEOF'
-import hashlib, json, sys
-dict_path, manifest_path = sys.argv[1], sys.argv[2]
-m = json.load(open(manifest_path, encoding="utf-8"))
-raw = open(dict_path, "rb").read()
-got_sha = hashlib.sha256(raw).hexdigest()
-if len(raw) != int(m["size"]) or got_sha != str(m["sha256"]).lower():
-    raise SystemExit(f"hotwords integrity mismatch: size={len(raw)} vs {m['size']}, sha={got_sha} vs {m['sha256']}")
-PYEOF
+echo "==> AY words: hot words, games and other topics"
+hot_version="$("$PY" "$ROOT/tools/hotwords/fetch_words.py" "$DATA" "$REPO")"
 
 echo "==> version stamp"
 wx_version="$(cat "$DATA/version.txt" 2>/dev/null | tr -d '\r\n' || echo unknown)"
-hot_version="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$DATA/ay_hotwords.manifest.json")"
 data_hash="$("$PY" - "$DATA" <<'PYEOF'
 import hashlib, os, sys
 root = sys.argv[1]

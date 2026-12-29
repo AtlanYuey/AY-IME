@@ -24,6 +24,7 @@ namespace {
 constexpr wchar_t kHost[] = L"github.com";
 constexpr wchar_t kBasePath[] = L"/AtlanYuey/AY-IME/releases/download/hotwords/";
 constexpr size_t kMaxHotwordBytes = 32u * 1024 * 1024;
+constexpr const char* kFiles[] = {"ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin"};
 std::mutex g_stateMutex;
 
 std::wstring QueryHeader(HINTERNET request, DWORD query) {
@@ -130,14 +131,6 @@ std::string ToLowerAscii(std::string s) {
     return s;
 }
 
-bool ValidManifestFileName(const std::string& s) {
-    if (s.empty() || s.size() > 128 || s[0] == '.' || s.find("..") != std::string::npos) return false;
-    return std::all_of(s.begin(), s.end(), [](unsigned char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-               c == '.' || c == '_' || c == '-';
-    });
-}
-
 double Now() {
     using namespace std::chrono;
     return double(duration_cast<seconds>(system_clock::now().time_since_epoch()).count());
@@ -181,9 +174,10 @@ EngineState EngineState::Load() {
     if (!json::Parse(ReadTextFile(FilePath()), v)) return s;
     if (auto x = v.get("dataVersion")) s.dataVersion = x->asString("");
     if (auto x = v.get("deployedConfigHash")) s.deployedConfigHash = x->asString("");
+    s.deployedWords = json::Text(v, "deployedWords");
     if (auto x = v.get("build"); x && x->asString("") == "build-b") s.build = "build-b";
     if (auto x = v.get("deployStamp")) s.deployStamp = x->asNumber(0);
-    if (auto x = v.get("hotwordsVersion")) s.hotwordsVersion = x->asString("");
+    if (auto x = v.get("wordsVersion")) s.hotwordsVersion = x->asString("");
     if (auto x = v.get("hotwordsCheckedAt")) s.hotwordsCheckedAt = x->asNumber(0);
     return s;
 }
@@ -194,7 +188,8 @@ void EngineState::Save() const {
     snprintf(numbers, sizeof numbers, "  \"deployStamp\": %.0f,\n  \"hotwordsCheckedAt\": %.0f,\n", deployStamp,
              hotwordsCheckedAt);
     std::string out = "{\n  \"dataVersion\": " + json::Quote(dataVersion) + ",\n  \"deployedConfigHash\": " +
-                      json::Quote(deployedConfigHash) + ",\n  \"build\": " + json::Quote(build) + ",\n" + numbers + "  \"hotwordsVersion\": " +
+                      json::Quote(deployedConfigHash) + ",\n  \"deployedWords\": " + json::Quote(deployedWords) +
+                      ",\n  \"build\": " + json::Quote(build) + ",\n" + numbers + "  \"wordsVersion\": " +
                       json::Quote(hotwordsVersion) + "\n}\n";
     fs::path target = FilePath();
     fs::path tmp = target;
@@ -214,57 +209,76 @@ void EngineState::Save() const {
     }
 }
 
-HotwordResult UpdateHotwords(const fs::path& userDir, const std::string& bundledVersion, std::string& message) {
-    EngineState state = EngineState::Load();
-    std::string manifestText;
-    if (!HttpGet(kHost, INTERNET_DEFAULT_HTTPS_PORT, std::wstring(kBasePath) + L"manifest.json", manifestText)) {
+void ForgetHotwords(const fs::path& userDir, bool downloaded) {
+    std::error_code ec;
+    // Up to 0.1.70 the hot words were a dictionary of their own.
+    for (const wchar_t* name : {L"ay_hotwords.dict.yaml", L"ay_hotwords.schema.yaml"}) fs::remove(userDir / name, ec);
+    if (!downloaded) return;
+    for (const char* name : kFiles) fs::remove(userDir / name, ec);
+}
+
+HotwordResult UpdateHotwords(const fs::path& sharedDir, const fs::path& userDir, const std::string& bundledVersion,
+                             std::string& message) {
+    std::string text;
+    json::Value m;
+    if (!HttpGet(kHost, INTERNET_DEFAULT_HTTPS_PORT, std::wstring(kBasePath) + L"words.json", text)) {
         message = "network";
         return HotwordResult::Failed;
     }
-    json::Value m;
-    if (!json::Parse(manifestText, m)) { message = "manifest"; return HotwordResult::Failed; }
-    std::string version = m.get("version") ? m.get("version")->asString("") : "";
-    std::string file = m.get("file") ? m.get("file")->asString("") : "";
-    std::string sha = ToLowerAscii(m.get("sha256") ? m.get("sha256")->asString("") : "");
-    if (version.empty() || !ValidManifestFileName(file) || sha.size() != 64) {
-        message = "manifest";
-        return HotwordResult::Failed;
-    }
+    message = "manifest";
+    if (!json::Parse(text, m)) return HotwordResult::Failed;
+    const std::string version = json::Text(m, "version");
+    const json::Value* files = m.get("files");
+    if (version.empty() || !files || files->type != json::Value::Type::Array) return HotwordResult::Failed;
+
+    EngineState state = EngineState::Load();
     state.hotwordsCheckedAt = Now();
-    const fs::path target = userDir / L"ay_hotwords.dict.yaml";
-    const std::string installed = state.hotwordsVersion.empty() ? bundledVersion : state.hotwordsVersion;
-    std::error_code ec;
-    if (!installed.empty() && CompareVersions(version, installed) <= 0 &&
-        (fs::exists(target, ec) || installed == bundledVersion)) {
+    const std::string installed =
+        CompareVersions(state.hotwordsVersion, bundledVersion) >= 0 ? state.hotwordsVersion : bundledVersion;
+    if (!installed.empty() && CompareVersions(version, installed) <= 0) {
         state.Save();
         message = installed;
         return HotwordResult::UpToDate;
     }
-    std::string dict;
-    std::wstring wfile(file.begin(), file.end());
-    if (!HttpGet(kHost, INTERNET_DEFAULT_HTTPS_PORT, std::wstring(kBasePath) + wfile, dict)) {
-        message = "download";
-        return HotwordResult::Failed;
-    }
-    const std::string gotSha = Sha256(dict);
-    if (gotSha.empty() || gotSha != sha) {
-        message = "download";
-        return HotwordResult::Failed;
-    }
+    // Only what differs from the file in use: hot words change every day, the rest hardly ever.
+    std::error_code ec;
     fs::create_directories(userDir, ec);
-    fs::path tmp = target;
-    tmp += L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
-    bool writeOk = false;
-    {
+    std::vector<std::pair<fs::path, fs::path>> fresh;   // temporary file → its place
+    auto drop = [&] { for (auto& [from, to] : fresh) fs::remove(from, ec); };
+    int known = 0;
+    for (const json::Value& item : files->array) {
+        const std::string name = json::Text(item, "file"), sha = ToLowerAscii(json::Text(item, "sha256"));
+        if (std::find(std::begin(kFiles), std::end(kFiles), name) == std::end(kFiles)) continue;   // for later versions
+        ++known;
+        const fs::path own = userDir / name;
+        if (Sha256(ReadTextFile(fs::exists(own, ec) ? own : sharedDir / name)) == sha) continue;
+        std::string data;
+        message = "download";
+        if (!HttpGet(kHost, INTERNET_DEFAULT_HTTPS_PORT, std::wstring(kBasePath) + std::wstring(name.begin(), name.end()), data) ||
+            sha.size() != 64 || Sha256(data) != sha) {
+            drop();
+            return HotwordResult::Failed;
+        }
+        fs::path tmp = own;
+        tmp += L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+        fresh.emplace_back(tmp, own);
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (f) {
-            f.write(dict.data(), std::streamsize(dict.size()));
-            f.flush();
-            writeOk = bool(f);
+        f.write(data.data(), std::streamsize(data.size()));
+        f.close();
+        if (!f) {
+            drop();
+            message = "write";
+            return HotwordResult::Failed;
         }
     }
-    if (!writeOk || !MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        fs::remove(tmp, ec);
+    if (known != int(std::size(kFiles))) {
+        drop();
+        message = "manifest";
+        return HotwordResult::Failed;
+    }
+    for (auto& [from, to] : fresh) {
+        if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) continue;
+        drop();
         message = "write";
         return HotwordResult::Failed;
     }
@@ -274,7 +288,7 @@ HotwordResult UpdateHotwords(const fs::path& userDir, const std::string& bundled
     latest.hotwordsCheckedAt = state.hotwordsCheckedAt;
     latest.Save();
     message = version;
-    return HotwordResult::Updated;
+    return fresh.empty() ? HotwordResult::UpToDate : HotwordResult::Updated;
 }
 
 }  // namespace ayime

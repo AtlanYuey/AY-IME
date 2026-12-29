@@ -76,7 +76,7 @@ struct HomeView: View {
                     }
                     NavigationLink { DictionaryView() } label: {
                         SettingsRow(title: "词库与热词", symbol: "books.vertical.fill", color: .pink,
-                                    detail: model.engineState.hotwordsVersion.isEmpty ? nil : model.engineState.hotwordsVersion)
+                                    detail: model.engineState.wordsVersion.isEmpty ? nil : model.engineState.wordsVersion)
                     }
                 }
 

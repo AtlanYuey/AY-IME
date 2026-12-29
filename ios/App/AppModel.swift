@@ -222,7 +222,7 @@ final class AppModel {
             case .upToDate(let version):
                 hotwordMessage = userInitiated ? "已是最新（\(version)）" : nil
             case .updated(let version, let count):
-                hotwordMessage = "已更新到 \(version)，共 \(count) 个热词"
+                hotwordMessage = "已更新到 \(version)，共 \(count) 个词"
                 await deploy()
             }
         } catch {

@@ -23,8 +23,9 @@ AY-IME 在构建时下载并打包以下组件。它们不存放在本仓库中�
 | [AY Translate](https://github.com/AtlanYuey/AY_Translate)（源自 Bahaa 的 [Translate Screen](https://github.com/0xffvirus/translate-screen)） | AI 服务目录、语言列表与翻译提示词（`data/ai/catalog.json`） | Apache-2.0（全文与声明见 `data/ai/LICENSE`、`data/ai/NOTICE`） |
 | [Android 键盘的西班牙语词表](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/)（The Android Open Source Project） | 西班牙语单词与词频（`data/latin/es_words.tsv`，由 `tools/latin` 改写生成，存放在本仓库） | Apache-2.0 |
 | [Tatoeba](https://tatoeba.org/) 西班牙语例句（各句作者） | 统计西班牙语单词的常用程度与下一个词（`data/latin/es_next.tsv`，只含统计结果，不含例句） | CC-BY-2.0 |
+| [Tatoeba](https://tatoeba.org/) 中文例句（各句作者），用 [jieba](https://github.com/fxsj/jieba)、[pypinyin](https://github.com/mozillazg/python-pinyin) 与 [OpenCC](https://github.com/BYVoid/OpenCC) 处理 | 统计口语里单个字的常用程度（`data/rime/ay_chars.txt`，由 `tools/spoken` 生成，只含统计结果，不含例句） | CC-BY-2.0 |
 | [LobeHub Icons](https://github.com/lobehub/lobe-icons) | AI 服务图标（`data/ai/icons`，存放在本仓库） | MIT（各标志的商标权归原公司所有） |
 
-## 每日热词数据
+## 热词与主题词库
 
-每日热词来自搜狗拼音公开的细胞词库，经脚本转换为 Rime 词典格式。词条版权归原权利人所有。
+热词，以及二次元游戏、剑网三等主题的词，来自搜狗拼音公开的细胞词库和人工整理的 `tools/hotwords/common.txt`，经脚本转换为 Rime 词典格式。词条版权归原权利人所有；游戏名、角色名等商标归各自的公司所有，本项目与它们没有关联。

@@ -154,7 +154,7 @@ Server::Server(HINSTANCE instance) : instance_(instance) {
     userDir_ = Settings::Directory() / L"Rime";
     bundledDataVersion_ = Trim(ReadTextFile(dataDir_ / L"ay_data_version.txt"));
     json::Value manifest;
-    if (json::Parse(ReadTextFile(dataDir_ / L"ay_hotwords.manifest.json"), manifest) && manifest.get("version"))
+    if (json::Parse(ReadTextFile(dataDir_ / L"ay_words.json"), manifest) && manifest.get("version"))
         bundledHotwordsVersion_ = manifest.get("version")->asString("");
 }
 
@@ -1124,12 +1124,10 @@ void Server::DeployOnce(int work) {
     EngineState state = EngineState::Load();
     // If an installer upgrade bundled newer hot words than an older downloaded user dict,
     // remove the stale user copy so librime builds from the newer shared data.
-    if (!bundledHotwordsVersion_.empty() &&
-        CompareVersions(bundledHotwordsVersion_, state.hotwordsVersion) > 0) {
-        std::error_code ec;
-        fs::remove(userDir_ / L"ay_hotwords.dict.yaml", ec);
-    }
+    ForgetHotwords(userDir_, !bundledHotwordsVersion_.empty() &&
+                                 CompareVersions(bundledHotwordsVersion_, state.hotwordsVersion) > 0);
 
+    const std::string words = bundledDataVersion_ + " " + state.hotwordsVersion;
     auto folder = [&](const std::string& name) { return userDir_ / Utf8ToWide(name); };
     bool open = rime_.IsStarted();
     bool usable = builder::Usable(folder(state.build));
@@ -1137,14 +1135,14 @@ void Server::DeployOnce(int work) {
     if (usable && (!open || (work & kReopen))) usable = open = OpenEngine(folder(state.build), s.grammarModel, false).value_or(false);
     if (!running_) return;
     if (usable && !(work & (kCompile | kRebuild)) && state.dataVersion == bundledDataVersion_ &&
-        state.deployedConfigHash == hash) {
+        state.deployedConfigHash == hash && state.deployedWords == words) {
         PostMessageW(hwnd_, WM_APP_DEPLOYED, 1, 0);
         return;
     }
 
     const std::string target = !usable ? state.build : state.build == "build" ? "build-b" : "build";
     if (work & kRebuild || !usable) builder::Clear(folder(target));
-    else builder::Prepare(folder(state.build), folder(target));
+    else builder::Prepare(folder(state.build), folder(target), state.deployedWords != words);
     log::Write("build: " + target + (work & kRebuild || !usable ? " from scratch" : ""));
     const ULONGLONG started = GetTickCount64();
     const builder::Result result =
@@ -1168,6 +1166,7 @@ void Server::DeployOnce(int work) {
         state = EngineState::Load();
         state.dataVersion = bundledDataVersion_;
         state.deployedConfigHash = hash;
+        state.deployedWords = words;
         state.deployStamp = NowSeconds();
         state.build = target;
         state.Save();
@@ -1322,7 +1321,7 @@ void Server::StartHotwordUpdate(bool userInitiated) {
         HotwordResult result = HotwordResult::UpToDate;
         if (running_ && (userInitiated || (s.hotwordsAutoUpdate && due))) {
             std::string message;
-            result = UpdateHotwords(userDir_, bundledHotwordsVersion_, message);
+            result = UpdateHotwords(dataDir_, userDir_, bundledHotwordsVersion_, message);
         }
         updatingHotwords_ = false;
         if (running_) PostMessageW(hwnd_, WM_APP_HOTWORDS, WPARAM(result), 0);

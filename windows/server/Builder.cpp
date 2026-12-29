@@ -22,13 +22,16 @@ bool Usable(const fs::path& staging) {
     return fs::exists(staging / L"wanxiang.schema.yaml", ec) && fs::exists(staging / L"wanxiang.table.bin", ec);
 }
 
-void Prepare(const fs::path& from, const fs::path& to) {
+void Prepare(const fs::path& from, const fs::path& to, bool newWords) {
     std::error_code ec;
     fs::create_directories(to, ec);
     std::set<std::wstring> keep;
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         if (!entry.is_regular_file(ec)) continue;   // 万象 keeps two databases of its own there
         const fs::path name = entry.path().filename();
+        if (name.wstring().starts_with(L"ay_hotwords")) continue;   // not used since 0.1.71
+        // librime still has the old table open while it writes the new one.
+        if (newWords && (name == L"ay_hot.table.bin" || name == L"ay_topics.table.bin")) continue;
         keep.insert(name.wstring());
         const fs::path target = to / name;
         std::error_code e1, e2, e3, e4;

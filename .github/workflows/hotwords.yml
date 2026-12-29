@@ -2,7 +2,11 @@ name: Hotwords
 
 # Polls the upstream sources every hour and rebuilds only when something changed:
 # the Sogou cell dictionaries (compared by hash) or the wanxiang release used for
-# de-duplication. Clients pick up a new version within a few hours.
+# de-duplication. The lists of games and other topics change rarely and are looked at once a day.
+# Clients pick up a new version within a few hours.
+#
+# ay_hotwords.dict.yaml and manifest.json are for versions up to 0.1.70 (Windows) and b20 (iOS);
+# newer ones read words.json and the files in it.
 on:
   schedule:
     - cron: '23 * * * *'
@@ -39,7 +43,7 @@ jobs:
           mkdir -p prev
           if gh release view hotwords -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release download hotwords -R "$GITHUB_REPOSITORY" -D prev \
-              -p manifest.json -p state.json
+              -p manifest.json -p state.json -p words.json -p lists.json.gz
           else
             echo "No previous release yet"
           fi
@@ -61,8 +65,25 @@ jobs:
           [[ "$FORCE" == "true" ]] && args+=(--force)
           python3 tools/hotwords/build_hotwords.py "${args[@]}"
 
-      - name: Fetch main dictionary for de-duplication
-        if: steps.check.outputs.changed == 'true'
+      - name: Look at the lists of topics
+        id: topics
+        env:
+          FORCE: ${{ github.event_name == 'push' || inputs.force == true }}
+          HOT: ${{ steps.check.outputs.changed }}
+        run: |
+          mkdir -p prev
+          lists=false
+          if [[ "$FORCE" == "true" || ! -f prev/lists.json.gz || "$(date -u +%H)" == "19" ]]; then
+            python3 tools/hotwords/build_words.py --refresh --lists prev/lists.json.gz | tee refresh.log
+            grep -q '^lists changed' refresh.log && lists=true
+          fi
+          build=false
+          [[ "$FORCE" == "true" || "$HOT" == "true" || "$lists" == "true" || ! -f prev/words.json ]] && build=true
+          echo "lists=$lists" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch main dictionary
+        if: steps.topics.outputs.build == 'true'
         env:
           TAG: ${{ steps.check.outputs.wanxiang }}
         run: |
@@ -79,6 +100,36 @@ jobs:
           [[ -f prev/state.json ]] && args+=(--state prev/state.json)
           [[ -f prev/manifest.json ]] && args+=(--previous-manifest prev/manifest.json)
           python3 tools/hotwords/build_hotwords.py "${args[@]}"
+
+      - name: Build the words of the main dictionary
+        if: steps.topics.outputs.build == 'true'
+        run: |
+          mkdir -p words
+          state=prev/state.json
+          [[ -f out/state.json ]] && state=out/state.json
+          args=(--lists prev/lists.json.gz --state "$state" --main-dir wanxiang/base --out-dir words)
+          [[ -f prev/words.json ]] && args+=(--previous prev/words.json)
+          python3 tools/hotwords/build_words.py "${args[@]}"
+
+      - name: Publish the words of the main dictionary
+        if: steps.topics.outputs.build == 'true'
+        env:
+          LISTS: ${{ steps.topics.outputs.lists }}
+        run: |
+          put() { gh release upload hotwords -R "$GITHUB_REPOSITORY" --clobber "$@"; }
+          if [[ "$LISTS" == "true" ]]; then put prev/lists.json.gz; fi
+          new=$(jq -r .version words/words.json)
+          if [[ "$new" == "$(jq -r .version prev/words.json 2>/dev/null || echo none)" ]]; then
+            echo "Content unchanged, keeping version $new"
+            exit 0
+          fi
+          # The files that changed first, the manifest last: clients check them against it.
+          for file in $(jq -r '.files[].file' words/words.json); do
+            sum() { jq -r --arg f "$file" '.files[] | select(.file == $f) | .sha256' "$1" 2>/dev/null; }
+            if [[ "$(sum words/words.json)" != "$(sum prev/words.json || true)" ]]; then put "words/$file"; fi
+          done
+          put words/words.json
+          echo "Published $new ($(jq .count words/words.json) words)"
 
       - name: Publish
         if: steps.check.outputs.changed == 'true'

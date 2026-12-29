@@ -318,10 +318,12 @@ jobs:
           if ($code) { Write-Host "::error::typing test failed ($code)" }
           & tests/AYIMESenseTest.exe $app
           if ($LASTEXITCODE) { Write-Host '::error::the small model cannot be used'; $code = 1 }
-          # The hot words are a separate dictionary; make sure deployment compiled it.
+          # Hot words and the words of games are parts of their own; make sure deployment compiled them.
           $build = Join-Path $env:APPDATA 'AY-IME\Rime\build'
-          Get-ChildItem $build -Filter 'ay_hotwords*' | Select-Object Name, Length | Format-Table | Out-String | Write-Host
-          if (-not (Test-Path (Join-Path $build 'ay_hotwords.table.bin'))) { Write-Host '::error::hot words were not compiled'; $code = 1 }
+          Get-ChildItem $build -Filter 'ay_*' | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+          foreach ($part in 'ay_hot', 'ay_topics') {
+            if (-not (Test-Path (Join-Path $build "$part.table.bin"))) { Write-Host "::error::$part was not compiled"; $code = 1 }
+          }
           $alive = Get-Process AYIMEServer -ErrorAction SilentlyContinue
           Write-Host "server still running: $([bool]$alive)"
           if ($server -and $server.HasExited) { Write-Host "server exit code: $($server.ExitCode)" }

@@ -308,53 +308,14 @@ bool MergeSettings(const json::Value& remote) {
 
 static const char* kHeader = "# \xE7\x94\xB1 AY-IME \xE6\xA0\xB9\xE6\x8D\xAE\xE8\xAE\xBE\xE7\xBD\xAE\xE8\x87\xAA\xE5\x8A\xA8\xE7\x94\x9F\xE6\x88\x90\xEF\xBC\x8C\xE6\x89\x8B\xE5\x8A\xA8\xE4\xBF\xAE\xE6\x94\xB9\xE4\xBC\x9A\xE8\xA2\xAB\xE8\xA6\x86\xE7\x9B\x96\xE3\x80\x82\n";
 
-// librime builds the dictionaries of a schema's own translator and of the schemas
-// it depends on, never those of extra translators; ay_hotwords.schema.yaml exists
-// only so the hot-word table and prism get compiled.
-static std::string HotwordPatch(const char* prism) {
-    return std::string(
-        "  schema/dependencies/+:\n"
-        "    - ") + prism + "\n"
-        "  engine/translators/+:\n"
-        "    - script_translator@ay_hotwords\n"
-        "    - lua_translator@*ay_modes*T\n"
-        "  ay_hotwords:\n"
-        "    dictionary: ay_hotwords\n"
-        "    prism: " + prism + "\n"
-        "    enable_user_dict: false\n"
-        "    enable_sentence: false\n"
-        "    enable_completion: false\n"
-        "    initial_quality: 2.6\n"
-        "    comment_format:\n"
-        "      - xform/.*//\n"
-        "\n";
-}
-
-static std::vector<std::string> FuzzyRules(const Settings& s);
-
-// The schema that compiles the hot words for full pinyin. Its dictionary codes
-// are toneless ("guo tai ban"), so only the ü/u spellings and fuzzy rules apply.
-static std::string HotwordSchema(const Settings& s) {
-    std::string out = std::string(kHeader) +
-        "schema:\n"
-        "  schema_id: ay_hotwords\n"
-        "  name: AY \xE7\x83\xAD\xE8\xAF\x8D\n"   // AY 热词
-        "  version: \"1\"\n"
-        "engine:\n"
-        "  translators:\n"
-        "    - script_translator\n"
-        "translator:\n"
-        "  dictionary: ay_hotwords\n"
-        "  prism: ay_hotwords\n"
-        "speller:\n"
-        "  alphabet: zyxwvutsrqponmlkjihgfedcba\n"
-        "  delimiter: \" '\"\n"
-        "  algebra:\n"
-        "    - derive/^([nl])ve$/$1ue/\n"
-        "    - derive/^([jqxy])u$/$1v/\n";
-    for (auto& rule : FuzzyRules(s)) out += "    - " + rule + "\n";
-    return out;
-}
+// Hot words and the words of games and other topics are parts ("packs") of the main dictionary: they
+// are found by initials, take part in sentences and are learned like all others (tools/hotwords).
+static constexpr const char* kWordsPatch =
+    "  translator/packs/+:\n"
+    "    - ay_hot\n"
+    "    - ay_topics\n"
+    "  engine/translators/+:\n"
+    "    - lua_translator@*ay_modes*T\n";
 
 static std::vector<std::string> FuzzyRules(const Settings& s) {
     std::vector<std::string> r;
@@ -427,6 +388,7 @@ static constexpr const char* kTypoPatch =
     "  engine/filters/@before 1: lua_filter@*ay_fix*F\n"
     "  ay_fix:\n"
     "    dictionary: wanxiang\n"
+    "    packs: [ay_hot, ay_topics]\n"
     "    prism: wanxiang\n"
     "    enable_user_dict: false\n"
     "    contextual_suggestions: true\n"
@@ -445,7 +407,7 @@ RimeConfig RenderRimeConfig(const Settings& in) {
     // 万象 stops a held Backspace once the input is empty and then eats every Backspace until
     // it sees the key released, so committed text could not be deleted. Delete like every
     // other IME instead. Same in ios/Shared/RimeConfigWriter.swift.
-    c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + HotwordPatch("ay_hotwords") +
+    c.files["wanxiang.custom.yaml"] = std::string(kHeader) + "patch:\n" + kWordsPatch +
                                       "  super_processor/enable_backspace_limit: false\n"
                                       // Words are chosen by the one written before them, too, and one that fits
                                       // goes ahead of one that was once chosen (data/rime/lua/ay_rank.lua).
@@ -462,7 +424,6 @@ RimeConfig RenderRimeConfig(const Settings& in) {
                                       "  recognizer/patterns/ay_v: \"^v([-+(.0-9].*|[a-z]+[(].*|u[+]?[0-9a-f]*[0-9][0-9a-f]*|u[+])$\"\n"
                                       "  ay_symbols/faces: " + (s.faces ? "true" : "false") + "\n"
                                       "  ay_symbols/face_at: 5\n" + (s.fixTypos ? kTypoPatch : "") + FuzzyPatch(s) + KeyPatch(s);
-    c.files["ay_hotwords.schema.yaml"] = HotwordSchema(s);
     std::string joined;
     for (auto& [name, content] : c.files) joined += name + "\n" + content + "\n";
     c.hash = Sha256Hex(joined);

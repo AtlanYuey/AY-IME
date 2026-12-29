@@ -25,7 +25,7 @@ enum class Result {
 bool Usable(const std::filesystem::path& staging);
 
 // Makes `to` a copy of the finished build `from`, so only what changed gets compiled.
-void Prepare(const std::filesystem::path& from, const std::filesystem::path& to);
+void Prepare(const std::filesystem::path& from, const std::filesystem::path& to, bool newWords);
 // Removes the build in `staging`, for a compilation from scratch.
 void Clear(const std::filesystem::path& staging);
 

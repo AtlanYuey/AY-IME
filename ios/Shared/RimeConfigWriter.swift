@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Upstream scheme files are never edited: every AY change lives in these
 /// generated patches, so replacing the 万象 data with a newer release keeps
-/// working. Must stay in sync with windows/server/src/ConfigWriter.cpp.
+/// working. Must stay in sync with windows/server/Settings.cpp.
 enum RimeConfigWriter {
     static let header = "# 由 AY-IME 根据设置自动生成，手动修改会被覆盖。\n"
 
@@ -28,7 +28,7 @@ enum RimeConfigWriter {
         """
 
         files["wanxiang.custom.yaml"] = header + "patch:\n"
-            + hotwordPatch(prism: "ay_hotwords", modes: true)
+            + wordsPatch
             + backspacePatch
             + contextPatch
             + modePatch
@@ -36,21 +36,25 @@ enum RimeConfigWriter {
             + symbolPatch(faces: settings.input.faces, modes: true)
             + fuzzyPatch(settings.input.fuzzy)
         files["wanxiang_t9.custom.yaml"] = header + "patch:\n"
-            + hotwordPatch(prism: "ay_hotwords_t9", modes: false)
+            + wordsPatch
             + backspacePatch
             + contextPatch
             + symbolPatch(faces: settings.input.faces, modes: false)
-        files["ay_hotwords.schema.yaml"] = hotwordSchema(id: "ay_hotwords", t9: false, fuzzy: fuzzyRules(settings.input.fuzzy))
-        files["ay_hotwords_t9.schema.yaml"] = hotwordSchema(id: "ay_hotwords_t9", t9: true, fuzzy: [])
 
         let joined = files.keys.sorted().map { "\($0)\n\(files[$0]!)" }.joined(separator: "\n")
         let hash = SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
         return Output(files: files, hash: hash)
     }
 
-    /// librime builds the dictionaries of a schema's own translator and of the
-    /// schemas it depends on, never those of extra translators; the hot-word
-    /// schemas exist only so the hot-word table and prisms get compiled.
+    /// Hot words and the words of games and other topics are parts ("packs") of the main dictionary: they
+    /// are found by initials, take part in sentences and are learned like all others (tools/hotwords).
+    static let wordsPatch = """
+      translator/packs/+:
+        - ay_hot
+        - ay_topics
+
+    """
+
     /// 万象 stops a held Backspace once the input is empty, so it never deletes committed
     /// text until the key is released and pressed again. Users read that as Backspace not
     /// working; every other keyboard keeps deleting. Same in windows/server/Settings.cpp.
@@ -68,6 +72,8 @@ enum RimeConfigWriter {
 
     /// v123*456 and umumu, 26 keys only: data/rime/lua/ay_modes.lua.
     static let modePatch = """
+      engine/translators/+:
+        - lua_translator@*ay_modes*T
       engine/processors/@before 1: lua_processor@*ay_modes*P
       recognizer/patterns/ay_v: "^v([-+(.0-9].*|[a-z]+[(].*|u[+]?[0-9a-f]*[0-9][0-9a-f]*|u[+])$"
 
@@ -81,6 +87,7 @@ enum RimeConfigWriter {
           engine/filters/@before 1: lua_filter@*ay_fix*F
           ay_fix:
             dictionary: wanxiang
+            packs: [ay_hot, ay_topics]
             prism: wanxiang
             enable_user_dict: false
             contextual_suggestions: true
@@ -99,52 +106,6 @@ enum RimeConfigWriter {
           ay_symbols/face_at: 4
 
         """
-    }
-
-    static func hotwordPatch(prism: String, modes: Bool) -> String {
-        """
-          schema/dependencies/+:
-            - \(prism)
-          engine/translators/+:
-            - script_translator@ay_hotwords\(modes ? "\n    - lua_translator@*ay_modes*T" : "")
-          ay_hotwords:
-            dictionary: ay_hotwords
-            prism: \(prism)
-            enable_user_dict: false
-            enable_sentence: false
-            enable_completion: false
-            initial_quality: 2.6
-            comment_format:
-              - xform/.*//
-
-        """
-    }
-
-    /// Hot-word codes are toneless ("guo tai ban"). The 9-key prism also spells
-    /// every syllable in digits, like wanxiang_t9 does.
-    static func hotwordSchema(id: String, t9: Bool, fuzzy: [String]) -> String {
-        var algebra = ["derive/^([nl])ve$/$1ue/", "derive/^([jqxy])u$/$1v/"] + fuzzy
-        if t9 {
-            algebra += ["derive/^(.*)$/\\U$1/", "xlit/ABCDEFGHIJKLMNOPQRSTUVWXYZ/22233344455566677778889999/"]
-        }
-        let alphabet = t9 ? "zyxwvutsrqponmlkjihgfedcba9876543210" : "zyxwvutsrqponmlkjihgfedcba"
-        return header + """
-        schema:
-          schema_id: \(id)
-          name: AY 热词
-          version: "1"
-        engine:
-          translators:
-            - script_translator
-        translator:
-          dictionary: ay_hotwords
-          prism: \(id)
-        speller:
-          alphabet: \(alphabet)
-          delimiter: " '"
-          algebra:
-
-        """ + algebra.map { "    - \($0)\n" }.joined()
     }
 
     static func fuzzyRules(_ f: AYSettings.Fuzzy) -> [String] {

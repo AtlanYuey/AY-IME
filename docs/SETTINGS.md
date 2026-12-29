@@ -82,9 +82,9 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 
 - `default.custom.yaml`：方案列表与 `menu/page_size`
   （iOS：`wanxiang`、`wanxiang_t9`；Windows：只有 `wanxiang`）
-- `wanxiang.custom.yaml`：热词翻译器 `ay_hotwords` 与模糊音规则；
+- `wanxiang.custom.yaml`：并入主词典的热词与主题词（`translator/packs`）、纠错、各种模式与模糊音规则；
   Windows 另外写入中英切换键（`ascii_composer`）和翻页、二三候选按键（`key_binder`）
-- `wanxiang_t9.custom.yaml`：九键的热词翻译器（仅 iOS）
+- `wanxiang_t9.custom.yaml`：九键的同样内容（仅 iOS）
 
 万象的原始文件从不修改，所以更新万象版本不会和这些设置冲突。
 两端的生成逻辑必须保持一致：`ios/Shared/RimeConfigWriter.swift` 与 `windows/server/Settings.cpp`
@@ -98,8 +98,8 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
 | --- | --- |
 | `settings.json` | 本文件；设置窗口与服务进程共用，服务进程监视它并立即应用 |
 | `settings-log.json` | 每一项设置最后修改的时间，设备之间同步设置时用（[SYNC.md](SYNC.md)） |
-| `state.json` | 已部署的词库版本、配置哈希、热词版本与上次检查时间 |
-| `Rime\` | Rime 用户目录：用户词库、生成的补丁、下载的热词 |
+| `state.json` | 已部署的词库版本、配置哈希、热词与主题词库的版本与上次检查时间 |
+| `Rime\` | Rime 用户目录：用户词库、生成的补丁、下载的热词与主题词；`ay_letters.txt` 记着用首字母选过哪些词，`received\`、`inbox\`、`sync\`、`export\` 用于词库同步（[SYNC.md](SYNC.md)） |
 | `Fonts\` | 导入的字体 |
 | `Logs\` | Rime 日志 |
 | `ai.dat` | AI 翻译的服务、密钥、模型与目标语言，用 DPAPI 加密（只有当前 Windows 用户能解开） |

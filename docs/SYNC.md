@@ -104,7 +104,7 @@ TCP。每一帧是 4 字节大端长度加内容。握手前单帧不超过 4 KB
 | `{"op":"pair","name":"…","member":{…},"members":[…]}`（仅配对连接的第一条） | `{"ok":true,"name":"…","addresses":[…],"port":…,"serviceName":"…","members":[…],"intro":{…}}` |
 | `{"op":"ping","members":[…],"strange":true}` | `{"ok":true,"name":"…","addresses":[…],"port":…,"serviceName":"…","clipboard":true,"dictionary":true,"ai":true,"sharesSettings":true,"members":[…],"mv":<成员表版本>}`，要了就有 `intro`；没有 `members` 就是 v1 设备 |
 | `{"op":"clip.sync","have":{"<id>":<时间>},"seen":{…},"items":[…],"wait":<秒>,"mv":…,"av":…}` | `{"ok":true,"items":[…],"want":["<id>"],"mv":…,"av":…}`，见「剪贴板」 |
-| `{"op":"dict.get"}` | 先执行一次 `sync_user_data`，再返回 `{"ok":true,"installation":"<安装ID>","files":[{"name":"wanxiang.userdb.txt","data":"<base64>"}]}` |
+| `{"op":"dict.get"}` | 先合并一次词库，再返回本机导出的词  `{"ok":true,"installation":"<安装ID>","files":[{"name":"wanxiang.userdb.txt","data":"<base64>"}]}` |
 | `{"op":"dict.put","installation":"<安装ID>","files":[…]}` | `{"ok":true}`，写入 `sync/<安装ID>/` 后在后台合并（单次最多 64 个文件、合计 44 MB） |
 | `{"op":"ai.sync","services":[…],"prefs":{…},"settings":{…},"clouds":[…],"cloud":{…}}` | 合并后返回同样格式的最新内容，外加 `"account"`（这台电脑是否登录了 ChatGPT）和 `"av"`（这些设置的版本）。`settings` 见「设置的合并」，关闭了「输入法设置」的设备不发也不收。`clouds` 是全部网盘和同步密码（[CLOUD.md](CLOUD.md)），每个以 `modified` 较新的为准，关闭了词库同步的设备不发也不收；`cloud` 是其中一个，给只支持一个网盘的旧版本 |
 | `{"op":"ai.translate","text":"…","service":"chatgpt 或服务 ID","target":"en"}` | `{"ok":true,"text":"<译文>"}`，或 `{"ok":false,"error":"translate","message":"<原因>"}` |
@@ -126,11 +126,12 @@ iOS 不允许在后台读取剪贴板，手机上复制的内容在下一次显�
 
 发起的一方：
 
-1. `dict.get`：拿到对方最新的快照，写入本机的 `sync/<对方安装ID>/`。
-2. 执行 `sync_user_data`：合并对方的快照，并导出自己的快照到 `sync/<本机安装ID>/`。
-3. `dict.put`：把自己的快照发给对方，对方合并。
+1. `dict.get`：拿到对方最新的快照，与上次收到的（`received/<对方安装ID>/`）比较，只把变了的词写入 `inbox/<对方安装ID>/`。
+2. 合并 `inbox` 里的词，并导出自己的快照到 `export/`。没有新词就什么也不做。
+3. `dict.put`：把自己的快照发给对方，对方同样只合并变了的词。
 
-librime 的合并按词条的使用次数和时间计算，重复合并同一份快照不会改变结果。
+librime 的合并按词条的使用次数和时间计算，重复合并同一份快照不会改变结果，但合并时词库要关上，按键得等。
+所以每个词只合并一次，自己的导出不再合并回自己，而且只在停顿一会儿之后进行：Windows 15 秒，iOS 8 秒。
 
 ## 设置的合并
 

@@ -1,30 +1,27 @@
 import CryptoKit
 import Foundation
 
-struct HotwordManifest: Codable, Sendable {
+struct WordsManifest: Codable, Sendable {
+    struct File: Codable, Sendable {
+        var file: String
+        var size: Int
+        var sha256: String
+    }
     var version: String
-    var file: String
-    var sha256: String
-    var size: Int
     var count: Int
+    var files: [File]
 }
 
-/// Downloads the daily hot-word dictionary published by the `hotwords` workflow.
-/// Nothing is reinstalled: the file lands in the Rime user folder and a quick
-/// redeploy picks it up.
+/// Downloads what the `hotwords` workflow published: hot words and the words of games and other topics.
+/// Nothing is reinstalled: the files land in the Rime user folder and a quick redeploy picks them up.
 enum HotwordUpdater {
-    static let manifestURL = URL(string: "https://github.com/AtlanYuey/AY-IME/releases/download/hotwords/manifest.json")!
+    static let baseURL = URL(string: "https://github.com/AtlanYuey/AY-IME/releases/download/hotwords/")!
     static let maxManifestBytes = 64 * 1024
-    static let maxDictionaryBytes = 32 * 1024 * 1024
+    static let maxFileBytes = 32 * 1024 * 1024
 
     enum Outcome: Sendable {
         case upToDate(version: String)
         case updated(version: String, count: Int)
-    }
-
-    static func isValidFileName(_ name: String) -> Bool {
-        !name.isEmpty && name.count <= 128 && !name.hasPrefix(".") && !name.contains("..")
-            && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
     }
 
     static func fetch(_ url: URL, maxBytes: Int) async throws -> Data {
@@ -35,40 +32,53 @@ enum HotwordUpdater {
         return try await fetcher.fetch(request)
     }
 
-    static func update() async throws -> Outcome {
-        var state = EngineState.load()
-        let manifestData = try await fetch(manifestURL, maxBytes: maxManifestBytes)
-        let manifest = try JSONDecoder().decode(HotwordManifest.self, from: manifestData)
-        guard isValidFileName(manifest.file),
-              manifest.size > 0, manifest.size <= maxDictionaryBytes,
-              manifest.sha256.count == 64 else {
-            throw NSError(domain: "AYIME", code: 22, userInfo: [NSLocalizedDescriptionKey: "热词清单格式无效，已放弃更新"])
-        }
-        state.hotwordsCheckedAt = Date().timeIntervalSince1970
+    private static func problem(_ code: Int, _ text: String) -> NSError {
+        NSError(domain: "AYIME", code: code, userInfo: [NSLocalizedDescriptionKey: text])
+    }
 
-        let installed = state.hotwordsVersion
-        let fileExists = FileManager.default.fileExists(atPath: DataInstaller.userHotwordsURL.path)
-        if !installed.isEmpty,
-           AppGroup.compareVersions(manifest.version, installed) != .orderedDescending,
-           fileExists || installed == DataInstaller.bundledHotwordsVersion {
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func update() async throws -> Outcome {
+        let manifestData = try await fetch(baseURL.appendingPathComponent("words.json"), maxBytes: maxManifestBytes)
+        let manifest = try JSONDecoder().decode(WordsManifest.self, from: manifestData)
+        let files = manifest.files.filter { DataInstaller.wordFiles.contains($0.file) }   // others: for later versions
+        guard files.count == DataInstaller.wordFiles.count,
+              files.allSatisfy({ $0.size > 0 && $0.size <= maxFileBytes && $0.sha256.count == 64 }) else {
+            throw problem(22, "词库清单格式无效，已放弃更新")
+        }
+        let checked = Date().timeIntervalSince1970
+        var state = EngineState.load()
+        let bundled = DataInstaller.bundledWordsVersion
+        let installed = AppGroup.compareVersions(state.wordsVersion, bundled) == .orderedAscending ? bundled : state.wordsVersion
+        if !installed.isEmpty, AppGroup.compareVersions(manifest.version, installed) != .orderedDescending {
+            state.hotwordsCheckedAt = checked
             state.save()
             return .upToDate(version: installed)
         }
 
-        let fileURL = manifestURL.deletingLastPathComponent().appendingPathComponent(manifest.file)
-        let data = try await fetch(fileURL, maxBytes: maxDictionaryBytes)
-        guard data.count == manifest.size else {
-            throw NSError(domain: "AYIME", code: 21, userInfo: [NSLocalizedDescriptionKey: "热词文件大小不匹配，已放弃更新"])
-        }
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        guard digest == manifest.sha256.lowercased() else {
-            throw NSError(domain: "AYIME", code: 21, userInfo: [NSLocalizedDescriptionKey: "热词文件校验失败，已放弃更新"])
+        // Only what differs from the file in use: hot words change every day, the rest hardly ever.
+        var fresh: [(data: Data, url: URL)] = []
+        for item in files {
+            let own = AppGroup.rimeUserDir.appendingPathComponent(item.file)
+            let used = FileManager.default.fileExists(atPath: own.path) ? own : AppGroup.rimeSharedDir.appendingPathComponent(item.file)
+            if let data = try? Data(contentsOf: used), sha256(data) == item.sha256.lowercased() { continue }
+            let data = try await fetch(baseURL.appendingPathComponent(item.file), maxBytes: maxFileBytes)
+            guard data.count == item.size, sha256(data) == item.sha256.lowercased() else {
+                throw problem(21, "词库文件校验失败，已放弃更新")
+            }
+            fresh.append((data, own))
         }
         try FileManager.default.createDirectory(at: AppGroup.rimeUserDir, withIntermediateDirectories: true)
-        try data.write(to: DataInstaller.userHotwordsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        state.hotwordsVersion = manifest.version
+        for (data, url) in fresh {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        state = EngineState.load()   // may have changed while this was downloading
+        state.wordsVersion = manifest.version
+        state.hotwordsCheckedAt = checked
         state.save()
-        return .updated(version: manifest.version, count: manifest.count)
+        return fresh.isEmpty ? .upToDate(version: manifest.version) : .updated(version: manifest.version, count: manifest.count)
     }
 }
 

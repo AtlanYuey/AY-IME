@@ -162,8 +162,8 @@ struct DictionaryView: View {
         @Bindable var model = model
         Form {
             Section {
-                Toggle("自动更新热词", isOn: $model.settings.hotwords.autoUpdate)
-                LabeledContent("热词版本", value: model.engineState.hotwordsVersion.isEmpty ? "—" : model.engineState.hotwordsVersion)
+                Toggle("自动更新词库", isOn: $model.settings.hotwords.autoUpdate)
+                LabeledContent("词库版本", value: model.engineState.wordsVersion.isEmpty ? "—" : model.engineState.wordsVersion)
                 LabeledContent("上次检查", value: Self.format(model.engineState.hotwordsCheckedAt))
                 Button {
                     Task { await model.updateHotwords(userInitiated: true) }
@@ -179,9 +179,9 @@ struct DictionaryView: View {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("每日热词")
+                Text("热词与主题词库")
             } footer: {
-                Text("热词来自搜狗「网络流行新词」，在后台自动下载并生效，不需要重新安装。")
+                Text("热词每天更新，二次元游戏、剑网三等主题词库随上游更新。都在后台自动下载并生效，不需要重新安装。来源：搜狗细胞词库和人工整理。")
             }
 
             Section {

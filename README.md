@@ -1,9 +1,9 @@
 # AY-IME · 月影输入法
 
-拼音输入法，支持 iOS 与 Windows。热词随上游自动更新，无需重装。
+拼音输入法，支持 iOS 与 Windows。词库随上游自动更新，无需重装。
 
 - 引擎：[librime](https://github.com/rime/librime)（BSD-3）
-- 词库：[万象拼音](https://github.com/amzxyz/rime-wanxiang)（CC-BY-4.0）+ 每日热词
+- 词库：[万象拼音](https://github.com/amzxyz/rime-wanxiang)（CC-BY-4.0）+ 每日热词 + 主题词库
 - 字体：默认 [AtlanYuey Sans](https://github.com/AtlanYuey/AY-Fonts)，内置圆体 AtlanYuey Sans R，也可以换成系统字体或自己导入的字体
 
 ## 平台
@@ -17,6 +17,8 @@
 
 - 全拼输入，九键（iOS），模糊音逐项开关
 - 热词：云端每小时检查搜狗新词库，有变化才重新生成；设备每 2 小时在后台检查并更新，无需重装
+- 主题词库：原神、崩坏：星穹铁道、绝区零、鸣潮、明日方舟、蔚蓝档案、恋与深空等二次元游戏，剑网三，以及王者荣耀、我的世界等，共 29 个主题约 11 万词，同样自动更新
+- 自动学习：常打哪个主题的词，那个主题的其他词就自动靠前，即使从来没有选过；选过的首字母（`ys` → 原神）下次直接在第一个；逐字找出来的名字会自动连成一个词。都只在本机判断，见 [docs/WORDS.md](docs/WORDS.md)
 - 外观：字体导入、字号、粗细、候选数量、横排/竖排、圆角、配色、深浅色
 - 手感：按键音、震动、键盘高度（iOS）
 - 智能触控范围（iOS）：按已输入的字母放大可能的键、缩小不可能的键，按键中间永远是它自己。做法来自论文 [Usability Guided Key-Target Resizing for Soft Keyboards](https://www.microsoft.com/en-us/research/publication/usability-guided-key-target-resizing-for-soft-keyboards)（IUI 2010）
@@ -60,7 +62,7 @@ iPhone 和 iPad 上，系统只允许键盘显示着或 App 打开时同步。�
 
 ```
 data/ai/          AI 翻译的服务目录、语言和图标
-tools/hotwords/   每日热词生成脚本
+tools/hotwords/   热词与主题词库生成脚本
 windows/          Windows 输入法（TSF 文本服务、引擎服务、设置、安装包）
 ios/              iOS App 与键盘扩展
 docs/             方案与设计文档

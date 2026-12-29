@@ -17,14 +17,15 @@ enum DataInstaller {
     /// Version of the 万象 release inside the bundle.
     static var wanxiangVersion: String { readText("version.txt") }
 
-    static var bundledHotwordsVersion: String {
-        guard let url = bundledDataURL?.appendingPathComponent("ay_hotwords.manifest.json"),
+    /// Hot words, the words of games and other topics, and which topic a word belongs to.
+    static let wordFiles = ["ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin"]
+
+    static var bundledWordsVersion: String {
+        guard let url = bundledDataURL?.appendingPathComponent("ay_words.json"),
               let data = try? Data(contentsOf: url),
-              let m = try? JSONDecoder().decode(HotwordManifest.self, from: data) else { return "" }
+              let m = try? JSONDecoder().decode(WordsManifest.self, from: data) else { return "" }
         return m.version
     }
-
-    static var userHotwordsURL: URL { AppGroup.rimeUserDir.appendingPathComponent("ay_hotwords.dict.yaml") }
 
     /// Returns true when data was (re)copied, which calls for a full deployment.
     static func installIfNeeded(state: inout EngineState) throws -> Bool {
@@ -44,13 +45,14 @@ enum DataInstaller {
         try fm.moveItem(at: temp, to: target)
         state.dataVersion = version
 
-        // A newer bundled hot-word list replaces an older downloaded one.
-        let bundledHot = bundledHotwordsVersion
-        if state.hotwordsVersion.isEmpty
-            || AppGroup.compareVersions(bundledHot, state.hotwordsVersion) == .orderedDescending {
-            try? fm.removeItem(at: userHotwordsURL)
-            state.hotwordsVersion = bundledHot
+        // Newer bundled words replace older downloaded ones. Up to b20 the hot words were a dictionary of their own.
+        var stale = ["ay_hotwords.dict.yaml", "ay_hotwords.schema.yaml", "ay_hotwords_t9.schema.yaml"]
+        let bundledWords = bundledWordsVersion
+        if state.wordsVersion.isEmpty || AppGroup.compareVersions(bundledWords, state.wordsVersion) == .orderedDescending {
+            stale += wordFiles
+            state.wordsVersion = bundledWords
         }
+        for name in stale { try? fm.removeItem(at: AppGroup.rimeUserDir.appendingPathComponent(name)) }
         return true
     }
 }
@@ -87,7 +89,7 @@ enum Deployer {
         }
         for file in try files(in: target) { try fm.removeItem(at: file) }
         guard let source else { return }
-        for file in try files(in: source) {
+        for file in try files(in: source) where !file.lastPathComponent.hasPrefix("ay_hotwords") {   // not used since b21
             try fm.copyItem(at: file, to: target.appendingPathComponent(file.lastPathComponent))
         }
     }
@@ -112,14 +114,8 @@ enum Deployer {
             rime.compile(into: target)
             AppGroup.pruneLogs()
 
-            let fm = FileManager.default
-            let hasHotwordSource = fm.fileExists(atPath: DataInstaller.userHotwordsURL.path)
-                || fm.fileExists(atPath: AppGroup.rimeSharedDir.appendingPathComponent("ay_hotwords.dict.yaml").path)
-            let hasHotwordBuilt = !hasHotwordSource
-                || fm.fileExists(atPath: target.appendingPathComponent("ay_hotwords.prism.bin").path)
-                || fm.fileExists(atPath: target.appendingPathComponent("ay_hotwords.table.bin").path)
-
-            let ok = isUsable(target) && hasHotwordBuilt
+            // The keyboard can do without the hot words and the topics; everyday words are in the main dictionary.
+            let ok = isUsable(target)
             if ok {
                 state.use(target)
                 state.deployedConfigHash = hash

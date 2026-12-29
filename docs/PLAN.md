@@ -9,7 +9,7 @@
 | 平台 | iOS、Windows；以后可能加 Android |
 | 引擎 | librime 1.18（BSD），含 librime-lua、librime-octagram 插件 |
 | 方案与词库 | 万象拼音 base 版（CC-BY-4.0），全拼用 `wanxiang`，九键用 `wanxiang_t9` |
-| 热词 | 搜狗公开细胞词库，云端每天转换为 `ay_hotwords` 词典，设备后台无感更新 |
+| 热词 | 搜狗公开细胞词库，云端转换为 `ay_hot`、`ay_topics` 两部分，并入主词典，设备后台无感更新（[WORDS.md](WORDS.md)） |
 | 同步 | 先做局域网（端到端加密），后做云端（Cloudflare 免费额度） |
 | 字体 | 两端默认 AtlanYuey Sans SC，内置圆体 AtlanYuey Sans R SC；都可换成系统字体或导入字体 |
 | 许可 | MIT |
@@ -33,10 +33,12 @@
 ## 跟随上游
 
 - librime、万象只读，不改源码；升级时整包替换。
-- AY 的改动全部放在补丁文件：`wanxiang.custom.yaml`、`default.custom.yaml`、`ay_hotwords.dict.yaml`。
+- AY 的改动全部放在补丁文件：`wanxiang.custom.yaml`、`default.custom.yaml`、`ay_hot.dict.yaml`、`ay_topics.dict.yaml`。
 - CI 锁定版本，升级先跑测试再发布。
 
 ## 每日热词
+
+新版客户端用的词库见 [WORDS.md](WORDS.md)；下面的 `ay_hotwords` 与 `manifest.json` 继续为 0.1.70（Windows）、b20（iOS）及更早的版本发布。
 
 1. GitHub Actions 每小时运行 `tools/hotwords/build_hotwords.py --check`：比较搜狗细胞词库的哈希和万象的版本号，有变化（或距上次生成超过 7 天）才继续。搜狗「网络流行新词」约每周更新一次。
 2. 下载搜狗细胞词库 → 解析 `.scel` → 去掉万象已有的词 → 生成 `ay_hotwords.dict.yaml` 与 `manifest.json`。

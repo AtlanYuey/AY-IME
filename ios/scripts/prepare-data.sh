@@ -2,7 +2,7 @@
 # Collects the Rime data shipped inside the app:
 #   - 万象拼音 base package (latest release of amzxyz/rime-wanxiang)
 #   - its language model, made smaller, and our script that tells it what the next word follows on
-#   - today's AY hot-word dictionary (release "hotwords" of this repository)
+#   - today's AY words: hot words, games and other topics (release "hotwords" of this repository)
 #   - AtlanYuey Sans SC and AtlanYuey Sans R SC (variable fonts), placed in the keyboard extension
 #   - what the keyboard needs to look ahead (next words, letter statistics), made from the dictionaries
 #   - license texts shown in the app
@@ -50,23 +50,11 @@ rm -rf "$IOS_DIR/Keyboard/Predict"
 python3 "$ROOT/tools/predict/build_predict.py" "$OUT" "$IOS_DIR/Keyboard/Predict"
 cp "$ROOT/data/rime/ay_faces.txt" "$ROOT"/data/latin/es_* "$IOS_DIR/Keyboard/Predict/"
 
-echo "==> AY hot words"
-base="https://github.com/$REPO/releases/download/hotwords"
-curl -fsSL --retry 3 -o "$OUT/ay_hotwords.dict.yaml" "$base/ay_hotwords.dict.yaml"
-curl -fsSL --retry 3 -o "$OUT/ay_hotwords.manifest.json" "$base/manifest.json"
-python3 - "$OUT/ay_hotwords.dict.yaml" "$OUT/ay_hotwords.manifest.json" <<'PYEOF'
-import hashlib, json, sys
-dict_path, manifest_path = sys.argv[1], sys.argv[2]
-m = json.load(open(manifest_path, encoding="utf-8"))
-raw = open(dict_path, "rb").read()
-got_sha = hashlib.sha256(raw).hexdigest()
-if len(raw) != int(m["size"]) or got_sha != str(m["sha256"]).lower():
-    raise SystemExit(f"hotwords integrity mismatch: size={len(raw)} vs {m['size']}, sha={got_sha} vs {m['sha256']}")
-PYEOF
+echo "==> AY words: hot words, games and other topics"
+hot_version="$(python3 "$ROOT/tools/hotwords/fetch_words.py" "$OUT" "$REPO")"
 
 echo "==> version stamp"
 wx_version="$(cat "$OUT/version.txt" 2>/dev/null | tr -d '\r\n' || echo unknown)"
-hot_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$OUT/ay_hotwords.manifest.json")"
 data_hash="$(cd "$OUT" && find . -type f ! -name ay_data_version.txt -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)"
 echo "wx-${wx_version:-unknown}+hot-$hot_version+$data_hash" > "$OUT/ay_data_version.txt"
 cat "$OUT/ay_data_version.txt"

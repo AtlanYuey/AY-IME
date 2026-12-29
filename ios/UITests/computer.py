@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-PORT, LOG = int(sys.argv[1]), open(os.path.join(sys.argv[2], "computer.txt"), "a", buffering=1)
+PORT, LOG = int(sys.argv[1]), open(os.path.join(sys.argv[2], "computer.txt"), "a", buffering=1, encoding="utf-8")
 b64 = lambda b: base64.b64encode(b).decode()
 hkdf = lambda ikm, salt, info, n: HKDF(algorithm=hashes.SHA256(), length=n, salt=salt, info=info).derive(ikm)
 now = lambda: int(time.time() * 1000)

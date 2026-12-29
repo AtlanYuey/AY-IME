@@ -146,7 +146,7 @@ class Phone:
 
 # ----------------------------------------------------------------
 
-server = subprocess.Popen([sys.executable, CLOUD, str(PORT), os.environ.get("RUNNER_TEMP", HERE)], stdout=subprocess.PIPE, text=True)
+server = subprocess.Popen([sys.executable, CLOUD, str(PORT), os.environ.get("RUNNER_TEMP", HERE)], stdout=subprocess.PIPE, text=True, encoding="utf-8")
 address, password = server.stdout.readline().split()
 change(sync=dict(enabled=True), input=dict(fixTypos=False))
 try:
@@ -182,10 +182,10 @@ try:
     pairing = ask("sync.status")["pairing"]
     check("the next code is ready", pairing["active"] and pairing["url"] != url and pairing["joined"] == ["第一台"], pairing)
     try:
-        answer = third.pair(url)
+        again = third.pair(url)
     except (EOFError, OSError):
-        answer = None   # it does not understand a word of what was sent with the old code
-    check("the old one is used up", not (answer and answer.get("ok")), answer)
+        again = None   # it does not understand a word of what was sent with the old code
+    check("the old one is used up", not (again and again.get("ok")), again)
     pc = next(m for m in answer["members"] if m["kind"] == "pc" and m["id"] == urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["id"][0])
     ping = first.ask("ping", members=[first.member], strange=True)
     check("it shares its settings", ping.get("sharesSettings") is True, ping)

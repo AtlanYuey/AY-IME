@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-PORT, LOG = int(sys.argv[1]), open(os.path.join(sys.argv[2], "cloud.txt"), "a", buffering=1)
+PORT, LOG = int(sys.argv[1]), open(os.path.join(sys.argv[2], "cloud.txt"), "a", buffering=1, encoding="utf-8")
 PASSWORD, ME = "ABCDEFGHJKLMNPQRSTUF", "0123456789abcdef"
 LOGIN = "Basic " + base64.b64encode("ayu:gutes pass".encode()).decode()
 key = lambda info, n: HKDF(hashes.SHA256(), n, b"AY-IME cloud v1", info.encode()).derive(PASSWORD.encode())

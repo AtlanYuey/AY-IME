@@ -180,10 +180,10 @@ final class ScreensTests: XCTestCase {
 
     // MARK: switching to another keyboard
 
-    /// The globe of our keyboard: a tap goes to the next keyboard, holding it shows the list. Needs an
-    /// iPad or an iPhone with a Home button, and the keyboard as the extension that it is on a phone;
-    /// it is added in Settings, the way a person does it.
+    /// The globe of our keyboard: a tap goes to the next keyboard, holding it shows the list. Here the
+    /// keyboard is the extension that it is on a real device, added in Settings the way a person does it.
     func testGlobe() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "an iPhone draws the globe itself")
         continueAfterFailure = true
         let hardware = ProcessInfo.processInfo.environment["HARDWARE"] != nil   // … keyboard, see ios.yml
         let name = hardware ? "hardware" : "globe"

@@ -5,10 +5,11 @@ import UIKit
 /// while it is in use. New words go up in a pause and once more when the keyboard goes away.
 @MainActor
 final class KeyboardCloud {
-    /// Runs librime's merge once nothing is being composed. Provided by the controller.
-    var merge: (@MainActor @Sendable () async -> Bool)?
+    /// One for all keyboards of the process, like the engine.
+    static let shared = KeyboardCloud()
+
     /// Seconds since the last key.
-    var pause: (@MainActor () -> Double)?
+    private var pause: Double { KeyboardEngine.shared.user?.pause ?? .infinity }
 
     private var data = CloudData()
     private var drive: (any CloudDrive)?
@@ -18,7 +19,7 @@ final class KeyboardCloud {
     private var task: Task<Void, Never>?
     private var nextLook = 0.0, nextTelling = 0.0, failures = 0
 
-    init() {
+    private init() {
         DarwinNotificationBridge.observe(.cloudChanged)
         NotificationCenter.default.addObserver(self, selector: #selector(accountChanged), name: CrossProcessNotification.cloudChanged.name, object: nil)
     }
@@ -77,7 +78,7 @@ final class KeyboardCloud {
                 await round()
                 if hasWords { remember { $0.words = true } }
                 if !isVisible { return }
-            } else if data.isActive, now >= nextLook || (hasWords && failures == 0 && now >= nextTelling && (pause?() ?? 0) > 10) {
+            } else if data.isActive, now >= nextLook || (hasWords && failures == 0 && now >= nextTelling && pause > 10) {
                 await round()
             }
             try? await Task.sleep(for: .seconds(1))
@@ -89,14 +90,14 @@ final class KeyboardCloud {
         defer { isBusy = false }
         let account = data.account
         if drive == nil { drive = await Task.detached { account.open() }.value }
-        guard let drive, let merge, account == data.account else { return }
+        guard let drive, account == data.account else { return }
         let words = hasWords
         hasWords = false
         do {
-            try await CloudRound(data: data, drive: drive, merge: merge).run(words: words)
+            try await CloudRound(data: data, drive: drive, merge: { await KeyboardEngine.shared.mergeWhenIdle() }).run(words: words)
             failures = 0
             let now = CACurrentMediaTime()
-            nextLook = now + ((pause?() ?? 0) < 300 ? 30 : 300)
+            nextLook = now + (pause < 300 ? 30 : 300)
             if words { nextTelling = now + 120 }
         } catch {
             hasWords = hasWords || words

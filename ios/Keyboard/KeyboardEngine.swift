@@ -1,7 +1,23 @@
 import CRime
 import Foundation
+import QuartzCore
+
+/// The keyboard on the screen, as the engine sees it.
+@MainActor
+protocol KeyboardEngineUser: AnyObject {
+    func engineStatusChanged()
+    /// A word is being typed.
+    var isComposing: Bool { get }
+    /// Seconds since the last key; a long time when the keyboard is gone.
+    var pause: Double { get }
+}
 
 /// Owns the Rime session inside the keyboard extension.
+///
+/// There is one for all keyboards of the process. iOS often makes a new view controller for the next
+/// text field and keeps the old one for a while, but librime exists only once: when each had its own
+/// engine, one that was already gone and merged its words closed the session of the one in use, which
+/// then typed plain letters.
 ///
 /// Loading (initialise + open session + load the schema) happens on a
 /// background queue so the keyboard appears instantly; once ready, every call
@@ -32,7 +48,20 @@ final class KeyboardEngine {
     private var loadGeneration = 0
     private let rime = RimeEngine.shared
 
-    var onStatusChange: (() -> Void)?
+    static let shared = KeyboardEngine()
+    private init() {}
+
+    /// The keyboard on the screen, or the one that was there last.
+    private(set) weak var user: (any KeyboardEngineUser)?
+
+    /// `new` appears. What another keyboard left half typed is not its business.
+    func serve(_ new: any KeyboardEngineUser) {
+        guard user !== new else { return }
+        user = new
+        clear()
+    }
+
+    func serves(_ keyboard: any KeyboardEngineUser) -> Bool { user === keyboard }
 
     var isReady: Bool { status == .ready && session != 0 }
 
@@ -109,7 +138,7 @@ final class KeyboardEngine {
         loadedStamp = stamp
         status = .ready
         if schema != loadedSchema { select(schema: schema) }
-        onStatusChange?()
+        user?.engineStatusChanged()
     }
 
     /// Reloads after the app deployed new data (settings, hot words…).
@@ -128,9 +157,23 @@ final class KeyboardEngine {
         start(schema: schema, hasAccess: hasAccess)
     }
 
+    /// Waits for a pause, then lets librime merge the words of the other devices. Keys pressed
+    /// meanwhile show only when it has finished, so it never begins between two words.
+    func mergeWhenIdle() async -> Bool {
+        let end = CACurrentMediaTime() + 90
+        while !isReady || user.map({ $0.isComposing || $0.pause <= 5 }) ?? false {
+            guard CACurrentMediaTime() < end, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        let merged = RimeSyncFiles.others()
+        let ok = await syncUserData()
+        // They are in the dictionary now; merging them every time again would only take time.
+        if ok { for folder in merged { try? FileManager.default.removeItem(at: folder) } }
+        return ok
+    }
+
     /// Merges the dictionary snapshots of the other devices (Rime/sync) and reopens the session.
-    /// Call only while nothing is being composed.
-    func syncUserData() async -> Bool {
+    private func syncUserData() async -> Bool {
         guard status == .ready else { return false }
         isSwitching = true
         status = .loading
@@ -163,7 +206,7 @@ final class KeyboardEngine {
         if s != .loading { isSwitching = false }
         guard s != status else { return }
         status = s
-        onStatusChange?()
+        user?.engineStatusChanged()
     }
 
     // MARK: session calls (main thread, only when ready)
@@ -176,6 +219,7 @@ final class KeyboardEngine {
     }
 
     func setTraditional(_ on: Bool) {
+        guard on != traditional else { return }
         traditional = on
         guard isReady else { return }
         Self.applyOptions(rime, session, traditional: on)

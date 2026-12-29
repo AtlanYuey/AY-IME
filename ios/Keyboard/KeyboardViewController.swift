@@ -5,12 +5,12 @@ final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
 }
 
-final class KeyboardViewController: UIInputViewController {
+final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     private var settings = AYSettings()
     private var root: KeyboardRootView?
-    private let engine = KeyboardEngine()
+    private let engine = KeyboardEngine.shared
     private let sync = KeyboardSync()
-    private let cloud = KeyboardCloud()
+    private let cloud = KeyboardCloud.shared
     private let translator = KeyboardTranslator()
     private let feedback = KeyFeedback()
     private var heightConstraint: NSLayoutConstraint?
@@ -84,7 +84,7 @@ final class KeyboardViewController: UIInputViewController {
     private var isSecureField: Bool { textDocumentProxy.isSecureTextEntry == true }
     private var isT9: Bool { layoutKind == .t9 && chinese && !isSecureField && page == .letters }
     private var schemaID: String { layoutKind == .t9 ? "wanxiang_t9" : "wanxiang" }
-    private var isComposing: Bool { snapshot.isComposing }
+    var isComposing: Bool { snapshot.isComposing }
     /// Translation is for ordinary text: never for passwords, numbers, addresses or links.
     private var fieldAllowsTranslation: Bool {
         guard !isSecureField else { return false }
@@ -131,16 +131,13 @@ final class KeyboardViewController: UIInputViewController {
         wire(root)
 
         feedback.configure(settings.keyboard, fullAccess: fullAccess)
-        engine.onStatusChange = { [weak self] in self?.engineStatusChanged() }
         sync.onChange = { [weak self] in self?.syncChanged() }
         sync.onNotice = { [weak self] text in self?.toast(text) }
-        sync.mergeDictionary = { [weak self] in
-            guard let self, await self.mergeDictionaryWhenIdle() else { return false }
-            self.cloud.changed()
+        sync.mergeDictionary = {
+            guard await KeyboardEngine.shared.mergeWhenIdle() else { return false }
+            KeyboardCloud.shared.changed()
             return true
         }
-        cloud.merge = { [weak self] in await self?.mergeDictionaryWhenIdle() ?? false }
-        cloud.pause = { [weak self] in CACurrentMediaTime() - (self?.lastKeyTime ?? 0) }
 
         translator.onChange = { [weak self] in self?.translatorChanged() }
         translator.onCommit = { [weak self] text in self?.insertIntoDocument(text) }
@@ -172,6 +169,10 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         lastKeyTime = CACurrentMediaTime()   // somebody is about to type
         wroteText = false
+        if !engine.serves(self) {
+            engine.serve(self)
+            forgetWord()
+        }
         hasAccess = fullAccess && AppGroup.isAccessible
         if hasAccess {
             settings = AYSettings.load()
@@ -251,13 +252,17 @@ final class KeyboardViewController: UIInputViewController {
         root?.keys.cancelAllTouches()
         edits.finish()
         sync.keyboardDisappeared()
-        cloud.disappeared()
+        // The next keyboard may be there before this one is gone.
+        let isLast = engine.serves(self)
+        if isLast { cloud.disappeared() }
         translator.stopWaiting()
         root?.setChoosing(false, animated: false)
         pendingKeys.removeAll()
         endRun()
         cancelSelection()
-        if isComposing {
+        if !isLast {
+            forgetWord()
+        } else if isComposing {
             engine.clear()
             refreshSnapshot()
         }
@@ -609,10 +614,14 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func dataDidDeploy() {
+        guard engine.serves(self) else { return }
         if isComposing { reloadWhenIdle = true } else { engine.reload(hasAccess: hasAccess) }
     }
 
-    private func engineStatusChanged() {
+    /// Seconds since the last key, for what waits until nobody types.
+    var pause: Double { viewIfLoaded?.window == nil ? .infinity : CACurrentMediaTime() - lastKeyTime }
+
+    func engineStatusChanged() {
         if engine.isReady, !pendingKeys.isEmpty {
             let keys = pendingKeys
             pendingKeys.removeAll()
@@ -937,26 +946,6 @@ final class KeyboardViewController: UIInputViewController {
         if isComposing { commitHighlighted() }
         insertIntoDocument(text)
         updateAutoShift()
-    }
-
-    /// Waits for a pause, then lets librime merge the words of the other devices. Keys pressed
-    /// meanwhile show only when it has finished, so it never begins between two words.
-    private func mergeDictionaryWhenIdle() async -> Bool {
-        let isIdle = { [weak self] in
-            guard let self else { return false }
-            return !self.isComposing && self.engine.isReady && (CACurrentMediaTime() - self.lastKeyTime > 5 || self.viewIfLoaded?.window == nil)
-        }
-        let end = CACurrentMediaTime() + 90
-        while !isIdle() {
-            guard CACurrentMediaTime() < end else { return false }
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-        let merged = RimeSyncFiles.others()
-        let ok = await engine.syncUserData()
-        refreshSnapshot()
-        // They are in the dictionary now; merging them every time again would only take time.
-        if ok { for folder in merged { try? FileManager.default.removeItem(at: folder) } }
-        return ok
     }
 
     // MARK: actions
@@ -1770,6 +1759,15 @@ final class KeyboardViewController: UIInputViewController {
             typeSymbol(item)
             showCandidates()
         }
+    }
+
+    /// The engine is with another keyboard, and so is the text field.
+    private func forgetWord() {
+        guard isComposing else { return }
+        snapshot = RimeSnapshot()
+        marked = ""
+        translator.isComposing = false
+        showCandidates()
     }
 
     private func refreshSnapshot() {

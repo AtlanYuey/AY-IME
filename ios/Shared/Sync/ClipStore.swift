@@ -1,5 +1,8 @@
 import UIKit
 import UniformTypeIdentifiers
+#if DEBUG
+import os
+#endif
 
 /// The copied texts (`clips.json` in the App Group) and the system clipboard.
 ///
@@ -85,6 +88,17 @@ enum ClipStore {
         }
     }
 
+#if DEBUG
+    private static let trail = Logger(subsystem: "com.atlanyuey.ayime", category: "clips")
+    private static func note(_ what: String) {
+        let log = load()
+        let line = "\(what): count \(UIPasteboard.general.changeCount), known \(log.boardCount ?? -1), read \(log.readCount ?? -1)"
+        trail.notice("\(line, privacy: .public)")
+    }
+#else
+    private static func note(_ what: @autoclosure () -> String) {}
+#endif
+
     /// The text is being read, or iOS is asking whether it may be.
     private static var isReading = false
 
@@ -94,6 +108,7 @@ enum ClipStore {
     static func glance() {
         let count = UIPasteboard.general.changeCount
         guard !isReading, count != load().boardCount else { return }
+        note("glance \(count)")
         update {
             $0.boardChanged(now: now)
             $0.boardCount = count
@@ -113,11 +128,13 @@ enum ClipStore {
         let restarted = abs(started - (log.started ?? started)) > 120
 
         isReading = true
+        note("read \(count)")
         read { content in
             isReading = false
+            note("done \(count), text \(content.text != nil)")
             // Copied again meanwhile: the next look finds that.
             guard UIPasteboard.general.changeCount == count else { return then(.nothing) }
-            @MainActor func note(_ change: (inout ClipLog) -> Void) {
+            @MainActor func keep(_ change: (inout ClipLog) -> Void) {
                 update {
                     change(&$0)
                     $0.boardCount = count
@@ -126,16 +143,16 @@ enum ClipStore {
                 }
             }
             guard let text = content.text, text.contains(where: { !$0.isWhitespace }) else {
-                note { if isNew { $0.boardChanged(now: seen) } }
+                keep { if isNew { $0.boardChanged(now: seen) } }
                 return then(content.isProtected ? .protected : content.hasText && content.text == nil ? .denied : .nothing)
             }
             let id = SyncCrypto.clipID(text)
             if restarted, log.items.contains(where: { $0.id == id }) {
-                note { _ in }
+                keep { _ in }
                 return then(.nothing)
             }
             let me = SyncStore.load().deviceID
-            note { $0.copied(id: id, text: text, by: me, shared: share, since: exact ? nil : log.looked, now: seen) }
+            keep { $0.copied(id: id, text: text, by: me, shared: share, since: exact ? nil : log.looked, now: seen) }
             then(.copied)
         }
     }

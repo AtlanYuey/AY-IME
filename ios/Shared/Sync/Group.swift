@@ -60,6 +60,9 @@ struct Member: Codable, Equatable, Sendable, Identifiable {
         named = time(.named)
     }
 
+    /// What another member vouches for (`SyncCrypto.introduction`).
+    func introduced(_ joined: Double) -> Data { Data("AY-IME intro v1|\(id)|\(key)|\(Int64(joined))".utf8) }
+
     /// Whoever gave a name last is right, whichever device it was on.
     mutating func mergeName(_ heard: Member) {
         if heard.named > named { (given, named) = (heard.given, heard.named) }
@@ -167,6 +170,7 @@ struct DeviceGroup: Codable, Equatable, Sendable {
         for heard in members {
             if heard.id == me.id {
                 me.joined = max(me.joined, heard.joined)
+                me.removed = max(me.removed, heard.removed)
                 me.mergeName(heard)
             } else if let i = all.firstIndex(where: { $0.id == heard.id }) {
                 all[i].member.merge(heard, fromItself: heard.id == sender)
@@ -175,6 +179,13 @@ struct DeviceGroup: Codable, Equatable, Sendable {
             }
         }
         return self != before
+    }
+
+    /// Another member vouches for a device that wants to connect: it joined at `joined`.
+    mutating func admit(_ member: Member, joined: Double) {
+        var member = member
+        (member.joined, member.removed) = (joined, 0)
+        hear([member], from: "")
     }
 
     /// Paired with it just now, by QR code.

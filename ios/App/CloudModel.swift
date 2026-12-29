@@ -2,28 +2,58 @@ import AuthenticationServices
 import CryptoKit
 import SwiftUI
 
-/// Sets the cloud storage of the personal dictionary up and shows how it is doing. The keyboard
-/// does the syncing, because it has the dictionary open.
+/// Connects the cloud storages and shows how they are doing. The words are synced by the keyboard,
+/// because it has the dictionary open; everything else by the app as well.
 @MainActor
 @Observable
 final class CloudModel {
     private(set) var data = CloudStore.load()
-    private(set) var memory = CloudMemory.load()
-    /// The storage that is being connected.
+    private(set) var memories: [String: CloudMemory] = [:]
+    /// The kind of storage that is being connected.
     private(set) var working: String?
     private(set) var problem: String?
     /// There are words in it already; the user has to enter their password.
     private(set) var pending: CloudAccount?
-    /// The paired devices take the account over.
+    /// Counts what was connected.
+    private(set) var connected = 0
+    /// The other devices take the accounts over.
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var carrying: Task<Void, Never>?
+    @ObservationIgnored private var telling: Task<Void, Never>?
+    @ObservationIgnored private var tellAgain = false
 
-    var kind: String { data.account.kind }
+    init() { reload() }
+
+    var accounts: [CloudAccount] { data.live }
+
+    /// Of now, not of an earlier password or an earlier life of this device.
+    func memory(_ account: CloudAccount) -> CloudMemory {
+        guard let memory = memories[account.slot], memory.account == data.id + account.place else { return CloudMemory() }
+        return memory
+    }
 
     func reload() {
-        let (data, memory) = (CloudStore.load(), CloudMemory.load())
+        let data = CloudStore.load()
+        CloudNotes.tidy(data)
+        let memories = Dictionary(data.live.map { ($0.slot, CloudNotes($0).load()) }) { a, _ in a }
         if data != self.data { self.data = data }
-        if memory != self.memory { self.memory = memory }
+        if memories != self.memories { self.memories = memories }
+    }
+
+    /// Settings, services, storages and devices, without waiting for the keyboard.
+    func syncConfig() {
+        guard !data.active.isEmpty else { return }
+        guard telling == nil else {
+            tellAgain = true
+            return
+        }
+        telling = Task {
+            repeat {
+                tellAgain = false
+                await Task.detached { await CloudConfigRound.all() }.value
+            } while tellAgain
+            telling = nil
+        }
     }
 
     // MARK: connecting
@@ -80,16 +110,18 @@ final class CloudModel {
     func forgetPending() { (pending, problem) = (nil, nil) }
     func forgetProblem() { problem = nil }
 
-    func disconnect() async {
-        _ = await run(kind) {
-            await CloudSetup.disconnect()
-            return true
-        }
+    func disconnect(_ slot: String) {
+        let rest = CloudSetup.disconnect(slot)
+        reload()
+        onChange?()
+        syncConfig()
+        if let rest { Task.detached { await rest() } }
     }
 
-    func setOn(_ on: Bool) {
-        CloudStore.update { $0.isOn = on }
+    func setOn(_ on: Bool, _ slot: String) {
+        CloudStore.update { if on { $0.off.remove(slot) } else { $0.off.insert(slot) } }
         reload()
+        if on { syncConfig() }
     }
 
     private func run(_ kind: String, _ work: () async throws -> Bool) async -> Bool {
@@ -99,8 +131,10 @@ final class CloudModel {
         do {
             guard try await work() else { return false }
             pending = nil
+            connected += 1
             reload()
             onChange?()
+            syncConfig()
             carry()
             return true
         } catch {
@@ -119,14 +153,23 @@ final class CloudModel {
 
     /// If iOS does not let the keyboard into iCloud, the files go through the app.
     func carry() {
-        guard carrying == nil, data.isActive, kind == "icloud" else { return }
+        guard carrying == nil, data.active.contains(where: { $0.kind == "icloud" }) else { return }
         carrying = Task {
             await Task.detached { try? await ICloudMirror.sync() }.value
             carrying = nil
         }
     }
 
-    // MARK: words
+    // MARK: texts
+
+    /// What tells two storages of the same kind apart.
+    static func detail(_ account: CloudAccount) -> String? {
+        switch account.kind {
+        case "webdav": "\(AiURL.host(account.url) ?? account.url) · \(account.user)"
+        case "gdrive": account.email.isEmpty ? nil : account.email
+        default: nil
+        }
+    }
 
     static func name(_ kind: String) -> String {
         switch kind {
@@ -165,7 +208,7 @@ final class CloudModel {
         case "engine": "输入法引擎正忙，稍后会再试"
         case "disk": "这台设备的存储写不进去"
         case "listen": "打不开登录页面"
-        case "password": "同步密码不对，网盘里的词库是用另一个密码加密的"
+        case "password": "同步密码不对，网盘里的内容是用另一个密码加密的"
         case "password-typo": "同步密码抄错了，请再核对一遍"
         default: "网盘给出了看不懂的回答"
         }

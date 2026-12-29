@@ -45,3 +45,15 @@ OBCDE-FGHJK-LMNPQ-RSTUF
 000102030405060708090a0b
 001b0000007b2276223a317d0a6ec7902068c78e6f2009e4bda0e5a5bd09330a
 41595731786614c3000102030405060708090a0be1d8b63d5143096543679c94ab4a9eaf55b2ab9e5445e18a9c0f414dfc92d0a455d210e09e06f4c1cb318cc541554114
+== settings defaults
+{"version":1,"appearance":{"theme":"system","fontFamily":"system","fontWeight":400,"accent":"system"},"input":{"fuzzy":{"zh_z":false,"n_l":false},"defaultLayout":"qwerty","traditional":false,"faces":true},"keyboard":{"heightScale":1.0,"sound":true},"sync":{"enabled":true}}
+== settings here
+{"version":1,"appearance":{"theme":"dark","fontFamily":"rounded","fontWeight":400,"accent":"system"},"input":{"fuzzy":{"zh_z":true,"n_l":false},"defaultLayout":"t9","traditional":false,"faces":true},"keyboard":{"heightScale":1.1,"sound":true},"sync":{"enabled":true}}
+== settings told
+{"appearance.theme":{"t":1000,"v":"dark"},"input.fuzzy.zh_z":{"t":1000,"v":true},"ios:appearance.fontFamily":{"t":1000,"v":"rounded"},"phone:input.defaultLayout":{"t":1000,"v":"t9"},"phone:keyboard.heightScale":{"t":1000,"v":1.1}}
+== settings heard
+{"appearance.theme":{"t":999,"v":"light"},"appearance.accent":{"t":5,"v":"#112233"},"input.fuzzy.zh_z":{"t":2000,"v":false},"input.traditional":{"t":3000,"v":"yes"},"input.faces":{"t":0,"v":false},"keyboard.sound":{"t":99999999999999,"v":false},"pc:appearance.fontFamily":{"t":7,"v":"os"},"pad:keyboard.heightScale":{"t":8,"v":1.2},"windows.pageKeys":{"t":9,"v":["minus_equal"]},"input.new.thing":{"t":10,"v":3},"sync.enabled":{"t":11,"v":false},"bad key":{"t":12,"v":1},"input.object":{"t":13,"v":{"a":1}}}
+== settings due
+{"appearance.accent":"#112233","input.fuzzy.zh_z":false}
+== settings told then
+{"appearance.accent":{"t":5,"v":"#112233"},"appearance.theme":{"t":1000,"v":"dark"},"input.fuzzy.zh_z":{"t":2000,"v":false},"input.new.thing":{"t":10,"v":3},"input.traditional":{"t":3000,"v":"yes"},"ios:appearance.fontFamily":{"t":1000,"v":"rounded"},"pad:keyboard.heightScale":{"t":8,"v":1.2},"pc:appearance.fontFamily":{"t":7,"v":"os"},"phone:input.defaultLayout":{"t":1000,"v":"t9"},"phone:keyboard.heightScale":{"t":1000,"v":1.1},"sync.enabled":{"t":11,"v":false},"windows.pageKeys":{"t":9,"v":["minus_equal"]}}

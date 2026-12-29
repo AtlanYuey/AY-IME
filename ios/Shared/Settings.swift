@@ -1,7 +1,7 @@
 import Foundation
 
-/// User settings. The JSON layout matches the Windows edition (docs/SETTINGS.md)
-/// so a future sync can move the shared parts between devices.
+/// User settings. The JSON layout matches the Windows edition (docs/SETTINGS.md): devices give
+/// each other the parts that they have in common (`SettingsLog`).
 struct AYSettings: Codable, Equatable, Sendable {
     var version = 1
     var appearance = Appearance()
@@ -101,6 +101,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         var dictionary = true
         var sendCopies = true              // texts copied here go to the other devices by themselves
         var ai = true                      // AI translation: services, keys and target language
+        var settings = true                // everything in this file but this part, also through the cloud
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -110,6 +111,7 @@ struct AYSettings: Codable, Equatable, Sendable {
             dictionary = (try? c.decode(Bool.self, forKey: .dictionary)) ?? true
             sendCopies = (try? c.decode(Bool.self, forKey: .sendCopies)) ?? true
             ai = (try? c.decode(Bool.self, forKey: .ai)) ?? true
+            settings = (try? c.decode(Bool.self, forKey: .settings)) ?? true
         }
     }
 
@@ -142,6 +144,7 @@ struct AYSettings: Codable, Equatable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(sanitized()) {
             try? data.write(to: AppGroup.settingsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            SettingsSync.note()
             CrossProcessNotification.settingsChanged.post()
         }
     }

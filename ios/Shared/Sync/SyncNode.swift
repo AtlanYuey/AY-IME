@@ -98,7 +98,7 @@ final class SyncNode {
                 defer { conn.close() }
                 if members { _ = try? await SyncClient.ping(on: conn, peer.id) }
                 if clips { try? await self?.give(on: conn, to: peer) }
-                if ai { _ = try? await SyncClient.syncAi(on: conn, peer.id, info: SyncResponse(ai: true, dictionary: true), settings: self?.settings ?? .init()) }
+                if ai { _ = try? await SyncClient.syncAi(on: conn, peer.id, info: SyncResponse(ai: true, sharesSettings: true, dictionary: true), settings: self?.settings ?? .init()) }
             }
         }
     }
@@ -164,10 +164,10 @@ final class SyncNode {
                 set(.online, id)
                 connect()   // it may know others
             }
-            if settings.ai || settings.dictionary, toldAi != SharedSettings.version {
-                let before = SharedSettings.version
+            if settings.sharesSetup, toldAi != Setup.version {
+                let before = Setup.version
                 theirAi = try await SyncClient.syncAi(on: conn, id, info: info, settings: settings) ?? 0
-                let after = SharedSettings.version
+                let after = Setup.version
                 toldAi = after
                 if after != before { revision += 1 }
                 onChange?()
@@ -348,10 +348,33 @@ final class SyncNode {
             guard let offer, offer.until > now else { return .failure(.rejected("no-pairing")) }
             return .success(SyncCrypto.deviceKey(secret: offer.secret, computerID: state.deviceID, deviceID: hello.id))
         }
-        guard hello.m == 1, let peer = state.group[hello.id], peer.member.isActive, !peer.member.key.isEmpty,
-              let mine = SyncStore.identity(), let key = SyncCrypto.memberKey(mine, me: state.deviceID, peer: peer.member)
-        else { return .failure(.rejected("unpaired")) }
+        guard hello.m == 1, let mine = SyncStore.identity() else { return .failure(.rejected("unpaired")) }
+        var peer = state.group[hello.id]?.member
+        if peer?.isActive != true, let member = hello.member, member.id == hello.id, !member.key.isEmpty, let ticket = hello.intro,
+           let voucher = state.group[ticket.by]?.member, voucher.isActive, !voucher.key.isEmpty,
+           let shared = SyncCrypto.memberKey(mine, me: state.deviceID, peer: voucher),
+           SyncCrypto.isIntroduction(ticket.mac, of: member, joined: ticket.joined, key: shared) {
+            peer = SyncStore.update { $0.group.admit(member, joined: ticket.joined) }.group[hello.id]?.member
+            if peer?.isActive == true {
+                connect()
+                push(members: true, except: hello.id)
+            }
+        }
+        guard let peer, peer.isActive, !peer.key.isEmpty, let key = SyncCrypto.memberKey(mine, me: state.deviceID, peer: peer)
+        else { return .failure(.rejected(peer?.isActive == false ? "removed" : "unpaired")) }
         return .success(key)
+    }
+
+    /// For a new device: what it can show to the members that have never heard of it.
+    private func introductions(of id: String) -> Introductions? {
+        let state = SyncStore.load()
+        guard let newcomer = state.group[id]?.member, newcomer.isActive, !newcomer.key.isEmpty, let mine = SyncStore.identity() else { return nil }
+        var macs: [String: Data] = [:]
+        for peer in state.group.peers.map(\.member) where peer.id != id && !peer.key.isEmpty {
+            guard let key = SyncCrypto.memberKey(mine, me: state.deviceID, peer: peer) else { continue }
+            macs[peer.id] = SyncCrypto.introduction(of: newcomer, joined: newcomer.joined, key: key)
+        }
+        return macs.isEmpty ? nil : Introductions(joined: newcomer.joined, macs: macs)
     }
 
     private func answer(_ request: SyncRequest, from hello: SyncConnection.Hello) async -> SyncResponse? {
@@ -366,7 +389,9 @@ final class SyncNode {
             }.group
             connect()
             if group.members != before { push(members: true, except: hello.id) }
-            return SyncResponse(ok: true, ai: settings.ai, name: SyncStore.load().deviceName, clipboard: settings.clipboard,
+            return SyncResponse(ok: true, ai: settings.ai, sharesSettings: settings.settings,
+                                intro: request.strange == true ? introductions(of: hello.id) : nil,
+                                name: SyncStore.load().deviceName, clipboard: settings.clipboard,
                                 dictionary: settings.dictionary, members: group.members, mv: group.version)
         case "clip.sync":
             return settings.clipboard ? await clips(request) : .error("disabled")
@@ -383,14 +408,16 @@ final class SyncNode {
             onChange?()
             return SyncResponse(ok: true)   // merged with the next exchange of our own
         case "ai.sync":
-            guard settings.ai || settings.dictionary else { return .error("disabled") }
-            let before = SharedSettings.version
+            guard settings.sharesSetup else { return .error("disabled") }
+            let before = Setup.version
             let data = settings.ai ? AiStore.update { $0.merge(services: request.services ?? [], prefs: request.prefs) } : nil
-            if settings.dictionary { CloudStore.merge(request.cloud) }
-            let after = SharedSettings.version
+            if settings.dictionary { CloudStore.merge(request.clouds, old: request.cloud) }
+            if settings.settings { SettingsSync.merge(request.settings) }
+            let after = Setup.version
             if after != before { revision += 1; onChange?() }
-            return SyncResponse(ok: true, services: data?.services, prefs: data?.prefs, cloud: settings.dictionary ? CloudStore.shared : nil,
-                                account: false, av: after)
+            let clouds = settings.dictionary ? CloudStore.load().accounts : nil
+            return SyncResponse(ok: true, services: data?.services, prefs: data?.prefs, cloud: clouds.flatMap(CloudStore.single), clouds: clouds,
+                                settings: settings.settings ? SettingsSync.shared : nil, account: false, av: after)
         default:
             return .error("unknown-op")
         }
@@ -410,7 +437,7 @@ final class SyncNode {
                 answer.items = log.news(for: known, now: SyncClient.nowMs).map(\.item)
                 answer.want = log.wanted(from: have)
                 answer.mv = SyncStore.load().group.version
-                answer.av = SharedSettings.version
+                answer.av = Setup.version
                 if answer.items?.isEmpty == false || answer.want?.isEmpty == false { break }
                 if let mv = request.mv, mv > 0, mv != answer.mv { break }
                 if let av = request.av, av > 0, av != answer.av { break }
@@ -423,12 +450,12 @@ final class SyncNode {
 
     // MARK: a QR code on this device
 
-    /// Waits for a device that scans the code. nil until the listener stands (`onChange` tells).
+    /// Waits for a device that scans the code; after that there is a new one for the next device.
+    /// nil until the listener stands (`onChange` tells).
     func offerPairing(for seconds: Double = 300) -> URL? {
         guard isRunning, SyncStore.identity() != nil else { return nil }
         if offer.map({ $0.until < now + 1 }) ?? true {
             offer = (SyncCrypto.random(32), now + seconds)
-            paired = nil
         }
         updateListener()
         guard let offer, listenerPort > 0 else { return nil }
@@ -442,11 +469,12 @@ final class SyncNode {
 
     func endPairing() {
         offer = nil
+        joined = []
         updateListener()
     }
 
-    /// Set when a device has paired with the code shown here.
-    private(set) var paired: String?
+    /// The devices that came in with the codes shown here.
+    private(set) var joined: [String] = []
 
     private func pair(_ request: SyncRequest, _ id: String) -> SyncResponse {
         guard let offer, offer.until > now else { return .error("no-pairing") }
@@ -457,17 +485,20 @@ final class SyncNode {
         if member.name.isEmpty { member.name = request.name ?? "" }
         member.joined = 0
         let time = SyncClient.nowMs
-        let joined = member
+        let new = member
         let state = SyncStore.update {
-            $0.group.add(joined, now: time)
-            if !$0.group.me.isActive { $0.group.me.joined = max(time, $0.group.me.removed + 1) }
+            $0.staysOut = false
+            $0.group.add(new, now: time)
             $0.group.hear(request.members ?? [], from: id)
+            if !$0.group.me.isActive { $0.group.me.joined = max(time, $0.group.me.removed + 1) }
             $0.group.change(id) { $0.lastSeen = Date().timeIntervalSince1970 }
         }
-        paired = id
+        joined.removeAll { $0 == id }
+        joined.append(id)
         connect()
         push(members: true, except: id)
-        return SyncResponse(ok: true, name: state.deviceName, port: listenerPort, serviceName: state.deviceID, members: state.group.members)
+        return SyncResponse(ok: true, intro: introductions(of: id), name: state.deviceName, port: listenerPort, serviceName: state.deviceID,
+                            members: state.group.members)
     }
 }
 
@@ -486,15 +517,20 @@ extension DeviceGroup {
     var version: Double { fingerprint(members) }
 }
 
+extension AYSettings.Sync {
+    var sharesSetup: Bool { ai || dictionary || settings }
+}
+
 /// What `ai.sync` exchanges, as one number that changes with it.
-private enum SharedSettings {
+private enum Setup {
     private struct All: Encodable {
         var services: [AiService]
         var prefs: AiPrefs
-        var cloud: Double
+        var clouds: [Double]
+        var settings: SharedSettings
     }
     static var version: Double {
         let ai = AiStore.load()
-        return fingerprint(All(services: ai.services, prefs: ai.prefs, cloud: CloudStore.load().account.modified))
+        return fingerprint(All(services: ai.services, prefs: ai.prefs, clouds: CloudStore.load().accounts.map(\.modified), settings: SettingsSync.shared))
     }
 }

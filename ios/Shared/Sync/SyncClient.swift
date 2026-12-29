@@ -60,8 +60,10 @@ enum SyncClient {
         if host.key.isEmpty { SyncStore.savePairKey(key, for: host.id) }
         let paired = host
         let after = SyncStore.update {
+            $0.staysOut = false
             $0.group.add(paired, now: nowMs)
             $0.group.hear(answer.members ?? [], from: paired.id)
+            $0.keep(answer.intro, from: paired.id)
             if !$0.group.me.isActive { $0.group.me.joined = max(nowMs, $0.group.me.removed + 1) }
             $0.group.change(paired.id) { $0.lastSeen = now }
         }
@@ -79,23 +81,29 @@ enum SyncClient {
 
     static func connect(to peer: Peer, timeout: TimeInterval = 4) async throws -> SyncConnection {
         let mine = SyncStore.identity()   // first of all: the other one has to hear the public key, too
-        let me = SyncStore.load().deviceID
+        let state = SyncStore.load(), me = state.deviceID
         var links: [SyncConnection.Link] = []
         if !peer.member.key.isEmpty, let mine, let key = SyncCrypto.memberKey(mine, me: me, peer: peer.member) {
-            links.append(.init(me: me, peer: peer.id, key: key, isMemberKey: true))
+            links.append(.init(me: me, peer: peer.id, key: key, isMemberKey: true, member: state.group.me, ticket: state.tickets[peer.id]))
         }
         if let key = SyncStore.pairKey(for: peer.id) { links.append(.init(me: me, peer: peer.id, key: key)) }
         var failure = SyncError.notPaired
         for link in links {
             do {
                 let conn = try await SyncConnection.open(link, endpoints: peer.member.endpoints, timeout: timeout)
-                if peer.refused { SyncStore.update { $0.group.change(peer.id) { $0.refused = false } } }
+                if peer.refused || state.tickets[peer.id] != nil {
+                    SyncStore.update {
+                        $0.tickets[peer.id] = nil
+                        $0.group.change(peer.id) { $0.refused = false }
+                    }
+                }
                 return conn
-            } catch SyncError.rejected("unpaired") {
-                failure = .rejected("unpaired")
+            } catch SyncError.rejected(let code) where code == "unpaired" || code == "removed" {
+                failure = .rejected(code)
             }
         }
-        if failure == .rejected("unpaired"), !peer.refused, peer.lastSeen > 0 { SyncStore.update { $0.group.change(peer.id) { $0.refused = true } } }
+        let refused = failure == .rejected("removed")
+        if refused != peer.refused, failure != .notPaired { SyncStore.update { $0.group.change(peer.id) { $0.refused = refused } } }
         throw failure
     }
 
@@ -105,11 +113,14 @@ enum SyncClient {
     @discardableResult
     static func ping(on conn: SyncConnection, _ id: String) async throws -> SyncResponse {
         var request = SyncRequest(op: "ping")
-        request.members = SyncStore.load().group.members
+        let group = SyncStore.load().group
+        request.members = group.members
+        if group.peers.contains(where: { $0.lastSeen == 0 && $0.id != id }) { request.strange = true }
         let answer = try await conn.request(request)
         SyncStore.update {
             if let members = answer.members {
                 $0.group.hear(members, from: id)
+                $0.keep(answer.intro, from: id)
             } else {
                 $0.group.change(id) { apply(answer, to: &$0.member) }
             }
@@ -118,16 +129,18 @@ enum SyncClient {
         return answer
     }
 
-    /// Exchanges the AI services with their preferences, and the cloud storage of the personal
-    /// dictionary, as far as both devices share them; `info` is the answer to `ping`. Returns the
-    /// version there.
+    /// Exchanges the settings, the AI services with their preferences, and the cloud storages, as far
+    /// as both devices share them; `info` is the answer to `ping`. Returns the version there.
     @discardableResult
     static func syncAi(on conn: SyncConnection, _ id: String, info: SyncResponse, settings: AYSettings.Sync) async throws -> Double? {
         let ai = settings.ai && info.ai == true
         if !ai { setAccount(false, of: id) }
-        guard ai || (settings.dictionary && info.dictionary == true) else { return nil }
+        let all = settings.settings && info.sharesSettings == true
+        guard ai || all || (settings.dictionary && info.dictionary == true) else { return nil }
         let mine = ai ? AiStore.load() : nil
-        let request = SyncRequest(op: "ai.sync", services: mine?.services, prefs: mine?.prefs, cloud: settings.dictionary ? CloudStore.shared : nil)
+        let clouds = settings.dictionary ? CloudStore.load().accounts : nil
+        let request = SyncRequest(op: "ai.sync", services: mine?.services, prefs: mine?.prefs, cloud: clouds.flatMap(CloudStore.single),
+                                  clouds: clouds, settings: all ? SettingsSync.shared : nil)
         let answer: SyncResponse
         do {
             answer = try await conn.request(request)
@@ -137,7 +150,8 @@ enum SyncClient {
             default: throw error
             }
         }
-        if settings.dictionary { CloudStore.merge(answer.cloud) }
+        if settings.dictionary { CloudStore.merge(answer.clouds, old: answer.cloud) }
+        if all { SettingsSync.merge(answer.settings) }
         guard ai else { return answer.av }
         AiStore.update { $0.merge(services: answer.services ?? [], prefs: answer.prefs) }
         setAccount(answer.account ?? false, of: id)

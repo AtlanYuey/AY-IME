@@ -19,7 +19,8 @@ enum SyncError: LocalizedError, Equatable {
         case .notPaired: return "还没有添加其他设备"
         case .unreachable: return "找不到。请确认它开着，并与这台设备在同一个网络里。"
         case .permission: return "没有「本地网络」权限。请在系统设置里为月影输入法打开它。"
-        case .rejected("unpaired"): return "它已经移除了这台设备，请重新配对"
+        case .rejected("unpaired"): return "它还不认识这台设备，组里有别的设备在线时会自动介绍"
+        case .rejected("removed"): return "这台设备已被移出设备组，要扫码重新加入"
         case .rejected("no-pairing"): return "二维码已失效，请重新生成"
         case .rejected("busy"): return "它暂时拒绝连接，请稍后再试"
         case .rejected(let code): return "它拒绝了连接（\(code)）"
@@ -62,6 +63,16 @@ enum SyncCrypto {
         let key = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(digest)), salt: memberSalt,
                                          info: Data(ids.utf8), outputByteCount: 32)
         return key.withUnsafeBytes { Data($0) }
+    }
+
+    /// A device of the group vouches for another one to a third, with the key that the two of them share.
+    static func introduction(of member: Member, joined: Double, key: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: member.introduced(joined), using: SymmetricKey(data: key)))
+    }
+
+    static func isIntroduction(_ mac: Data, of member: Member, joined: Double, key: Data) -> Bool {
+        joined > 0 && joined < 1e15
+            && HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: member.introduced(joined), using: SymmetricKey(data: key))
     }
 
     /// The same text has the same id on every device.
@@ -107,6 +118,20 @@ enum SyncCrypto {
 
 // MARK: - messages
 
+/// What a device gives a new one, so that the rest of the group lets it in: for every member a proof
+/// that only the two could have made.
+struct Introductions: Codable, Sendable {
+    var joined: Double          // when the new one joined; the proofs are about that
+    var macs: [String: Data]    // by the id of the member
+}
+
+/// One of them, shown to that member. docs/SYNC.md
+struct Ticket: Codable, Equatable, Sendable {
+    var by: String
+    var joined: Double
+    var mac: Data
+}
+
 struct SyncRequest: Codable, Sendable {
     var op: String
     var name: String?
@@ -116,11 +141,14 @@ struct SyncRequest: Codable, Sendable {
     var files: [DictFile]?
     var services: [AiService]?
     var prefs: AiPrefs?
-    var cloud: CloudAccount?
+    var cloud: CloudAccount?        // for versions that know only one storage
+    var clouds: [CloudAccount]?
+    var settings: SharedSettings?
     var service: String?
     var target: String?
     var member: Member?             // pair: the device that asks
     var members: [Member]?
+    var strange: Bool?              // ping: there are members who may not know this device yet
     var have: [String: Double]?     // clip.sync: id → time
     var seen: [String: Double]?
     var items: [ClipItem]?
@@ -138,6 +166,10 @@ struct SyncResponse: Codable, Sendable {
     var services: [AiService]?
     var prefs: AiPrefs?
     var cloud: CloudAccount?
+    var clouds: [CloudAccount]?
+    var settings: SharedSettings?
+    var sharesSettings: Bool?       // ping
+    var intro: Introductions?
     var account: Bool?
     var name: String?
     var addresses: [String]?
@@ -251,6 +283,10 @@ struct SyncState: Codable, Equatable, Sendable {
     var lastDictError: String?
     var ownWords: Int?                 // personal words at the last merge
     var dictSyncRequested = false      // the app asked the keyboard to sync on its next appearance
+    /// Introductions to members that have not met this device yet, by their id.
+    var tickets: [String: Ticket] = [:]
+    /// Left the group: a common cloud storage does not bring this device back.
+    var staysOut = false
     /// Only used when the keychain is not available (e.g. a build without the keychain entitlement).
     var fallbackKeys: [String: Data] = [:]
 
@@ -260,7 +296,7 @@ struct SyncState: Codable, Equatable, Sendable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case deviceID, group, lastDictError, ownWords, dictSyncRequested, fallbackKeys
+        case deviceID, group, lastDictError, ownWords, dictSyncRequested, tickets, staysOut, fallbackKeys
         case computer, fallbackKey, customName      // earlier versions
     }
 
@@ -274,6 +310,8 @@ struct SyncState: Codable, Equatable, Sendable {
         lastDictError = try? c.decode(String.self, forKey: .lastDictError)
         ownWords = try? c.decode(Int.self, forKey: .ownWords)
         dictSyncRequested = (try? c.decode(Bool.self, forKey: .dictSyncRequested)) ?? false
+        tickets = (try? c.decode([String: Ticket].self, forKey: .tickets)) ?? [:]
+        staysOut = (try? c.decode(Bool.self, forKey: .staysOut)) ?? false
         fallbackKeys = (try? c.decode([String: Data].self, forKey: .fallbackKeys)) ?? [:]
         guard !c.contains(.group), let computer = try? c.decode(PairedComputer.self, forKey: .computer) else { return }
         var member = Member(id: computer.id)
@@ -291,7 +329,15 @@ struct SyncState: Codable, Equatable, Sendable {
         try c.encodeIfPresent(lastDictError, forKey: .lastDictError)
         try c.encodeIfPresent(ownWords, forKey: .ownWords)
         try c.encode(dictSyncRequested, forKey: .dictSyncRequested)
+        try c.encode(tickets, forKey: .tickets)
+        try c.encode(staysOut, forKey: .staysOut)
         try c.encode(fallbackKeys, forKey: .fallbackKeys)
+    }
+
+    /// Keeps what a member gave this device for those who have never heard of it.
+    mutating func keep(_ intro: Introductions?, from id: String) {
+        guard let intro else { return }
+        for (to, mac) in intro.macs where mac.count == 32 && group[to]?.lastSeen == 0 { tickets[to] = Ticket(by: id, joined: intro.joined, mac: mac) }
     }
 
     /// A new device for everybody else.
@@ -303,6 +349,7 @@ struct SyncState: Codable, Equatable, Sendable {
         lastDictError = nil
         ownWords = nil
         dictSyncRequested = false
+        tickets = [:]
         fallbackKeys = [:]
     }
 
@@ -426,7 +473,25 @@ enum SyncStore {
         defer { lock.unlock() }
         for peer in load().group.all { SyncKeychain.delete(account: peer.id) }
         SyncKeychain.delete(account: identityAccount)
-        update { $0.renew() }
+        update {
+            $0.renew()
+            $0.staysOut = true
+        }
+    }
+
+    // MARK: the group and the cloud
+
+    /// Who has the sync password belongs to the same person: devices with a common storage are one
+    /// group, without a QR code. nil: this one left, and stays out until somebody asks it in.
+    static func cloudMembers() -> [Member]? {
+        let state = load()
+        guard !state.staysOut else { return nil }
+        guard state.group.me.joined == 0, state.group.me.removed == 0 else { return state.group.members }
+        return update { $0.group.me.joined = (Date().timeIntervalSince1970 * 1000).rounded(.down) }.group.members
+    }
+
+    static func hearFromCloud(_ members: [Member]) {
+        update { if !$0.staysOut { $0.group.hear(members, from: "") } }
     }
 }
 

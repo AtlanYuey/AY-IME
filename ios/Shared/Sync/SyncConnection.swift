@@ -33,6 +33,9 @@ final class SyncConnection: @unchecked Sendable {
         var key: Data
         var isMemberKey = false     // from the keys of both devices, not from a QR code
         var pairing = false
+        /// For a member that may never have heard of this device: who it is, and who vouches for it.
+        var member: Member?
+        var ticket: Ticket?
     }
 
     /// Tries every endpoint at once. The first one that completes the handshake wins: a computer may be
@@ -253,7 +256,9 @@ final class SyncConnection: @unchecked Sendable {
             switch await choose(hello) {
             case .success(let value): key = value
             case .failure(let error):
-                if case .rejected(let code) = error { try await conn.send(try JSONEncoder().encode(HelloReply(error: code))) }
+                if case .rejected(let code) = error {   // earlier versions know no other word than "unpaired"
+                    try await conn.send(try JSONEncoder().encode(code == "removed" ? HelloReply(error: "unpaired", removed: true) : HelloReply(error: code)))
+                }
                 throw error
             }
             let nonce = SyncCrypto.random(16)
@@ -288,6 +293,8 @@ final class SyncConnection: @unchecked Sendable {
         var nonce: String
         var pair: Bool
         var m: Int?
+        var member: Member?
+        var intro: Ticket?
     }
 
     private struct HelloReply: Codable {
@@ -295,13 +302,15 @@ final class SyncConnection: @unchecked Sendable {
         var id: String?
         var nonce: String?
         var error: String?
+        var removed: Bool?
     }
 
     private func handshake(_ link: Link, timeout: TimeInterval) async throws {
         setDeadline(timeout)
         defer { clearDeadline() }
         let clientNonce = SyncCrypto.random(16)
-        let hello = Hello(id: link.me, nonce: clientNonce.base64EncodedString(), pair: link.pairing, m: link.isMemberKey ? 1 : nil)
+        let hello = Hello(id: link.me, nonce: clientNonce.base64EncodedString(), pair: link.pairing, m: link.isMemberKey ? 1 : nil,
+                          member: link.ticket == nil ? nil : link.member, intro: link.ticket)
         let reply: HelloReply
         do {
             try await send(try JSONEncoder().encode(hello))
@@ -313,7 +322,7 @@ final class SyncConnection: @unchecked Sendable {
         } catch {
             throw SyncError.unreachable
         }
-        if let code = reply.error { throw SyncError.rejected(code) }
+        if let code = reply.error { throw SyncError.rejected(reply.removed == true ? "removed" : code) }
         guard reply.v == 1, reply.id == link.peer, let text = reply.nonce,
               let serverNonce = Data(base64Encoded: text), serverNonce.count == 16 else { throw SyncError.protocolError }
         let keys = SyncCrypto.sessionKeys(deviceKey: link.key, clientNonce: clientNonce, serverNonce: serverNonce)

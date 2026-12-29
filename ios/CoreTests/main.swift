@@ -1,6 +1,6 @@
 // Tests of the parts that need no Apple framework. Runs on Linux too:
 //   swiftc -swift-version 6 ios/CoreTests/main.swift ios/Shared/Predict/*.swift ios/Shared/Sync/LocalNetwork.swift \
-//     ios/Shared/Sync/Group.swift ios/Shared/Sync/CloudWords.swift ios/Shared/Sync/CloudSeal.swift \
+//     ios/Shared/Sync/{Group,CloudWords,CloudSeal,SettingsLog}.swift \
 //     -o /tmp/core && /tmp/core <folder with next_words.tsv and letters.bin> tools/cloud/cases.txt
 #if canImport(CoreGraphics)
 import CoreGraphics
@@ -412,6 +412,26 @@ typing.reset()
 typing.told("a", now: 3.1)
 check("moved", typing.line == "a")
 
+// MARK: into the group without its own QR code
+
+var circle = DeviceGroup(me: Member(id: "me"))
+circle.me.joined = 10
+var friend = Member(id: "friend"), stranger = Member(id: "stranger")
+(friend.key, friend.joined, stranger.key) = ("F", 20, "S")
+circle.add(friend, now: 20)
+check("what is vouched for", String(decoding: stranger.introduced(30), as: UTF8.self) == "AY-IME intro v1|stranger|S|30")
+circle.admit(stranger, joined: 30)
+check("introduced", circle["stranger"]?.member.isActive == true && circle.peers.count == 2)
+circle.remove("stranger", now: 40)
+circle.admit(stranger, joined: 30)
+check("removed later: the introduction is worth nothing", circle["stranger"]?.member.isActive == false)
+circle.admit(stranger, joined: 50)
+check("paired again", circle["stranger"]?.member.isActive == true)
+var gone = circle.me
+gone.removed = 60
+circle.hear([gone], from: "friend")
+check("this device was removed", !circle.me.isActive && circle.peers.count == 2)
+
 // MARK: the personal words in cloud storage (docs/CLOUD.md), with the cases of windows/tests/CloudTest.cpp
 
 if CommandLine.arguments.count > 2 {
@@ -456,6 +476,34 @@ if CommandLine.arguments.count > 2 {
     check("cloud: not opened", CloudSeal.open(hex(sealed[3]), password: password, name: "x") == .damaged
         && CloudSeal.open(hex(sealed[3]), password: made, name: sealed[0]) == .otherPassword)
     #endif
+
+    // The settings, with the cases of windows/tests/GroupTest.cpp
+    func parsed<T: Decodable>(_ name: String, _ type: T.Type) -> T { try! JSONDecoder().decode(type, from: bytes(name)) }
+    func settings(_ name: String) -> [String: SettingValue] {
+        var out: [String: SettingValue] = [:]
+        for (path, value) in parsed(name, SettingTree.self).leaves { if let key = SettingsLog.key(path, kind: "phone") { out[key] = value } }
+        return out
+    }
+    var log = SettingsLog()
+    let (defaults, here) = (settings("settings defaults"), settings("settings here"))
+    log.note(here, defaults: defaults, when: 1000)
+    check("settings: told", log.shared == parsed("settings told", SharedSettings.self), "\(log.shared)")
+    check("settings: heard", log.merge(parsed("settings heard", SharedSettings.self), now: 100_000) && !log.merge(parsed("settings heard", SharedSettings.self), now: 100_000))
+    let due = log.due(here)
+    check("settings: due", due == parsed("settings due", [String: SettingValue].self), "\(due)")
+    log.note(here, defaults: defaults, when: 5000)
+    check("settings: what is due is no change of this device", log.due(here) == due && log.shared == parsed("settings told then", SharedSettings.self), "\(log.shared)")
+    var tree = parsed("settings here", SettingTree.self)
+    for (key, value) in due { tree.set(SettingsLog.path(key, kind: "phone")!.split(separator: "."), value) }
+    var now = here.merging(due) { $1 }
+    check("settings: written", tree.leaves["input.fuzzy.zh_z"] == .flag(false) && tree.leaves["input.fuzzy.n_l"] == .flag(false) && tree.leaves["appearance.accent"] == .text("#112233"))
+    log.written(due.keys, now: now)
+    log.note(now, defaults: defaults, when: 6000)
+    check("settings: then nothing is due", log.due(now).isEmpty && log.shared == parsed("settings told then", SharedSettings.self))
+    now["input.fuzzy.zh_z"] = .flag(true)
+    log.note(now, defaults: defaults, when: 1500)
+    check("settings: a change counts, also with a slow clock", log.shared.entries["input.fuzzy.zh_z"] == .init(v: .flag(true), t: 2001))
+    check("settings: kept", (try? JSONDecoder().decode(SettingsLog.self, from: JSONEncoder().encode(log))) == log)
 
     // Three devices, typing and deleting at the same time, often without the storage.
     struct Device {

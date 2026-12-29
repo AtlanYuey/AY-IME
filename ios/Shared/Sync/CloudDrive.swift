@@ -1,6 +1,6 @@
 import Foundation
 
-// The places where the personal dictionary can be kept in the cloud (docs/CLOUD.md): a WebDAV
+// The places where words and settings can be kept in the cloud (docs/CLOUD.md): a WebDAV
 // server, Google Drive, or iCloud Drive.
 
 /// A code shared with the Windows version: "auth", "forbidden", "offline", "tls", "timeout",
@@ -21,15 +21,18 @@ struct CloudEntry: Equatable, Sendable {
     /// The device that writes it.
     var device: String { String(name.prefix(16)) }
 
-    /// "<16 hex digits>.all.ayw" or ".new.ayw"
-    static func isWords(_ name: String) -> Bool {
-        name.utf8.count == 24 && (name.hasSuffix(".all.ayw") || name.hasSuffix(".new.ayw"))
+    /// The settings and so on; the others are words.
+    var isConfig: Bool { name.hasSuffix(".cfg.ayw") }
+
+    /// "<16 hex digits>.all.ayw", ".new.ayw" or ".cfg.ayw"
+    static func isOurs(_ name: String) -> Bool {
+        name.utf8.count == 24 && (name.hasSuffix(".all.ayw") || name.hasSuffix(".new.ayw") || name.hasSuffix(".cfg.ayw"))
             && name.utf8.prefix(16).allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 }
 
 protocol CloudDrive: Sendable {
-    /// The dictionary files, and nothing else that may be there. Makes the folder if it is missing.
+    /// The files of this input method, and nothing else that may be there. Makes the folder if it is missing.
     func list() async throws -> [CloudEntry]
     func get(_ entry: CloudEntry) async throws -> Data
     func put(_ name: String, _ data: Data) async throws
@@ -129,7 +132,7 @@ struct WebDavDrive: CloudDrive {
         let ask = Data(("<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:getetag/>"
             + "<d:getlastmodified/><d:getcontentlength/></d:prop></d:propfind>").utf8)
         let answer = try await send("PROPFIND", "", ask, ["Depth": "1", "Content-Type": "application/xml; charset=utf-8"])
-        if answer.status == 207 { return DavListing.parse(answer.data).filter { CloudEntry.isWords($0.name) } }
+        if answer.status == 207 { return DavListing.parse(answer.data).filter { CloudEntry.isOurs($0.name) } }
         guard answer.status == 404 || answer.status == 409 else {   // some servers say 409 when a folder is missing
             if (200..<400).contains(answer.status) || answer.status == 405 { throw CloudProblem("path") }
             try CloudHTTP.check(answer.status)
@@ -226,7 +229,7 @@ actor GoogleDrive: CloudDrive {
                 let name = file.name ?? ""
                 if file.mimeType == Self.folderType {
                     if name == "AY-IME", folder.isEmpty { folder = file.id }   // the oldest one
-                } else if CloudEntry.isWords(name), !found.contains(where: { $0.name == name }) {
+                } else if CloudEntry.isOurs(name), !found.contains(where: { $0.name == name }) {
                     found.append(CloudEntry(name: name, tag: (file.md5Checksum ?? "") + (file.modifiedTime ?? ""), id: file.id))
                 }
             }
@@ -352,7 +355,7 @@ struct ICloudDrive: CloudDrive {
     }
 
     static func files(in folder: URL) -> [CloudEntry] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter(CloudEntry.isWords).map { name in
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter(CloudEntry.isOurs).map { name in
             let about = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
             return CloudEntry(name: name, tag: tag(about?[.modificationDate] as? Date, about?[.size] as? Int))
         }
@@ -401,7 +404,7 @@ struct ICloudDrive: CloudDrive {
 enum ICloudMirror {
     static func sync() async throws {
         let data = CloudStore.load()
-        guard data.isActive, data.account.kind == "icloud", CloudMemory.load().viaApp else { return }
+        guard let account = data.active.first(where: { $0.kind == "icloud" }), CloudNotes(account).load().viaApp else { return }
         let cloud = ICloudDrive(), folder = ICloudDrive.mirror
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // What was last carried, in either direction.
@@ -447,7 +450,7 @@ private final class ICloudWatch {
         defer { query.enableUpdates() }
         return (0..<query.resultCount).compactMap { i in
             guard let item = query.result(at: i) as? NSMetadataItem, let name = item.value(forAttribute: NSMetadataItemFSNameKey) as? String,
-                  CloudEntry.isWords(name) else { return nil }
+                  CloudEntry.isOurs(name) else { return nil }
             return CloudEntry(name: name, tag: ICloudDrive.tag(item.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date,
                                                                (item.value(forAttribute: NSMetadataItemFSSizeKey) as? NSNumber)?.intValue))
         }

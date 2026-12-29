@@ -19,7 +19,7 @@ struct SyncView: View {
                     VStack(spacing: 14) {
                         PairingGraphic(phase: .ready)
                         Text("让你的设备连在一起").font(.title3.bold())
-                        Text("在任何一台上复制，到其他设备上直接粘贴；自造词互相备份，AI 翻译共用一套设置。手机和手机、手机和电脑都能直接相连，内容只在局域网内加密传输。")
+                        Text("在任何一台上复制，到其他设备上直接粘贴；自造词互相备份，AI 翻译共用一套设置。手机、平板和电脑进同一个组，每台只要加入一次，就和组里所有设备互联。内容只在局域网内加密传输。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -35,10 +35,16 @@ struct SyncView: View {
                 }
                 Button { isAdding = true } label: { Label("添加设备", systemImage: "plus") }
             } header: {
-                if !peers.isEmpty { Text("我的设备") }
+                if !peers.isEmpty { Text("设备组 · \(peers.count + 1) 台") }
             } footer: {
-                Text(peers.isEmpty ? "两台设备要在同一个局域网里。"
-                     : "每台设备都和其他设备直接相连，哪台不在都不影响。新设备只需和其中任何一台配对一次。")
+                VStack(alignment: .leading, spacing: 8) {
+                    if !peers.isEmpty, !model.syncState.group.me.isActive {
+                        Label("这台设备已被移出设备组。要重新加入，请扫描组里任意一台的二维码。", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    Text(peers.isEmpty ? "设备要在同一个局域网里。连着同一个网盘的设备会自动进组，不用扫码。"
+                         : "组里每台设备都直接相连，哪台不在都不影响。新设备只要扫一次组里任意一台的码，就和所有设备互联，不用一台一台配对。")
+                }
             }
 
             if !peers.isEmpty {
@@ -49,6 +55,7 @@ struct SyncView: View {
                         if sync.clipboard { Toggle("自动发送这台设备复制的文字", isOn: $bindable.settings.sync.sendCopies) }
                         Toggle("个人词库", isOn: $bindable.settings.sync.dictionary)
                         Toggle("AI 翻译设置", isOn: $bindable.settings.sync.ai)
+                        Toggle("输入法设置", isOn: $bindable.settings.sync.settings)
                     }
                     .disabled(!sync.enabled)
                 } header: {
@@ -129,7 +136,7 @@ struct SyncView: View {
         } header: {
             Text("个人词库")
         } footer: {
-            Text("自造词和常用词在每台设备上都存一份，互相合并、不会覆盖。打开键盘时，每 30 分钟自动进行一次。换设备或重装后，配对一次就能找回。")
+            Text("自造词和常用词在每台设备上都存一份，互相合并、不会覆盖。打开键盘时，每 30 分钟自动进行一次。换设备或重装后，进组一次就能找回。")
         }
     }
 }
@@ -250,7 +257,8 @@ private struct DeviceView: View {
                                 dismiss()
                             }
                         } message: {
-                            Text("你的所有设备都会与它断开。要再次加入，需要重新配对。")
+                            Text("组里所有设备都会与它断开，要重新扫码才能再加入。"
+                                 + (model.cloud.accounts.isEmpty ? "" : "它如果连着你的网盘，网盘同步不受影响，要在它上面断开。"))
                         }
                 }
             }
@@ -283,15 +291,15 @@ private struct AddDeviceSheet: View {
                     Section {
                         code
                     } footer: {
-                        Text("在另一台 iPhone 或 iPad 上安装月影输入法，用「相机」扫描，点击弹出的链接。二维码只能使用一次。")
+                        Text("在新的 iPhone 或 iPad 上安装月影输入法，用「相机」扫描，点击弹出的链接。有几台就依次扫，每台只扫一次，就和组里所有设备互联。")
                     }
                 } else {
                     Section {
                         StepRow(number: 1, text: "在电脑上打开「月影输入法 设置」→「同步」，打开局域网同步。")
                         StepRow(number: 2, text: "点击「添加设备」，屏幕上会出现二维码。")
-                        StepRow(number: 3, text: "用这台设备的「相机」扫描，点击弹出的链接完成配对。")
+                        StepRow(number: 3, text: "用这台设备的「相机」扫描，点击弹出的链接，两边的设备就并成一个组。")
                     } footer: {
-                        Text("有几台电脑就各扫一次，它们之间也会互相认识。电脑同时连着几个网络也没关系，会自己找到能用的那个。")
+                        Text("每台电脑只扫一次，用哪台手机扫都行，扫完就和组里所有设备互联。电脑同时连着几个网络也没关系，会自己找到能用的那个。")
                     }
                 }
             }
@@ -299,40 +307,40 @@ private struct AddDeviceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .animation(.smooth, value: showsOwn)
-            .animation(.smooth, value: model.ownCodeUsedBy)
+            .animation(.smooth, value: model.joined)
         }
         .onChange(of: showsOwn) { _, own in own ? model.showCode() : model.hideCode() }
         .onDisappear { model.hideCode() }
         .task(id: model.ownCodeEnds) {   // a new one when it is over
             guard let end = model.ownCodeEnds else { return }
             try? await Task.sleep(for: .seconds(max(1, end.timeIntervalSinceNow)))
-            if !Task.isCancelled, model.ownCodeUsedBy == nil { model.showCode() }
+            if !Task.isCancelled { model.renewCode() }
         }
     }
 
     private var code: some View {
         VStack(spacing: 16) {
-            if let name = model.ownCodeUsedBy {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundStyle(.green)
-                    .frame(height: 220)
-                Text("已与「\(name)」配对").font(.headline)
-            } else {
-                Group {
-                    if let url = model.ownCode, let image = QRCode.image(url.absoluteString) {
-                        Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
-                            .padding(12).background(.white, in: .rect(cornerRadius: 16, style: .continuous))
-                            .accessibilityLabel("配对二维码")
-                    } else {
-                        ProgressView()
-                    }
+            Group {
+                if let url = model.ownCode, let image = QRCode.image(url.absoluteString) {
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+                        .padding(12).background(.white, in: .rect(cornerRadius: 16, style: .continuous))
+                        .accessibilityLabel("配对二维码")
+                } else {
+                    ProgressView()
                 }
-                .frame(width: 220, height: 220)
+            }
+            .frame(width: 220, height: 220)
+            if model.joined.isEmpty {
                 Text(model.syncState.deviceName).font(.headline)
+            } else {
+                Label("\(model.joined.joined(separator: "、")) 已进组", systemImage: "checkmark.circle.fill")
+                    .font(.headline).foregroundStyle(.green)
+                Text("还有设备就接着扫，没有就点「完成」。").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .sensoryFeedback(.success, trigger: model.ownCodeUsedBy) { _, new in new != nil }
+        .sensoryFeedback(.success, trigger: model.joined) { old, new in new.count > old.count }
     }
 }
 
@@ -475,26 +483,27 @@ struct PairingSheet: View {
 
     private func title(_ phase: AppModel.PairingPhase) -> String {
         switch phase {
-        case .ready: "与「\(link.name)」配对"
-        case .working: "正在配对…"
-        case .done: "配对成功"
+        case .ready: "与「\(link.name)」进同一个组"
+        case .working: "正在加入…"
+        case .done: "已进组"
         case .needsPermission: "需要本地网络权限"
-        case .failed: "配对失败"
+        case .failed: "没有连上"
         }
     }
 
     private func message(_ phase: AppModel.PairingPhase) -> String {
         switch phase {
         case .ready:
-            var text = "配对后，两台设备共用剪贴板、自造词和 AI 翻译设置。数据只在局域网内加密传输。"
-            if !model.syncState.group.isEmpty { text += "\n它也会认识你的其他设备。" }
-            return text
+            return "组里的设备共用剪贴板、自造词、输入法设置和 AI 翻译。只要这一次，就和组里所有设备互联。数据只在局域网内加密传输。"
         case .working:
             let count = link.addresses.count
             return (count > 1 ? "正在它连接的 \(count) 个网络里寻找。\n" : "")
                 + "如果出现「查找并连接本地网络上的设备」提示，请选择「允许」。"
         case .done:
-            return "在那台设备上复制的文字，会出现在这里的键盘候选栏；这里复制的，那边也能直接粘贴。"
+            let labels = model.syncState.group.labels
+            let names = model.syncState.group.peers.compactMap { labels[$0.id] }
+            return (names.count > 1 ? "现在和\(names.joined(separator: "、"))互联。" : "")
+                + "在其他设备上复制的文字，会出现在这里的键盘候选栏；这里复制的，那边也能直接粘贴。"
         case .needsPermission:
             return "请在「设置」→「隐私与安全性」→「本地网络」中打开月影输入法，然后回来重试。"
         case .failed(let error):
@@ -504,7 +513,7 @@ struct PairingSheet: View {
 
     private func primaryTitle(_ phase: AppModel.PairingPhase) -> String {
         switch phase {
-        case .ready, .working: "配对"
+        case .ready, .working: "加入"
         case .done: "完成"
         case .needsPermission: "打开设置"
         case .failed: "重试"

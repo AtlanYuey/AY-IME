@@ -69,7 +69,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'paired symbols' }
           & build/x64/Release/AYIMELatinTest.exe data/latin tools/latin/cases.txt
           if ($LASTEXITCODE) { throw 'Spanish' }
-          & build/x64/Release/AYIMEGroupTest.exe
+          & build/x64/Release/AYIMEGroupTest.exe tools/cloud/cases.txt
           if ($LASTEXITCODE) { throw 'group of devices' }
           & build/x64/Release/AYIMECloudTest.exe tools/cloud/cases.txt
           if ($LASTEXITCODE) { throw 'cloud dictionary' }

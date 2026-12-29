@@ -607,6 +607,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         updateMarkedText()
         refreshLayout()
         updateHeight()
+        sync.setupChanged()
     }
 
     private func applySense() {

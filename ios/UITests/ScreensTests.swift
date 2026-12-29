@@ -189,11 +189,11 @@ final class ScreensTests: XCTestCase {
         app.launch()
         pause(1)
         app.open(url)
-        let pair = app.buttons["配对"].firstMatch
+        let pair = app.buttons["加入"].firstMatch
         XCTAssertTrue(pair.waitForExistence(timeout: 8), "no pairing sheet")
         save("pairing")
         pair.tap()
-        XCTAssertTrue(app.staticTexts["配对成功"].waitForExistence(timeout: 20), "not paired")
+        XCTAssertTrue(app.staticTexts["已进组"].waitForExistence(timeout: 20), "not paired")
         save("paired")
         app.buttons["完成"].firstMatch.tap()
         pause(1)
@@ -201,7 +201,11 @@ final class ScreensTests: XCTestCase {
         for _ in 0..<3 where !row.isHittable { app.swipeUp() }
         row.tap()
         XCTAssertTrue(app.staticTexts["书房电脑"].waitForExistence(timeout: 5), "no device")
-        pause(2)
+        // It belongs to the group, but nobody has told it of this phone: 书房电脑 vouches for the phone.
+        let other = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '客厅电脑' AND label CONTAINS '已连接'")).firstMatch
+        let isIn = other.waitForExistence(timeout: 25)
+        print("VALUE: the computer that this phone never paired with: \(isIn)")
+        XCTAssertTrue(isIn, "paired once and not connected with the whole group")
         save("devices")
         app.swipeUp()
         pause(1)
@@ -219,7 +223,9 @@ final class ScreensTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         pause(1)
         app.swipeUp()
-        XCTAssertTrue(app.staticTexts["WebDAV"].firstMatch.waitForExistence(timeout: 5), "the storage of the computer was not taken over")
+        // The configuration in it may already have told of the second one.
+        let storage = app.staticTexts.matching(NSPredicate(format: "label == 'WebDAV' OR label ENDSWITH '个网盘'")).firstMatch
+        XCTAssertTrue(storage.waitForExistence(timeout: 5), "the storage of the computer was not taken over")
         save("cloud-taken-over")
 
         guard let text = openTestPage(app) else { return XCTFail("no keyboard") }
@@ -302,9 +308,35 @@ final class ScreensTests: XCTestCase {
         pause(0.5)
         save("cloud-password")
         app.buttons["继续"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["断开网盘"].waitForExistence(timeout: 10), "not connected")
-        pause(1)
+        XCTAssertTrue(app.staticTexts["已连接"].waitForExistence(timeout: 10), "not connected")
         save("cloud-connected")
+        // The other device uses a second storage, and has set up a few more things.
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1 · ayu'"))
+        for _ in 0..<20 where rows.count < 2 { pause(1) }
+        print("VALUE: storages: \(rows.count)")
+        XCTAssertEqual(rows.count, 2, "the second storage was not taken over")
+        save("cloud-two")
+        app.navigationBars.buttons.firstMatch.tap()
+        pause(1)
+        save("cloud-home")
+        XCTAssertTrue(app.staticTexts["书房的服务"].exists, "the AI service was not taken over")
+        XCTAssertTrue(app.staticTexts["客厅 iPad"].exists, "not in the group of the other device")
+        for _ in 0..<3 where !app.staticTexts["输入"].firstMatch.isHittable { app.swipeDown() }
+        app.staticTexts["输入"].firstMatch.tap()
+        let faces = app.switches["推荐表情和颜表情"].firstMatch
+        for _ in 0..<3 where !faces.exists { app.swipeUp() }
+        print("VALUE: the setting of the other device: \(faces.value as? String ?? "none")")
+        XCTAssertEqual(faces.value as? String, "0", "the settings were not taken over")
+        faces.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        var config = ""
+        for _ in 0..<20 where !settingIsOn(config, "input.faces") {
+            pause(1)
+            config = await words(server, "config")
+        }
+        print("VALUE: changed here, told there: \(settingIsOn(config, "input.faces"))")
+        XCTAssertTrue(settingIsOn(config, "input.faces"), "a change here did not arrive in the storage")
+        let second = await words(server, "config?in=/dav2")
+        XCTAssertTrue(settingIsOn(second, "input.faces"), "nor in the second one")
 
         guard let text = openTestPage(app) else { return XCTFail("no keyboard") }
         pause(12)   // the keyboard takes the words of the other device over in the first pause
@@ -326,6 +358,13 @@ final class ScreensTests: XCTestCase {
         }
         print("VALUE: told after \(Int(Date().timeIntervalSince(started))) s: \(there.split(separator: "\n").filter { $0.contains("明天") || $0.contains("月影蝶衣") })")
         XCTAssertTrue(there.contains("明天"), "what was typed did not arrive there")
+        var both = ""
+        for _ in 0..<20 where !both.contains("明天") {
+            pause(1)
+            both = await words(server, "words?in=/dav2")
+        }
+        print("VALUE: in the second storage: \(both.contains("明天")), with the word of the first: \(both.contains("月影蝶衣"))")
+        XCTAssertTrue(both.contains("明天"), "nor in the second storage")
         _ = await words(server, "say?code=" + "yuè yǐng chá shì ".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
                         + "&word=" + "月影茶室".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
         pause(45)
@@ -344,13 +383,30 @@ final class ScreensTests: XCTestCase {
         row.tap()
         pause(2)
         save("cloud-status")
-        XCTAssertTrue(app.staticTexts["书房电脑"].exists, "the other device is not in the list")
-        app.swipeUp()
-        app.buttons["断开网盘"].firstMatch.tap()
-        pause(1)
-        save("cloud-disconnect")
-        app.buttons["断开"].firstMatch.tap()
+        // Both storages; the last word goes to the other devices.
+        for n in 0..<2 {
+            let count = rows.count
+            rows.firstMatch.tap()
+            pause(1.5)
+            save("cloud-detail-\(n)")
+            for _ in 0..<3 where !app.buttons["断开网盘"].firstMatch.isHittable { app.swipeUp() }
+            app.buttons["断开网盘"].firstMatch.tap()
+            pause(1)
+            if n == 0 { save("cloud-disconnect") }
+            app.buttons["断开"].firstMatch.tap()
+            pause(2)
+            print("VALUE: storages left: \(rows.count)")
+            XCTAssertEqual(rows.count, count - 1, "still connected")
+        }
         XCTAssertTrue(app.staticTexts["选择网盘"].waitForExistence(timeout: 5), "still connected")
+        let last = await words(server, "config")
+        XCTAssertTrue(last.contains("\"deleted\":true"), "the others do not hear of it")
+    }
+
+    private func settingIsOn(_ config: String, _ key: String) -> Bool {
+        guard let all = try? JSONSerialization.jsonObject(with: Data(config.utf8)) as? [String: Any],
+              let one = (all["settings"] as? [String: Any])?[key] as? [String: Any] else { return false }
+        return one["v"] as? Bool == true
     }
 
     private func words(_ server: URL, _ path: String) async -> String {

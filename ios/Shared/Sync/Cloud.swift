@@ -1,20 +1,22 @@
 import CryptoKit
 import Foundation
 
-// The personal dictionary in cloud storage: which one, and one round of looking, merging and
-// telling. docs/CLOUD.md; the Windows version is windows/server/Cloud.cpp.
+// What belongs to a person in cloud storage: which places there are, and what this device remembers
+// of each. docs/CLOUD.md; the Windows version is windows/server/Cloud.cpp.
 
-/// The storage and the sync password. Paired devices share it like the AI services.
+/// One storage and the sync password there. All devices use the same ones.
 struct CloudAccount: Codable, Equatable, Sendable {
-    var kind = ""                                   // "" (off), "webdav", "gdrive", "icloud"
+    var kind = ""                                   // "webdav", "gdrive", "icloud"; "": nothing, from earlier versions
     var modified = 0.0                              // ms; the last change counts for all devices
     var url = "", user = "", pass = ""              // webdav
     var client = "", secret = "", refresh = "", email = ""  // gdrive: the client the sign-in belongs to
     var password = ""                               // see CloudPassword
+    var deleted = false                             // disconnected: the other devices have to hear of it
 
     init() {}
+    init(_ kind: String) { self.kind = kind }
 
-    private enum CodingKeys: String, CodingKey { case kind, modified, url, user, pass, client, secret, refresh, email, password }
+    private enum CodingKeys: String, CodingKey { case kind, modified, url, user, pass, client, secret, refresh, email, password, deleted }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -23,6 +25,7 @@ struct CloudAccount: Codable, Equatable, Sendable {
         (client, secret, refresh, email) = (text(.client), text(.secret), text(.refresh), text(.email))
         password = CloudPassword.clean(text(.password)) ?? ""
         modified = (try? c.decode(Double.self, forKey: .modified)) ?? 0
+        deleted = (try? c.decode(Bool.self, forKey: .deleted)) ?? false
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -31,31 +34,86 @@ struct CloudAccount: Codable, Equatable, Sendable {
         try c.encode(modified, forKey: .modified)
         for (key, text) in [(CodingKeys.url, url), (.user, user), (.pass, pass), (.client, client), (.secret, secret), (.refresh, refresh),
                             (.email, email), (.password, password)] where !text.isEmpty { try c.encode(text, forKey: key) }
+        if deleted { try c.encode(true, forKey: .deleted) }
     }
 
-    /// Off, or complete.
     var isValid: Bool {
         switch kind {
-        case "": return true
-        case "webdav": return !password.isEmpty && AiURL.problem(url) == nil
-        case "gdrive": return !password.isEmpty && !refresh.isEmpty && !client.isEmpty
-        case "icloud": return !password.isEmpty
+        case "webdav": return deleted || (!password.isEmpty && AiURL.problem(url) == nil)
+        case "gdrive": return deleted || (!password.isEmpty && !refresh.isEmpty && !client.isEmpty)
+        case "icloud": return deleted || !password.isEmpty
         default: return false
         }
     }
 
-    /// What is known of one place says nothing about another.
-    var place: String {
-        SHA256.hash(data: Data([kind, url, user, email, password].joined(separator: "\n").utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    private static func hash(_ parts: [String]) -> String {
+        SHA256.hash(data: Data(parts.joined(separator: "\n").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The same storage, whatever its password is by now. Names the folder with the notes on it.
+    var slot: String {
+        var address = url.lowercased()
+        while address.hasSuffix("/") { address.removeLast() }
+        return Self.hash([kind, address, user, email.lowercased()])
+    }
+
+    /// What is known of one place says nothing about another, nor about the same one with a new password.
+    var place: String { Self.hash([kind, url, user, email, password]) }
+
+    /// Disconnected at `time`.
+    func gone(_ time: Double) -> CloudAccount {
+        var marker = CloudAccount(kind)
+        (marker.url, marker.user, marker.email, marker.modified, marker.deleted) = (url, user, email, max(time, modified + 1), true)
+        return marker
     }
 }
 
 struct CloudData: Codable, Equatable, Sendable {
-    var id = ""             // names the files of this device
-    var isOn = true         // on this device
-    var account = CloudAccount()
+    static let limit = 16
 
-    var isActive: Bool { isOn && !account.kind.isEmpty && !id.isEmpty }
+    var id = ""                         // names the files of this device
+    var accounts: [CloudAccount] = []   // also the disconnected ones
+    var off: Set<String> = []           // not used on this device
+
+    var live: [CloudAccount] { accounts.filter { !$0.deleted } }
+    /// Those that this device looks after.
+    var active: [CloudAccount] { id.isEmpty ? [] : live.filter { !off.contains($0.slot) } }
+    subscript(_ slot: String) -> CloudAccount? { accounts.first { $0.slot == slot } }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey { case id, accounts, off, account, isOn }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? ""
+        accounts = (try? c.decode([CloudAccount].self, forKey: .accounts)) ?? []
+        off = (try? c.decode(Set<String>.self, forKey: .off)) ?? []
+        // Earlier versions had a single one.
+        if accounts.isEmpty, let one = try? c.decode(CloudAccount.self, forKey: .account), one.isValid {
+            accounts = [one]
+            if (try? c.decode(Bool.self, forKey: .isOn)) == false { off = [one.slot] }
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(accounts, forKey: .accounts)
+        try c.encode(off, forKey: .off)
+    }
+
+    mutating func put(_ account: CloudAccount) {
+        if let i = accounts.firstIndex(where: { $0.slot == account.slot }) { accounts[i] = account } else { accounts.append(account) }
+    }
+
+    /// From another device: for each storage the last change counts.
+    mutating func merge(_ heard: [CloudAccount], now: Double) {
+        for account in heard where account.isValid && account.modified > 0 && account.modified < now + 24 * 3600 * 1000 {
+            if let known = self[account.slot] { if account.modified <= known.modified { continue } } else if accounts.count >= Self.limit { continue }
+            put(account)
+        }
+    }
 }
 
 enum CloudStore {
@@ -81,27 +139,21 @@ enum CloudStore {
         return value
     }
 
-    /// From a paired device.
-    static func merge(_ account: CloudAccount?) {
-        guard let account, account.isValid else { return }
-        update {
-            guard account.modified > $0.account.modified, account.modified < SyncClient.nowMs + 24 * 3600 * 1000 else { return }
-            $0.account = account
-        }
+    /// From another device. `old`: from a version that knows only one storage.
+    static func merge(_ accounts: [CloudAccount]?, old: CloudAccount? = nil) {
+        guard let heard = accounts ?? old.map({ [$0] }), !heard.isEmpty else { return }
+        update { $0.merge(heard, now: SyncClient.nowMs) }
     }
 
-    /// For the paired devices. nil: there never was one.
-    static var shared: CloudAccount? {
-        let account = load().account
-        return account.modified > 0 ? account : nil
-    }
+    /// For a device with such a version: the one connected last.
+    static func single(of accounts: [CloudAccount]) -> CloudAccount? { accounts.filter { !$0.deleted }.max { $0.modified < $1.modified } }
 }
 
-/// What this device remembers of the storage. Written by the keyboard; the app only shows it.
+/// What this device remembers of one storage. Written by the keyboard; the app only shows it.
 struct CloudMemory: Codable, Equatable, Sendable {
     struct Device: Codable, Equatable, Sendable { var name: String; var time: Double }
 
-    var account = ""                        // CloudAccount.place and the own id
+    var account = ""                        // the own id and CloudAccount.place
     var tags: [String: String] = [:]        // files as last read
     var strangers: [String: String] = [:]   // written with another password
     var devices: [String: Device] = [:]
@@ -112,257 +164,64 @@ struct CloudMemory: Codable, Equatable, Sendable {
     var lastSync = 0.0                      // ms
     var problem: String?
     var viaApp = false                      // iCloud: the keyboard is not let in, the app passes the files on
-
-    private static var stateURL: URL { AppGroup.cloudDir.appendingPathComponent("state.json") }
-    private static var knownURL: URL { AppGroup.cloudDir.appendingPathComponent("known.bin") }
-    private static var mineURL: URL { AppGroup.cloudDir.appendingPathComponent("mine.txt") }
-
-    static func load() -> CloudMemory {
-        (try? Data(contentsOf: stateURL)).flatMap { try? JSONDecoder().decode(CloudMemory.self, from: $0) } ?? CloudMemory()
-    }
-
-    func save() { Self.write(try? JSONEncoder().encode(self), to: Self.stateURL) }
-
-    static func known() -> CloudKnown { (try? Data(contentsOf: knownURL)).flatMap(CloudKnown.init) ?? CloudKnown() }
-    static func mine() -> CloudWords { (try? Data(contentsOf: mineURL)).flatMap(CloudWords.init(written:)) ?? CloudWords() }
-    static func save(known: CloudKnown, mine: CloudWords) {
-        write(mine.written(), to: mineURL)
-        write(known.data, to: knownURL)
-    }
-    static var hasKnown: Bool { FileManager.default.fileExists(atPath: knownURL.path) }
-
-    static func forget() {
-        for url in [knownURL, mineURL] { try? FileManager.default.removeItem(at: url) }
-    }
-
-    private static func write(_ data: Data?, to url: URL) {
-        try? FileManager.default.createDirectory(at: AppGroup.cloudDir, withIntermediateDirectories: true)
-        try? data?.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
 }
 
-/// One look at the storage, in the process that has librime open.
-struct CloudRound: Sendable {
-    let data: CloudData
-    let drive: any CloudDrive
-    /// Lets librime merge what lies in its sync folder and export the own words.
-    let merge: @MainActor @Sendable () async -> Bool
+/// The folder with what is known of one storage.
+struct CloudNotes: Sendable {
+    let dir: URL
 
-    private static let snapshot = "wanxiang.userdb.txt"
+    init(_ account: CloudAccount) { dir = AppGroup.cloudDir.appendingPathComponent(account.slot, isDirectory: true) }
 
-    /// `words`: something was typed here since the last time.
-    func run(words asked: Bool) async throws {
-        var memory = CloudMemory.load()
-        let place = data.id + data.account.place
-        if memory.account != place {
-            memory = CloudMemory()
-            memory.account = place
-            CloudMemory.forget()
-        }
-        let (all, fresh) = (data.id + ".all.ayw", data.id + ".new.ayw")
-        let files = try await drive.list()
-        func has(_ name: String) -> Bool { files.contains { $0.name == name } }
-        if !has(all) { memory.uploaded = false }   // somebody emptied the folder
-        let first = !memory.uploaded
-        // Once a day even if nothing seems to have changed: a keyboard may end at any moment.
-        let words = asked || memory.words || first || SyncClient.nowMs - memory.exported > 24 * 3600 * 1000
+    private func url(_ name: String) -> URL { dir.appendingPathComponent(name) }
 
-        // The own files matter when this device has forgotten what is in them.
-        let forgot = !CloudMemory.hasKnown
-        var known = CloudKnown(), hasRead = false
-        var incoming: [(entry: CloudEntry, words: CloudWords, news: [CloudRow])] = []
-        var later: String?
-        for entry in files where memory.tags[entry.name] != entry.tag && memory.strangers[entry.name] != entry.tag {
-            let own = entry.device == data.id
-            if own && !forgot { continue }
-            let sealed: Data
-            do {
-                sealed = try await drive.get(entry)
-            } catch let problem as CloudProblem {
-                if problem.code == "gone" { continue }
-                if own { throw problem }   // it must not be written over before it was read
-                later = problem.code
-                continue
-            }
-            switch CloudSeal.open(sealed, password: data.account.password, name: entry.name) {
-            case .otherPassword:
-                if !own { memory.strangers[entry.name] = entry.tag }
-            case .damaged:
-                later = "damaged"   // half-written; it is read again next time
-            case .opened(let payload):
-                guard let words = CloudPack.unsqueeze(payload).flatMap(CloudWords.init(written:)) else {
-                    later = "damaged"
-                    continue
-                }
-                if !hasRead { (known, hasRead) = (CloudMemory.known(), true) }
-                memory.strangers[entry.name] = nil
-                if !own { memory.devices[entry.device] = .init(name: words.name, time: max(words.time, memory.devices[entry.device]?.time ?? 0)) }
-                incoming.append((entry, words, words.news(against: known)))
-            }
-        }
-        memory.strangers = memory.strangers.filter { has($0.key) }
-        memory.devices = memory.devices.filter { device in files.contains { $0.device == device.key } }
+    func load() -> CloudMemory {
+        (try? Data(contentsOf: url("state.json"))).flatMap { try? JSONDecoder().decode(CloudMemory.self, from: $0) } ?? CloudMemory()
+    }
+    func save(_ memory: CloudMemory) { write(try? JSONEncoder().encode(memory), to: "state.json") }
 
-        let news = incoming.contains { !$0.news.isEmpty }
-        var own = CloudWords()
-        if news || words {
-            Self.clean()
-            defer { Self.clean() }
-            for one in incoming where !one.news.isEmpty {
-                var some = CloudWords()
-                (some.tick, some.rows) = (one.words.tick, one.news)
-                let folder = RimeSyncFiles.syncDir.appendingPathComponent("cloud-" + one.entry.name.prefix(20), isDirectory: true)
-                do {
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    try some.snapshot(from: one.entry.device).write(to: folder.appendingPathComponent(Self.snapshot))
-                } catch { throw CloudProblem("disk") }
-            }
-            guard await merge(), let me = RimeSyncFiles.installationID(),
-                  let text = try? Data(contentsOf: RimeSyncFiles.syncDir.appendingPathComponent(me).appendingPathComponent(Self.snapshot)),
-                  let mine = CloudWords(snapshot: text) else { throw CloudProblem("engine") }
-            own = mine
-        }
-        if !hasRead, words || !incoming.isEmpty { known = CloudMemory.known() }
-        for one in incoming {
-            known.remember(one.words.rows)
-            memory.tags[one.entry.name] = one.entry.tag
-        }
+    /// The configurations of the other devices as last read, and the own one as last told. A file of
+    /// its own, because the app writes it as well.
+    struct Config: Codable, Equatable, Sendable { var account = ""; var tags: [String: String] = [:]; var told = "" }
+    func config() -> Config { (try? Data(contentsOf: url("config.json"))).flatMap { try? JSONDecoder().decode(Config.self, from: $0) } ?? Config() }
+    func save(_ config: Config) { write(try? JSONEncoder().encode(config), to: "config.json") }
 
-        if news || words {
-            // The dictionary here was lost or started anew: the storage has more than there is here.
-            if memory.count > 200, own.rows.count < memory.count / 2 {
-                var empty = CloudMemory()
-                (empty.account, empty.devices) = (place, memory.devices)
-                CloudMemory.forget()
-                empty.save()
-                throw CloudProblem("again")
-            }
-            (own.name, own.time) = (SyncStore.load().deviceName, SyncClient.nowMs)
-            let changed = own.changed(against: known)
-            var mine = CloudMemory.mine()
-            if first || !changed.isEmpty {
-                let before = mine
-                (mine.name, mine.time) = (own.name, own.time)
-                mine.overlay(changed, tick: own.tick)
-                if first || mine.rows.count > max(1000, own.rows.count / 4) {
-                    try await put(all, own.full(with: before, changed))
-                    memory.uploaded = true
-                    mine.rows = []
-                    // The words are in `.all` now, whatever becomes of this one.
-                    known.remember(changed)
-                    CloudMemory.save(known: known, mine: mine)
-                    memory.save()
-                    if has(fresh) { try await put(fresh, mine) }
-                } else {
-                    try await put(fresh, mine)
-                    known.remember(changed)
-                }
-            }
-            CloudMemory.save(known: known, mine: mine)
-            (memory.count, memory.exported) = (own.rows.count, own.time)
-            memory.words = false
-        } else if !incoming.isEmpty {
-            CloudMemory.save(known: known, mine: CloudMemory.mine())
-        }
-        memory.lastSync = SyncClient.nowMs
-        memory.problem = nil
-        memory.viaApp = (drive as? ICloudDrive)?.isMirror ?? false
-        memory.save()
-        if let later { throw CloudProblem(later) }
+    func known() -> CloudKnown { (try? Data(contentsOf: url("known.bin"))).flatMap(CloudKnown.init) ?? CloudKnown() }
+    func mine() -> CloudWords { (try? Data(contentsOf: url("mine.txt"))).flatMap(CloudWords.init(written:)) ?? CloudWords() }
+    func save(known: CloudKnown, mine: CloudWords) {
+        write(mine.written(), to: "mine.txt")
+        write(known.data, to: "known.bin")
+    }
+    var hasKnown: Bool { FileManager.default.fileExists(atPath: url("known.bin").path) }
+
+    func forget() {
+        for name in ["known.bin", "mine.txt"] { try? FileManager.default.removeItem(at: url(name)) }
     }
 
-    private func put(_ name: String, _ words: CloudWords) async throws {
-        guard let sealed = CloudSeal.seal(CloudPack.squeeze(words.written()), password: data.account.password, name: name) else { throw CloudProblem("engine") }
-        try await drive.put(name, sealed)
+    private func write(_ data: Data?, to name: String) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data?.write(to: url(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    /// What lies there for librime, also from a round that did not come to its end.
-    private static func clean() {
-        let fm = FileManager.default
-        for name in (try? fm.contentsOfDirectory(atPath: RimeSyncFiles.syncDir.path)) ?? [] where name.hasPrefix("cloud-") {
-            try? fm.removeItem(at: RimeSyncFiles.syncDir.appendingPathComponent(name))
+    /// Notes on a storage that is gone go too. Those of earlier versions, with a single storage, lay
+    /// in the folder itself.
+    static func tidy(_ data: CloudData) {
+        let fm = FileManager.default, root = AppGroup.cloudDir
+        let old = root.appendingPathComponent("state.json")
+        if let content = try? Data(contentsOf: old) {
+            var memory = (try? JSONDecoder().decode(CloudMemory.self, from: content)) ?? CloudMemory()
+            // The place was written out in full then.
+            if let one = data.live.first(where: { memory.account.hasPrefix(data.id + $0.place) }), !fm.fileExists(atPath: CloudNotes(one).dir.path) {
+                let notes = CloudNotes(one)
+                memory.account = data.id + one.place
+                notes.save(memory)
+                for name in ["known.bin", "mine.txt"] { try? fm.moveItem(at: root.appendingPathComponent(name), to: notes.url(name)) }
+            }
+            for name in ["state.json", "known.bin", "mine.txt"] { try? fm.removeItem(at: root.appendingPathComponent(name)) }
+        }
+        let wanted = Set(data.live.map(\.slot))
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where name.count == 16 && name.allSatisfy(\.isHexDigit) && !wanted.contains(name) {
+            try? fm.removeItem(at: root.appendingPathComponent(name))
         }
     }
 }
 
-/// Connecting, in the app.
-enum CloudSetup {
-    enum Answer: Equatable, Sendable {
-        case connected
-        /// There are words already, written with a password this device does not know.
-        case needsPassword
-    }
-
-    static func connect(_ account: CloudAccount, typed: String = "") async throws -> Answer {
-        var account = account
-        let before = CloudStore.load()
-        if account.kind == "webdav" {
-            account.url = account.url.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !account.url.contains("://") { account.url = "https://" + account.url }
-            guard AiURL.host(account.url) != nil else { throw CloudProblem("url") }
-            if AiURL.problem(account.url) != nil { throw CloudProblem(account.url.lowercased().hasPrefix("http:") ? "insecure" : "url") }
-            guard !account.user.isEmpty, !account.pass.isEmpty else { throw CloudProblem("auth") }
-        }
-        let wanted = CloudPassword.clean(typed)
-        if !typed.isEmpty, wanted == nil { throw CloudProblem("password-typo") }
-        guard let drive = account.open() else { throw CloudProblem("server") }
-        var files = try await drive.list()
-        if files.isEmpty { files = try await drive.list() }   // the folder may just have been made
-        files.removeAll { $0.device == before.id }
-        if files.isEmpty {
-            account.password = wanted ?? (before.account.password.isEmpty ? newPassword() : before.account.password)
-        } else {
-            account.password = ""
-            var (hasRead, problem): (Bool, any Error) = (false, CloudProblem("server"))
-            for entry in files {
-                do {
-                    let sealed = try await drive.get(entry)
-                    hasRead = true
-                    if let one = wanted ?? before.account.password as String?, !one.isEmpty,
-                       case .opened = CloudSeal.open(sealed, password: one, name: entry.name) {
-                        account.password = one
-                        break
-                    }
-                } catch { problem = error }
-            }
-            guard hasRead else { throw problem }
-            if account.password.isEmpty {
-                if wanted != nil { throw CloudProblem("password") }
-                return .needsPassword
-            }
-        }
-        take(account)
-        return .connected
-    }
-
-    /// Without the old password: the words in the storage go, every device brings its own again.
-    static func startAgain(_ account: CloudAccount) async throws {
-        guard let drive = account.open() else { throw CloudProblem("server") }
-        for entry in try await drive.list() {
-            do { try await drive.remove(entry) } catch CloudProblem("gone") {}
-        }
-        var account = account
-        account.password = newPassword()
-        take(account)
-    }
-
-    /// Off, on the paired devices too. The files stay.
-    static func disconnect() async {
-        let old = CloudStore.load().account
-        take(CloudAccount())
-        if old.kind == "gdrive" { await GoogleDrive.revoke(old) }
-    }
-
-    private static func take(_ account: CloudAccount) {
-        CloudStore.update {
-            let last = $0.account.modified
-            $0.account = account
-            $0.account.modified = max(SyncClient.nowMs, last + 1)
-            $0.isOn = true
-        }
-    }
-
-    private static func newPassword() -> String { CloudPassword.make((0..<CloudPassword.length).map { _ in UInt8.random(in: 0...255) }) }
-}
-
-func ~= (pattern: CloudProblem, error: any Error) -> Bool { error as? CloudProblem == pattern }

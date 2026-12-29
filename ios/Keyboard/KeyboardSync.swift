@@ -138,6 +138,19 @@ final class KeyboardSync {
 
     func reconnect() { node.connect(again: true) }
 
+    /// A setting was changed here, or by the app, or came from another device: whoever does not have
+    /// it yet gets it.
+    func setupChanged() {
+        guard isVisible, hasAccess, settings.settings else { return }
+        telling?.cancel()
+        telling = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.node.push(ai: true)
+        }
+    }
+    private var telling: Task<Void, Never>?
+
     // MARK: offer
 
     /// The text of the offer. It goes on the clipboard, too: the user may want it again.

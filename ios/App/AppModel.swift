@@ -35,8 +35,8 @@ final class AppModel {
     /// The QR code that another phone scans; nil while none is shown.
     private(set) var ownCode: URL?
     private(set) var ownCodeEnds: Date?
-    /// Name of the device that paired with it.
-    private(set) var ownCodeUsedBy: String?
+    /// Names of the devices that came in with it.
+    private(set) var joined: [String] = []
     private(set) var clipboardMessage: String?
     /// Set when a pairing QR code opened the app; drives the confirmation sheet.
     var pendingPairing: PairingLink?
@@ -48,6 +48,7 @@ final class AppModel {
     private var showsCode = false
     private var deployTask: Task<Void, Never>?
     private var deployAgain = false
+    private var tellTask: Task<Void, Never>?
     private var deployBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var suppressSettingsSave = false
 
@@ -58,15 +59,41 @@ final class AppModel {
         importedFonts = FontRegistry.importedFonts()
         refreshKeyboardStatus()
         node.onChange = { [weak self] in self?.nodeChanged() }
-        ai.onChange = { [weak self] in self?.node.push(ai: true) }
+        ai.onChange = { [weak self] in
+            self?.node.push(ai: true)
+            self?.cloud.syncConfig()
+        }
         cloud.onChange = { [weak self] in self?.node.push(ai: true) }
-        DarwinNotificationBridge.observe(.devicesChanged)
-        DarwinNotificationBridge.observe(.aiChanged)
-        DarwinNotificationBridge.observe(.cloudChanged)
-        for name in [CrossProcessNotification.devicesChanged.name, CrossProcessNotification.aiChanged.name, CrossProcessNotification.cloudChanged.name] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        for change in [CrossProcessNotification.devicesChanged, .aiChanged, .cloudChanged] {
+            DarwinNotificationBridge.observe(change)
+            NotificationCenter.default.addObserver(forName: change.name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sharedStateChanged() }
             }
+        }
+        DarwinNotificationBridge.observe(.settingsChanged)
+        NotificationCenter.default.addObserver(forName: CrossProcessNotification.settingsChanged.name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadSettings() }
+        }
+    }
+
+    /// The keyboard or another device changed something.
+    private func reloadSettings() {
+        let latest = AYSettings.load()
+        guard latest != settings else { return }
+        suppressSettingsSave = true
+        settings = latest
+        suppressSettingsSave = false
+        if isActive, needsDeploy { scheduleDeploy() }
+    }
+
+    /// What was changed here goes to the other devices, a moment after the last touch.
+    private func tellOthers() {
+        tellTask?.cancel()
+        tellTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            node.push(ai: true)
+            cloud.syncConfig()
         }
     }
 
@@ -78,12 +105,7 @@ final class AppModel {
     }
 
     func onBecameActive() {
-        let latest = AYSettings.load()
-        if latest != settings {
-            suppressSettingsSave = true
-            settings = latest
-            suppressSettingsSave = false
-        }
+        reloadSettings()
         FontRegistry.registerAll()
         importedFonts = FontRegistry.importedFonts()
         engineState = EngineState.load()
@@ -92,6 +114,7 @@ final class AppModel {
         node.start(settings.sync)
         nodeChanged()
         cloud.carry()
+        cloud.syncConfig()
         refreshKeyboardStatus()
         if needsDeploy, deployState != .deploying {
             Task { await deploy() }
@@ -129,6 +152,7 @@ final class AppModel {
             if isActive { node.start(settings.sync) }
             nodeChanged()
         }
+        tellOthers()
         if RimeConfigWriter.render(settings).hash != RimeConfigWriter.render(old).hash {
             scheduleDeploy()
         }
@@ -210,11 +234,14 @@ final class AppModel {
     /// Background refresh without UI: download new hot words and redeploy.
     nonisolated static func backgroundRefresh() async {
         try? await ICloudMirror.sync()
+        await CloudConfigRound.all()
         let settings = AYSettings.load()
         let state = EngineState.load()
-        guard settings.hotwords.autoUpdate,
-              Date().timeIntervalSince1970 - state.hotwordsCheckedAt > 2 * 3600 else { return }
-        guard case .updated = try? await HotwordUpdater.update() else { return }
+        // Fuzzy sounds switched on on another device need the dictionaries built again.
+        var isNew = state.deployStamp > 0 && state.deployedConfigHash != RimeConfigWriter.render(settings).hash
+        if settings.hotwords.autoUpdate, Date().timeIntervalSince1970 - state.hotwordsCheckedAt > 2 * 3600,
+           case .updated = try? await HotwordUpdater.update() { isNew = true }
+        guard isNew else { return }
         _ = await Task.detached(priority: .utility) {
             Deployer.run(settings: settings, force: false)
         }.value
@@ -241,10 +268,7 @@ final class AppModel {
         ai.reload()
         cloud.reload()
         guard showsCode else { return }
-        if let id = node.paired {
-            if ownCodeUsedBy == nil { ownCodeUsedBy = syncState.group.label(id) ?? "另一台设备" }
-            return
-        }
+        joined = node.joined.map { syncState.group.label($0) ?? "另一台设备" }
         ownCode = node.offerPairing()
         ownCodeEnds = node.offerEnds
     }
@@ -274,19 +298,21 @@ final class AppModel {
         }
     }
 
-    /// Shows a QR code for another phone or tablet, as long as the sheet is open.
+    /// Shows a QR code for other phones and tablets, as long as the sheet is open: a new one for each,
+    /// and when its time is over.
     func showCode() {
         if !settings.sync.enabled { settings.sync.enabled = true }
         showsCode = true
-        ownCodeUsedBy = nil
         node.endPairing()
         nodeChanged()
     }
 
+    func renewCode() { nodeChanged() }
+
     func hideCode() {
         showsCode = false
         node.endPairing()
-        (ownCode, ownCodeEnds, ownCodeUsedBy) = (nil, nil, nil)
+        (ownCode, ownCodeEnds, joined) = (nil, nil, [])
     }
 
     func reconnect() {

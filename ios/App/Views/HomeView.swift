@@ -67,11 +67,12 @@ struct HomeView: View {
                     NavigationLink { SyncView() } label: {
                         let peers = model.syncState.group.peers
                         SettingsRow(title: "设备互联", symbol: "arrow.triangle.2.circlepath", color: .teal,
-                                    detail: peers.count > 1 ? "\(peers.count) 台设备" : peers.first.flatMap { model.syncState.group.label($0.id) } ?? "未添加")
+                                    detail: peers.count > 1 ? "一组 \(peers.count + 1) 台" : peers.first.flatMap { model.syncState.group.label($0.id) } ?? "未添加")
                     }
                     NavigationLink { CloudView() } label: {
+                        let clouds = model.cloud.accounts
                         SettingsRow(title: "网盘同步", symbol: "icloud.fill", color: .blue,
-                                    detail: model.cloud.kind.isEmpty ? "未设置" : CloudModel.name(model.cloud.kind))
+                                    detail: clouds.count > 1 ? "\(clouds.count) 个网盘" : clouds.first.map { CloudModel.name($0.kind) } ?? "未设置")
                     }
                     NavigationLink { DictionaryView() } label: {
                         SettingsRow(title: "词库与热词", symbol: "books.vertical.fill", color: .pink,

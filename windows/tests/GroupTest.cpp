@@ -1,7 +1,11 @@
-// The rules by which devices agree on who belongs to the group and what was copied last.
+// The rules by which devices agree on who belongs to the group, what was copied last, and which
+// change of a setting counts. Usage: GroupTest <tools/cloud/cases.txt>
 #include <cstdio>
+#include <fstream>
+#include <map>
 
 #include "../server/Group.h"
+#include "../server/SettingsLog.h"
 
 using namespace ayime;
 using namespace ayime::group;
@@ -29,7 +33,46 @@ static void Exchange(ClipLog& a, ClipLog& b) {
     for (auto& c : toB) b.Put(c);
 }
 
-int main() {
+static bool Equal(const json::Value& a, const json::Value& b) { return json::Dump(a) == json::Dump(b); }
+static json::Value Object(const prefs::Values& values) {
+    json::Value v = json::Obj();
+    for (const auto& [key, value] : values) v.object[key] = value;
+    return v;
+}
+
+static void Settings(const char* file) {
+    std::map<std::string, json::Value> cases;
+    std::ifstream in(file, std::ios::binary);
+    std::string name;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("== ", 0) == 0) name = line.substr(3);
+        else if (name.rfind("settings ", 0) == 0 && !json::Parse(line, cases[name])) Check(name.c_str(), false);
+    }
+    const prefs::Values defaults = prefs::ByKey(cases["settings defaults"], "phone"), here = prefs::ByKey(cases["settings here"], "phone");
+    prefs::Log log;
+    Check("settings: told", log.Note(here, defaults, 1000) && Equal(log.Shared(), cases["settings told"]) && !log.Note(here, defaults, 1001));
+    Check("settings: heard", log.Merge(cases["settings heard"], 100000) && !log.Merge(cases["settings heard"], 100000));
+    const prefs::Values due = log.Due(here);
+    Check("settings: due", Equal(Object(due), cases["settings due"]));
+    log.Note(here, defaults, 5000);
+    Check("settings: what is due is no change of this device", log.Due(here).size() == due.size() && Equal(log.Shared(), cases["settings told then"]));
+    json::Value tree = cases["settings here"];
+    for (const auto& [key, value] : due) prefs::Set(tree, prefs::Path(key, "phone"), value);
+    prefs::Values now = prefs::ByKey(tree, "phone");
+    Check("settings: written", !now["input.fuzzy.zh_z"].asBool(true) && now["appearance.accent"].asString("") == "#112233" && now.size() == here.size());
+    log.Written(due, now);
+    Check("settings: then nothing is due", !log.Note(now, defaults, 6000) && log.Due(now).empty() && Equal(log.Shared(), cases["settings told then"]));
+    now["input.fuzzy.zh_z"] = json::Flag(true);
+    log.Note(now, defaults, 1500);
+    Check("settings: a change counts, also with a slow clock", log.entries().at("input.fuzzy.zh_z").time == 2001);
+    Check("settings: kept", Equal(prefs::Log::FromJson(log.ToJson()).ToJson(), log.ToJson()));
+    Check("settings: names", prefs::Path("pc:appearance.fontFamily", "phone").empty() && prefs::Path("sync.enabled", "pc").empty() &&
+                                 prefs::Path("pad:keyboard.heightScale", "pad") == "keyboard.heightScale");
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1) Settings(argv[1]);
     // members
     Member phone{"phone", "iPhone", "phone", "K1", {}, 0, "", 100, 0, 100};
     Member heard = phone;

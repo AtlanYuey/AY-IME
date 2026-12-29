@@ -551,12 +551,18 @@ enum SyncKeychain {
     }
 }
 
-/// Rime's own sync folders (librime `sync_user_data`).
+/// The files that librime's dictionary merge reads and writes, as in windows/server/Snapshots.h.
+/// It merges everything that lies in `sync`, its own export included, and no key works until it is
+/// done. So only what is new gets there, and only until it was merged; the own words go to `export`.
 enum RimeSyncFiles {
     static let maxSnapshotCount = 64
     static let maxSnapshotTotalBytes = 44 * 1024 * 1024
 
     static var syncDir: URL { AppGroup.rimeUserDir.appendingPathComponent("sync", isDirectory: true) }
+    /// Our own words, as of the last merge.
+    static var exportDir: URL { AppGroup.rimeUserDir.appendingPathComponent("export", isDirectory: true) }
+    /// What the others sent last, to tell what is new the next time.
+    private static var receivedDir: URL { AppGroup.rimeUserDir.appendingPathComponent("received", isDirectory: true) }
 
     /// `installation_id` from installation.yaml, written by librime on deployment.
     static func installationID() -> String? {
@@ -576,8 +582,7 @@ enum RimeSyncFiles {
 
     /// Our own exported snapshots (bounded so the JSON frame never exceeds the 64 MB wire limit).
     static func ownSnapshots() -> [DictFile] {
-        guard let id = installationID() else { return [] }
-        let dir = syncDir.appendingPathComponent(id, isDirectory: true)
+        let dir = exportDir
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
         var out: [DictFile] = []
         var total = 0
@@ -597,17 +602,58 @@ enum RimeSyncFiles {
         return ((try? FileManager.default.contentsOfDirectory(at: syncDir, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != own }
     }
 
-    /// Stores the snapshots of another device where librime merges them from.
+    /// Merging our own export into the dictionary that it came from takes long and changes nothing.
+    static func beforeMerge() {
+        guard let own = installationID() else { return }
+        try? FileManager.default.removeItem(at: syncDir.appendingPathComponent(own, isDirectory: true))
+        // A new dictionary: what the others send counts as new again.
+        if !FileManager.default.fileExists(atPath: AppGroup.rimeUserDir.appendingPathComponent("wanxiang.userdb").path) {
+            try? FileManager.default.removeItem(at: receivedDir)
+        }
+    }
+
+    static func afterMerge() {
+        let fm = FileManager.default
+        guard let own = installationID() else { return }
+        let dir = syncDir.appendingPathComponent(own, isDirectory: true)
+        try? fm.createDirectory(at: exportDir, withIntermediateDirectories: true)
+        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where DictFile.isValidName(name) {
+            _ = rename(dir.appendingPathComponent(name).path, exportDir.appendingPathComponent(name).path)
+        }
+    }
+
+    /// The rows of `data` that are not in `before`, with its head; `nil` if there are none.
+    static func news(in data: Data, since before: Data) -> Data? {
+        let old = Set(before.split(separator: 10))
+        var out = Data(), words = false
+        for line in data.split(separator: 10) {
+            if line.first != UInt8(ascii: "#") {
+                if old.contains(line) { continue }
+                words = true
+            }
+            out.append(line)
+            out.append(10)
+        }
+        return words ? out : nil
+    }
+
+    /// Stores what is new in the snapshots of another device where librime merges it from.
     static func store(_ files: [DictFile], installation: String) throws {
         guard Member.isValidID(installation), installation != installationID() else { throw SyncError.protocolError }
         guard files.count <= maxSnapshotCount else { throw SyncError.protocolError }
         let dir = syncDir.appendingPathComponent(installation, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let last = receivedDir.appendingPathComponent(installation, isDirectory: true)
         var total = 0
         for file in files where DictFile.isValidName(file.name) {
             total += file.data.count
             guard total <= maxSnapshotTotalBytes else { throw SyncError.protocolError }
-            try file.data.write(to: dir.appendingPathComponent(file.name), options: .atomic)
+            let known = last.appendingPathComponent(file.name)
+            guard let news = news(in: file.data, since: (try? Data(contentsOf: known)) ?? Data()) else { continue }
+            for folder in [dir, last] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+            // Behind what was not merged yet; of two rows for a word the later one counts.
+            let target = dir.appendingPathComponent(file.name)
+            try (((try? Data(contentsOf: target)) ?? Data()) + news).write(to: target, options: .atomic)
+            try file.data.write(to: known, options: .atomic)
         }
     }
 }

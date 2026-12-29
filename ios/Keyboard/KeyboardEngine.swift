@@ -161,7 +161,7 @@ final class KeyboardEngine {
     /// meanwhile show only when it has finished, so it never begins between two words.
     func mergeWhenIdle() async -> Bool {
         let end = CACurrentMediaTime() + 90
-        while !isReady || user.map({ $0.isComposing || $0.pause <= 5 }) ?? false {
+        while !isReady || user.map({ $0.isComposing || $0.pause <= 8 }) ?? false {
             guard CACurrentMediaTime() < end, !Task.isCancelled else { return false }
             try? await Task.sleep(for: .milliseconds(250))
         }

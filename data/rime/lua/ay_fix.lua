@@ -215,6 +215,8 @@ end
 -- In the list of candidates -----------------------------------------------------------------------
 
 local ASK = 3                -- readings that the engine is asked for
+local LONG = 20              -- only the best one of so many letters: a whole sentence takes the engine long
+local PATIENCE = 0.012       -- seconds; no further reading after that, so that no key has to wait for them
 local RANGE = 5              -- how much less likely than the best one they may be
 local DOUBT = 2              -- the letters as they are may be this much more likely, and it still asks
 local WORDS = 4              -- words offered in all
@@ -258,7 +260,9 @@ local function corrections(env, typed, first)
     local own = first and first._end - first.start == #typed and weight(first)
     if own then own = own + (plain and plain.typing or 0) end
     local found = {}
-    for _, r in ipairs(changed) do
+    local started = os.clock()
+    for i, r in ipairs(changed) do
+        if i > 1 and (#typed > LONG or os.clock() - started > PATIENCE) then break end
         if r.score > changed[1].score - RANGE then
             local segment = Segment(0, #r.text)
             segment.tags = Set({ "abc" })

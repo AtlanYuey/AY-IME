@@ -105,12 +105,16 @@ final class RimeEngine: @unchecked Sendable {
         return ok
     }
 
-    /// librime's sync_user_data: merges the snapshots in `<user>/sync`, exports our own,
+    /// Merges the snapshots in `<user>/sync`, exports our own (`RimeSyncFiles`),
     /// and closes every session. Blocks until done.
     func syncUserData() -> Bool {
-        guard isInitialized, api.pointee.sync_user_data!() != 0 else { return false }
-        api.pointee.join_maintenance_thread!()
-        return true
+        guard isInitialized else { return false }
+        RimeSyncFiles.beforeMerge()
+        // sync_user_data would copy all the configuration files as well.
+        api.pointee.cleanup_all_sessions!()
+        let ok = api.pointee.run_task!("user_dict_sync") != 0
+        RimeSyncFiles.afterMerge()
+        return ok
     }
 
     func shutDown() {

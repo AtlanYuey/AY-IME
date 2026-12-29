@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -116,13 +117,17 @@ private:
         kReopen = 2,    // open the engine again (the grammar model came or went)
         kCompile = 4,   // new words: compile what changed
         kRebuild = 8,   // compile everything from scratch
+        kNow = 16,      // somebody asked for the new words
+        kUrgent = kCheck | kReopen | kRebuild | kNow,   // somebody waits for it
     };
     void StartDeploy(int work);
     void KickMaintenance();
     void MaintenanceWorker();
     void DeployOnce(int work);
-    bool OpenEngine(const std::filesystem::path& staging, bool keepGrammarModel);
-    bool WhileNobodyTypes(const std::function<bool()>& work);
+    // `patient`: nobody waits for it, so it is done in a long pause only. Nothing when it was given up,
+    // because the server ends or something urgent came.
+    std::optional<bool> OpenEngine(const std::filesystem::path& staging, bool keepGrammarModel, bool patient);
+    std::optional<bool> WhileNobodyTypes(bool patient, const std::function<bool()>& work);
     void SyncOnce();
 
     // SyncHost
@@ -200,6 +205,7 @@ private:
     std::atomic<bool> deploying_{false};    // maintenance worker running
     std::atomic<int> deployWork_{0};        // Work flags
     std::atomic<bool> syncPending_{false};
+    std::atomic<bool> exported_{false};     // the export has every word that was typed
     std::mutex syncWaitMutex_;
     std::condition_variable syncCv_;
     uint64_t syncRequested_ = 0, syncDone_ = 0;

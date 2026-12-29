@@ -71,6 +71,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Spanish' }
           & build/x64/Release/AYIMEGroupTest.exe tools/cloud/cases.txt
           if ($LASTEXITCODE) { throw 'group of devices' }
+          & build/x64/Release/AYIMESnapshotsTest.exe
+          if ($LASTEXITCODE) { throw 'words of other devices' }
           & build/x64/Release/AYIMECloudTest.exe tools/cloud/cases.txt
           if ($LASTEXITCODE) { throw 'cloud dictionary' }
 

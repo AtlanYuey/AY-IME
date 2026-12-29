@@ -16,6 +16,7 @@
 #include "Hotwords.h"
 #include "Json.h"
 #include "Settings.h"
+#include "Snapshots.h"
 
 namespace ayime {
 namespace fs = std::filesystem;
@@ -1015,7 +1016,7 @@ std::string SyncService::HandleDictGet() {
     double words = 0;
     uintmax_t totalBytes = 0;
     std::error_code ec;
-    const fs::path dir = host_.RimeUserDir() / L"sync" / Utf8ToWide(installation);
+    const fs::path dir = snapshots::Exported(host_.RimeUserDir());
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         if (count >= kMaxDictFiles) break;
         const std::string name = WideToUtf8(entry.path().filename().wstring());
@@ -1067,26 +1068,8 @@ std::string SyncService::HandleDictPut(const std::string& deviceId, const json::
                 return Error("bad-request");
         }
     }
-    const fs::path dir = host_.RimeUserDir() / L"sync" / Utf8ToWide(installation);
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    for (const auto& [name, data] : files) {
-        const fs::path target = dir / Utf8ToWide(name);
-        const fs::path tmp = dir / Utf8ToWide(name + "." + std::to_string(GetCurrentThreadId()) + ".incoming");
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-            out.flush();
-            if (!out) {
-                fs::remove(tmp, ec);
-                return Error("io");
-            }
-        }
-        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            fs::remove(tmp, ec);
-            return Error("io");
-        }
-    }
+    for (const auto& [name, data] : files)
+        if (!snapshots::Receive(host_.RimeUserDir(), installation, name, std::string(data.begin(), data.end()))) return Error("io");
     double words = 0;
     for (const auto& file : files) words += CountWords(reinterpret_cast<const char*>(file.second.data()), file.second.size());
     {

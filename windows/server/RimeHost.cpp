@@ -62,16 +62,16 @@ void RimeHost::Stop() {
     started_ = false;
 }
 
-bool RimeHost::SyncUserData() {
+bool RimeHost::MergeWords() {
     if (!started_) return false;
-    if (!api_->sync_user_data()) return false;
-    api_->join_maintenance_thread();
-    return true;
+    // sync_user_data would copy all the configuration files as well, while keys wait.
+    api_->cleanup_all_sessions();
+    return api_->run_task("user_dict_sync") != False;
 }
 
 bool RimeHost::WarmUp() {
     if (!started_) return false;
-    const RimeSessionId s = api_->create_session();   // closed by finalize / sync_user_data
+    const RimeSessionId s = api_->create_session();   // closed by finalize / MergeWords
     if (!s) return false;
     api_->process_key(s, 'n', 0);
     api_->process_key(s, 'i', 0);

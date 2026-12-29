@@ -13,6 +13,7 @@
 #include "Crypto.h"
 #include "Http.h"
 #include "Log.h"
+#include "Snapshots.h"
 #include "Loopback.h"
 #include "Settings.h"
 #include "Sync.h"
@@ -26,9 +27,9 @@ using namespace cloud;
 namespace {
 
 constexpr size_t kMaxPlaces = 16;
-constexpr uint64_t kSettled = 10'000;        // after the last key
+constexpr uint64_t kSettled = 15'000;        // after the last key
 constexpr uint64_t kConfigSettled = 2'000;   // after a change of the settings
-constexpr uint64_t kAtLeastEvery = 90'000;   // while somebody types on and on
+constexpr uint64_t kAtLeastEvery = 600'000;  // while somebody types on and on
 constexpr uint64_t kActive = 5 * 60'000;     // after the last key
 constexpr uint64_t kLookActive = 30'000, kLookIdle = 5 * 60'000;
 constexpr uint64_t kFirstRetry = 60'000, kLastRetry = 30 * 60'000, kEngineRetry = 20'000;
@@ -711,7 +712,7 @@ std::string Cloud::Round(const std::string& slot, const Account& account, bool w
             }
         }
         const std::string installation = OwnInstallationId(host_.RimeUserDir());
-        if (installation.empty() || !FromSnapshot(ReadAll(sync / Utf8ToWide(installation) / kSnapshot), own)) return "engine";
+        if (installation.empty() || !FromSnapshot(ReadAll(snapshots::Exported(host_.RimeUserDir()) / kSnapshot), own)) return "engine";
     }
     for (const Incoming& in : incoming) {
         Remember(memory.known, in.words.rows);

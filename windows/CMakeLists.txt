@@ -96,6 +96,7 @@ if(AYIME_BUILD_SERVER)
     server/Hotwords.cpp
     server/Json.cpp
     server/Crypto.cpp
+    server/Snapshots.cpp
     server/Sync.cpp
     server/Log.cpp
     server/Backdrop.cpp
@@ -126,6 +127,7 @@ if(AYIME_BUILD_SERVER)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
   add_executable(AYIMELatinTest tests/LatinTest.cpp server/Latin.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)
+  add_executable(AYIMESnapshotsTest tests/SnapshotsTest.cpp server/Snapshots.cpp)
   add_executable(AYIMECloudTest tests/CloudTest.cpp server/CloudSeal.cpp server/CloudWords.cpp server/Crypto.cpp server/Json.cpp)
   target_link_libraries(AYIMECloudTest PRIVATE bcrypt crypt32)
 endif()

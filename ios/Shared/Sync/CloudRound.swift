@@ -86,8 +86,7 @@ struct CloudRound: Sendable {
                     try some.snapshot(from: one.entry.device).write(to: folder.appendingPathComponent(Self.snapshot))
                 } catch { throw CloudProblem("disk") }
             }
-            guard await merge(news), let me = RimeSyncFiles.installationID(),
-                  let text = try? Data(contentsOf: RimeSyncFiles.syncDir.appendingPathComponent(me).appendingPathComponent(Self.snapshot)),
+            guard await merge(news), let text = try? Data(contentsOf: RimeSyncFiles.exportDir.appendingPathComponent(Self.snapshot)),
                   let mine = CloudWords(snapshot: text) else { throw CloudProblem("engine") }
             own = mine
         }

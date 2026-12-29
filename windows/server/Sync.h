@@ -32,7 +32,8 @@ std::string OwnInstallationId(const std::filesystem::path& userDir);
 class SyncHost {
 public:
     virtual ~SyncHost() = default;
-    // Runs librime's sync_user_data (export own snapshot, merge the others). Blocks.
+    // Merges what the other devices sent and exports the own words (Snapshots.h), when nobody types.
+    // Blocks.
     virtual bool SyncUserData(std::chrono::seconds timeout) = 0;
     // Same, in the background.
     virtual void RequestUserSync() = 0;

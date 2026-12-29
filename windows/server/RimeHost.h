@@ -51,9 +51,8 @@ public:
 
     bool Start(const Paths& paths);
     void Stop();
-    // librime's sync_user_data: merge snapshots in <user>/sync and export our own. Blocks.
-    // Closes every session.
-    bool SyncUserData();
+    // Merges the words in <user>/sync and writes our own there. Blocks, and closes every session.
+    bool MergeWords();
     bool IsStarted() const { return started_; }
 
     // Opens a session that is never used and loads the dictionaries. librime unloads them with

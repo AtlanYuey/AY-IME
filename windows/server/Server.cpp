@@ -19,6 +19,7 @@
 #include "Json.h"
 #include "Http.h"
 #include "Log.h"
+#include "Snapshots.h"
 #include "resource.h"
 
 namespace ayime {
@@ -788,7 +789,10 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             WroteInFront(c, r.commit);
             Decorate(c, r, r.eaten());   // no text can come with a key the application gets
             MarkSymbol(r);
-            if (cloud_ && !ascii && !r.commit.empty()) cloud_->WordsChanged();
+            if (!ascii && !r.commit.empty()) {
+                exported_ = false;
+                if (cloud_) cloud_->WordsChanged();
+            }
             const bool started = r.composing() && !wasShown;
             if (started) {
                 // Wait for the text service to report where the composition is.
@@ -809,7 +813,10 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 DraftChanged(c);
             }
             WroteInFront(c, r.commit);
-            if (cloud_ && !r.commit.empty()) cloud_->WordsChanged();
+            if (!r.commit.empty()) {
+                exported_ = false;
+                if (cloud_) cloud_->WordsChanged();
+            }
             Decorate(c, r);
             MarkSymbol(r);
             Publish(c);
@@ -1043,18 +1050,23 @@ void Server::MaintenanceWorker() {
 }
 
 // Runs `work` with every session closed, at a moment when nobody is typing. It keeps the engine
-// lock, so a key pressed right then waits for the engine instead of coming out as a letter.
-bool Server::WhileNobodyTypes(const std::function<bool()>& work) {
+// lock, so a key pressed right then waits for the engine instead of coming out as a letter: up to
+// seconds on a slow computer, which feels like a frozen one. What nobody waits for is therefore only
+// done when somebody has stopped typing for a while, not between two words.
+std::optional<bool> Server::WhileNobodyTypes(bool patient, const std::function<bool()>& work) {
     const ULONGLONG begin = GetTickCount64();
     for (;;) {
         {
             std::lock_guard lock(mutex_);
-            if (!running_) return false;
+            if (!running_ || (patient && (deployWork_ & kUrgent))) return std::nullopt;
             bool composing = false;
             for (auto& [id, c] : clients_) composing = composing || c->composing || !c->draft.empty();
-            const ULONGLONG now = GetTickCount64(), pause = now - lastKeyAt_;
-            // Between two words, or after a word somebody left half-typed for a while.
-            if (!ready_ || pause > (composing ? 20'000u : 1'200u) || (!composing && now - begin > 60'000)) {
+            const ULONGLONG now = GetTickCount64(), pause = now - lastKeyAt_, waited = now - begin;
+            // A word can be left half-typed, too.
+            const ULONGLONG wanted = composing                         ? (patient ? 300'000 : 20'000)
+                                     : patient && waited < 20 * 60'000 ? 15'000
+                                                                       : 1'200;
+            if (!ready_ || pause > wanted || (!composing && !patient && waited > 60'000)) {
                 for (auto& [id, c] : clients_) {
                     if (c->composing && c->refresh && IsWindow(c->refresh))
                         PostMessageW(c->refresh, refreshMessage_, 0, 0);
@@ -1071,7 +1083,7 @@ bool Server::WhileNobodyTypes(const std::function<bool()>& work) {
                 return ok;
             }
         }
-        if (WaitForSingleObject(shutdownEvent_, 100) == WAIT_OBJECT_0) return false;
+        if (WaitForSingleObject(shutdownEvent_, 100) == WAIT_OBJECT_0) return std::nullopt;
     }
 }
 
@@ -1089,12 +1101,14 @@ static void ReadAhead(const fs::path& folder) {
 }
 
 // Opens the engine on the compiled data in `staging`, closing it first if it is open.
-bool Server::OpenEngine(const fs::path& staging, bool keepGrammarModel) {
+std::optional<bool> Server::OpenEngine(const fs::path& staging, bool keepGrammarModel, bool patient) {
     if (rime_.IsStarted()) ReadAhead(staging);
-    return WhileNobodyTypes([&] {
+    return WhileNobodyTypes(patient, [&] {
         const ULONGLONG started = GetTickCount64();
         rime_.Stop();
         if (!keepGrammarModel) grammar::Remove(userDir_);   // not mapped now
+        std::error_code ec;
+        if (!fs::exists(userDir_ / L"wanxiang.userdb", ec)) snapshots::Forget(userDir_);
         ready_ = rime_.Start({dataDir_, userDir_, staging, Settings::Directory() / L"Logs"}) && rime_.WarmUp();
         log::Write(L"engine: " + staging.filename().wstring() + (ready_ ? L" open in " : L" cannot be used, ") +
                    std::to_wstring(GetTickCount64() - started) + L" ms");
@@ -1120,7 +1134,7 @@ void Server::DeployOnce(int work) {
     bool open = rime_.IsStarted();
     bool usable = builder::Usable(folder(state.build));
     // Type with what there is; changed settings and words follow from the background.
-    if (usable && (!open || (work & kReopen))) usable = open = OpenEngine(folder(state.build), s.grammarModel);
+    if (usable && (!open || (work & kReopen))) usable = open = OpenEngine(folder(state.build), s.grammarModel, false).value_or(false);
     if (!running_) return;
     if (usable && !(work & (kCompile | kRebuild)) && state.dataVersion == bundledDataVersion_ &&
         state.deployedConfigHash == hash) {
@@ -1140,7 +1154,15 @@ void Server::DeployOnce(int work) {
     log::Write(std::string("build: ") + (ok ? "ok" : "FAILED") + " in " + std::to_string(GetTickCount64() - started) + " ms");
     if (result == builder::Result::Partial)
         log::Write("build: some dictionaries did not compile (see the rime logs); typing goes on without them");
-    if (ok) ok = OpenEngine(folder(target), s.grammarModel);
+    if (ok) {
+        const std::optional<bool> opened = OpenEngine(folder(target), s.grammarModel, usable && !(work & kUrgent));
+        if (!running_) return;
+        if (!opened) {   // together with what came in between
+            deployWork_ |= work;
+            return;
+        }
+        ok = *opened;
+    }
     if (!running_) return;
     if (ok) {
         state = EngineState::Load();
@@ -1150,7 +1172,7 @@ void Server::DeployOnce(int work) {
         state.build = target;
         state.Save();
     } else if (usable) {
-        OpenEngine(folder(state.build), s.grammarModel);   // back to the build that works
+        OpenEngine(folder(state.build), s.grammarModel, false);   // back to the build that works
     }
     PostMessageW(hwnd_, WM_APP_DEPLOYED, ok ? 1 : 0, ok && !usable ? 1 : 0);
 }
@@ -1185,14 +1207,27 @@ void Server::SyncOnce() {
         std::lock_guard lock(syncWaitMutex_);
         target = syncRequested_;
     }
-    const bool ok = WhileNobodyTypes([&] {
-        if (!ready_) return false;
-        const ULONGLONG started = GetTickCount64();
-        const bool done = rime_.SyncUserData();   // closes every session; the next key opens a new one
-        rime_.WarmUp();
-        log::Write("dictionary sync: " + std::to_string(GetTickCount64() - started) + " ms");
-        return done;
-    });
+    const std::string own = OwnInstallationId(userDir_);
+    bool ok = exported_ && !snapshots::Waiting(userDir_, own);   // nothing new, here or elsewhere
+    if (!ok) {
+        const std::optional<bool> merged = WhileNobodyTypes(true, [&] {
+            if (!ready_) return false;
+            const ULONGLONG started = GetTickCount64();
+            snapshots::Before(userDir_, own);
+            const bool done = rime_.MergeWords();   // closes every session; the next key opens a new one
+            rime_.WarmUp();
+            const ULONGLONG ended = GetTickCount64();
+            snapshots::After(userDir_, own, done);
+            exported_ = done;
+            log::Write("dictionary sync: " + std::to_string(ended - started) + " ms");
+            return done;
+        });
+        if (!merged) {   // whoever waits for it goes on waiting
+            syncPending_ = true;
+            return;
+        }
+        ok = *merged;
+    }
     {
         std::lock_guard lock(syncWaitMutex_);
         syncDone_ = std::max(syncDone_, target);
@@ -1466,7 +1501,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_APP_HOTWORDS: {
             auto result = HotwordResult(wp);
-            if (result == HotwordResult::Updated) StartDeploy(kCompile);
+            if (result == HotwordResult::Updated) StartDeploy(notifyHotwords_ ? kCompile | kNow : kCompile);
             if (notifyHotwords_.exchange(false)) {
                 if (result == HotwordResult::Updated) Notify(L"月影输入法", L"热词已更新。");
                 else if (result == HotwordResult::UpToDate) Notify(L"月影输入法", L"热词已是最新。");

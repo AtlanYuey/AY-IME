@@ -112,6 +112,9 @@ final class RimeEngine: @unchecked Sendable {
         RimeSyncFiles.beforeMerge()
         // sync_user_data would copy all the configuration files as well.
         api.pointee.cleanup_all_sessions!()
+        // Reads the id of this installation, which names the folder of the export: without it the own
+        // words would land in `sync/unknown`, where nobody looks for them.
+        _ = api.pointee.run_task!("installation_update")
         let ok = api.pointee.run_task!("user_dict_sync") != 0
         RimeSyncFiles.afterMerge()
         return ok

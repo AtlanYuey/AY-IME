@@ -162,6 +162,7 @@ final class KeyboardCloud {
             change(slot) {
                 $0.failures = wait < 30 ? 0 : failures   // otherwise nothing to worry about
                 $0.nextLook = CACurrentMediaTime() + wait
+                $0.nextTelling = max($0.nextTelling, $0.nextLook)   // words that wait are no reason to hurry
             }
             if wait >= 30 { remember(account) { $0.problem = code } }
         }

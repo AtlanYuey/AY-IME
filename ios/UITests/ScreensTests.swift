@@ -123,6 +123,7 @@ final class ScreensTests: XCTestCase {
 
     func testKeyboard() throws {
         continueAfterFailure = true
+        addKeyboard()   // iOS does not always take the list that the workflow writes
         let app = XCUIApplication()
         app.launch()
         let deploying = app.staticTexts["正在准备词库…"]

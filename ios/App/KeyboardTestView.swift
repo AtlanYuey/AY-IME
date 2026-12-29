@@ -10,14 +10,6 @@ struct KeyboardTestView: View {
 
     static var isOn: Bool { ProcessInfo.processInfo.arguments.contains("-keyboardTest") }
 
-    /// `-hardwareKeyboard`: the app believes that a hardware keyboard is there; a simulator has none.
-    static func attachHardwareKeyboard() {
-        guard ProcessInfo.processInfo.arguments.contains("-hardwareKeyboard"),
-              let services = dlopen("/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", RTLD_NOW),
-              let attach = dlsym(services, "GSEventSetHardwareKeyboardAttached") else { return }
-        unsafeBitCast(attach, to: (@convention(c) (UInt8, UInt8) -> Void).self)(1, 0)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(model.engineState.deployStamp > 0 && model.deployState != .deploying ? "准备好了" : "正在准备词库…")

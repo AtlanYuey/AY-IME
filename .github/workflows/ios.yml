@@ -258,6 +258,7 @@ jobs:
       - name: Walk through the app
         env:
           ONLY: ${{ inputs.only_test }}
+          DEVICE: ${{ inputs.device }}
         run: |
           mkdir -p shots
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install cryptography
@@ -272,7 +273,15 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
             ${only[@]+"${only[@]}"} \
             test-without-building 2>&1 | grep --line-buffered -E 'error:|KEYS:|VALUE:|NO KEY|Test Case|\*\* ' || true
-          xcrun simctl spawn "$UDID" defaults read -g AppleKeyboards || true
+          if [ "$DEVICE" = iPad ] && [[ " $ONLY " == *" testGlobe "* ]]; then   # once more with a hardware keyboard
+            defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool YES
+            open -a Simulator --args -CurrentDeviceUDID "$UDID"
+            sleep 15
+            TEST_RUNNER_HARDWARE=1 TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
+              -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
+              -only-testing:AYIMEUITests/ScreensTests/testGlobe \
+              test-without-building 2>&1 | grep --line-buffered -E 'error:|VALUE:|Test Case|\*\* ' || true
+          fi
           # The icon once more, in dark.
           xcrun simctl ui "$UDID" appearance dark
           sleep 5

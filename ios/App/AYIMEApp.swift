@@ -13,10 +13,6 @@ struct AYIMEApp: App {
         #endif
     }
 
-    #if DEBUG
-    init() { KeyboardTestView.attachHardwareKeyboard() }
-    #endif
-
     var body: some Scene {
         WindowGroup {
             page

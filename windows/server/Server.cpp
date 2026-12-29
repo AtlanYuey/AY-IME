@@ -233,6 +233,8 @@ int Server::Run() {
     cloud_->deviceName = [this] { return sync_->Name(); };
     cloud_->Start();
     ApplySync(settings_);
+    rime_.SetSense(&sense_);
+    ApplySense(settings_.sense);
 
     StartDeploy(kCheck);
     log::Write("ready for connections");
@@ -279,6 +281,7 @@ int Server::Run() {
         ready_ = false;
         rime_.Stop();
     }
+    sense_.Stop();
     CloseHandle(shutdownEvent_);
     shutdownEvent_ = nullptr;
     CloseHandle(single);
@@ -377,7 +380,9 @@ void Server::ServeClient(HANDLE pipe) {
         proto::Request req;
         std::memcpy(&req, buffer.data(), sizeof(req));
         const ULONGLONG received = GetTickCount64();
-        proto::Response resp = Handle(req, client);
+        std::wstring front((read - sizeof(req)) / sizeof(wchar_t), L'\0');
+        if (!front.empty()) std::memcpy(front.data(), buffer.data() + sizeof(req), front.size() * sizeof(wchar_t));
+        proto::Response resp = Handle(req, client, front);
         if (const ULONGLONG ms = GetTickCount64() - received; ms > 150)
             log::Write("slow answer: request " + std::to_string(uint32_t(req.command)) + " took " +
                        std::to_string(ms) + " ms");
@@ -597,7 +602,36 @@ CandidateState Server::LatinState(const Client& c) const {
     return st;
 }
 
-proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client>& client) {
+// What a key that the application got did to the text in front of the caret. Used until the program says
+// what is there, which browsers and old programs do not.
+static void TypeInFront(std::wstring& front, uint32_t keysym) {
+    namespace key = proto::key;
+    if (keysym >= 0x20 && keysym < 0x7F) {
+        front.push_back(wchar_t(keysym));
+    } else if (keysym == key::Return || keysym == key::KP_Enter) {
+        front.push_back(L'\n');
+    } else if (keysym == key::BackSpace) {
+        const bool pair = !front.empty() && front.back() >= 0xDC00 && front.back() <= 0xDFFF;
+        for (int i = pair ? 2 : 1; i > 0 && !front.empty(); --i) front.pop_back();
+    } else if (keysym < key::Shift_L || keysym > key::Alt_R) {
+        front.clear();   // an arrow key: the caret went elsewhere
+    }
+}
+
+void Server::WroteInFront(Client& c, const std::wstring& text) {
+    if (text.empty()) return;
+    c.front += text;
+    if (c.front.size() > 200) c.front.erase(0, c.front.size() - 200);
+    sense_.ReadSoon(WideToUtf8(c.front));
+}
+
+void Server::ApplySense(bool on) {
+    std::lock_guard lock(mutex_);   // nobody is in the engine
+    if (on) sense_.Start(installDir_, dataDir_ / L"sense" / L"model.gguf", Settings::Directory() / L"sense.tmp");
+    else sense_.Stop();
+}
+
+proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client>& client, const std::wstring& front) {
     std::lock_guard lock(mutex_);
     proto::Response r;
     Client& c = *client;
@@ -727,7 +761,15 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 }
             }
 
-            if (!handledLocally) r = rime_.ProcessKey(c.session, req.arg0, mods);
+            if (!handledLocally) {
+                if (!c.composing && !isRelease && !c.lastAscii && req.arg0 >= 'a' && req.arg0 <= 'z') {
+                    if (req.rect[0]) c.front = front;
+                    rime_.Follow(c.session, c.front + c.draft);
+                }
+                r = rime_.ProcessKey(c.session, req.arg0, mods);
+            }
+            if (!r.eaten() && !isRelease && !(mods & (proto::key::ControlMask | proto::key::AltMask | proto::key::SuperMask)))
+                TypeInFront(c.front, req.arg0);
             active_ = c.id;
             const bool ascii = r.asciiMode();
             if (ascii != c.lastAscii) {
@@ -741,6 +783,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             const bool wasShown = c.composing || !c.draft.empty();
             c.composing = r.composing();
             TypeIntoDraft(c, r, req.arg0, mods);
+            WroteInFront(c, r.commit);
             Decorate(c, r, r.eaten());   // no text can come with a key the application gets
             MarkSymbol(r);
             if (cloud_ && !ascii && !r.commit.empty()) cloud_->WordsChanged();
@@ -763,6 +806,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 r.commit.clear();
                 DraftChanged(c);
             }
+            WroteInFront(c, r.commit);
             if (cloud_ && !r.commit.empty()) cloud_->WordsChanged();
             Decorate(c, r);
             MarkSymbol(r);
@@ -770,6 +814,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             break;
         case proto::Command::FocusIn: {
             active_ = c.id;
+            c.front.clear();
             c.awaitingCaret = false;
             c.latin.Forget();
             HWND candidateHwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(req.arg0));
@@ -1397,6 +1442,7 @@ LRESULT Server::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 }
             }
+            ApplySense(s.sense);
             candidates_.ApplySettings(s);
             menu_.ApplySettings(s);
             UpdateShortcut();

@@ -16,6 +16,7 @@ const DEFAULTS = {
     directCapitals: true,
     faces: true,
     fixTypos: true,
+    sense: true,
     traditional: false,
   },
   hotwords: { autoUpdate: true },

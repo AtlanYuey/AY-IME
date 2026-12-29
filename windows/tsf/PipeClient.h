@@ -22,7 +22,7 @@ public:
     // Sends `req` and waits for the response. Returns false when the server
     // is unavailable (`resp` is then empty: nothing eaten, not composing).
     bool Call(proto::Command command, proto::Response& resp, uint32_t arg0 = 0, uint32_t arg1 = 0,
-              const RECT* rect = nullptr);
+              const RECT* rect = nullptr, const std::wstring& text = {});
     bool Connected() const { return pipe_ != INVALID_HANDLE_VALUE; }
     uint64_t Generation() const { return generation_; }
     void Close();

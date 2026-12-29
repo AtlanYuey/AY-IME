@@ -117,6 +117,7 @@ std::optional<Settings> Settings::TryLoad() {
         if (auto v = in->get("directCapitals")) s.directCapitals = v->asBool(s.directCapitals);
         if (auto v = in->get("faces")) s.faces = v->asBool(s.faces);
         if (auto v = in->get("fixTypos")) s.fixTypos = v->asBool(s.fixTypos);
+        if (auto v = in->get("sense")) s.sense = v->asBool(s.sense);
         if (auto v = in->get("traditional")) s.traditional = v->asBool(s.traditional);
     }
     if (auto h = root.get("hotwords")) {
@@ -210,6 +211,7 @@ void Settings::Save() const {
     boo(in, "directCapitals", s.directCapitals);
     boo(in, "faces", s.faces);
     boo(in, "fixTypos", s.fixTypos);
+    boo(in, "sense", s.sense);
     boo(in, "traditional", s.traditional);
     boo(obj(root, "hotwords"), "autoUpdate", s.hotwordsAutoUpdate);
     auto& y = obj(root, "sync");
@@ -424,12 +426,14 @@ RimeConfig RenderRimeConfig(const Settings& in) {
                                       // goes ahead of one that was once chosen (data/rime/lua/ay_rank.lua).
                                       "  engine/filters/@before 0: lua_filter@*ay_rank\n"
                                       "  translator/contextual_suggestions: true\n"
+                                      // The text in front of the caret, from the server (ay_context.lua).
+                                      "  engine/processors/@before 0: lua_processor@*ay_context\n"
                                       // Signs behind numbers, faces behind 哈哈 (data/rime/lua/ay_symbols.lua).
                                       "  engine/filters/+:\n"
                                       "    - lua_filter@*ay_symbols\n"
                                       "    - lua_filter@*ay_modes*F\n"
                                       // v123*456, umumu (data/rime/lua/ay_modes.lua).
-                                      "  engine/processors/@before 0: lua_processor@*ay_modes*P\n"
+                                      "  engine/processors/@before 1: lua_processor@*ay_modes*P\n"
                                       "  recognizer/patterns/ay_v: \"^v([-+(.0-9].*|[a-z]+[(].*|u[+]?[0-9a-f]*[0-9][0-9a-f]*|u[+])$\"\n"
                                       "  ay_symbols/faces: " + (s.faces ? "true" : "false") + "\n"
                                       "  ay_symbols/face_at: 5\n" + (s.fixTypos ? kTypoPatch : "") + FuzzyPatch(s) + KeyPatch(s);

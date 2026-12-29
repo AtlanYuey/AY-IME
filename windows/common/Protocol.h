@@ -24,7 +24,8 @@ constexpr uint32_t kMaxMessage = 64 * 1024;
 enum class Command : uint32_t {
     Hello = 1,          // arg0 = protocol version          -> response.session = new session
     EndSession,         //
-    ProcessKey,         // arg0 = keysym, arg1 = modifier mask
+    ProcessKey,         // arg0 = keysym, arg1 = modifier mask; when a word begins and the program says
+                        // what is in front of the caret: rect.left = 1, and that text behind the request
     Fetch,              // returns pending commit / preedit (after a mouse selection)
     FocusIn,            // arg0 = client refresh HWND (as uint32)
     FocusOut,

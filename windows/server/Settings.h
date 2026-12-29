@@ -26,6 +26,7 @@ struct Settings {
     bool directCapitals = true;   // Shift + letter types the capital; off: it looks for English words
     bool faces = true;                   // 哈哈 also offers 😂 and (≧▽≦)
     bool fixTypos = true;                // nijao also offers 你好
+    bool sense = true;                   // a small language model reads the text in front (Sense.h)
     bool pairSymbols = true;             // windows.pairSymbols: 《 gives 《》 with the caret in between
     bool traditional = false;
     // hot words

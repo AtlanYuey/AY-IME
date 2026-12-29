@@ -101,6 +101,7 @@ if(AYIME_BUILD_SERVER)
     server/Backdrop.cpp
     server/Firewall.cpp
     server/Grammar.cpp
+    server/Sense.cpp
     server/AYIMEServer.rc)
   target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
   # Lets the settings window sign in to Google itself. A release gets it from the workflow; without

@@ -504,7 +504,19 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     p.up = up;
     p.vk = vk;
     p.at = now;
-    p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0));
+    // A word begins: the text in front of it says which one is likely.
+    std::wstring before;
+    RECT told{};
+    if (!up && !composing_ && !ascii_ && key.keysym >= 'a' && key.keysym <= 'z') {
+        if (ComPtr<ITfContext> ctx = FocusContext()) {
+            RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READ, [&](TfEditCookie ec) {
+                Around around = ReadAround(ec, ctx.Get());
+                told.left = around.known ? 1 : 0;
+                before = std::move(around.before);
+            });
+        }
+    }
+    p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0), &told, before);
     if (p.ok) {
         if (focused_ && pipe_.Generation() != focusedGeneration_) {
             proto::Response syncResp;

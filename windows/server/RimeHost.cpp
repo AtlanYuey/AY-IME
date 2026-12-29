@@ -40,7 +40,13 @@ bool RimeHost::Start(const Paths& paths) {
         api_->setup(&traits);   // once per process
         setupDone_ = true;
     }
-    api_->set_notification_handler([](void*, RimeSessionId, const char*, const char*) {}, nullptr);
+    // Called on the thread that is in the engine. Nothing here may tell the engine anything: it holds
+    // a lock, and every property that is set comes by here as well.
+    api_->set_notification_handler([](void* self, RimeSessionId, const char* type, const char* value) {
+        auto* host = static_cast<RimeHost*>(self);
+        if (host->sense_ && std::strcmp(type, "property") == 0 && std::strncmp(value, "ay_ask=", 7) == 0)
+            host->sense_->Answer(host->line_, value + 7);
+    }, this);
     api_->initialize(&traits);
     // Identifies this installation, which dictionary sync needs. Nothing is compiled here.
     api_->deployer_initialize(&traits);
@@ -122,6 +128,19 @@ void RimeHost::FillResponse(RimeSessionId s, proto::Response& r) {
         api_->free_status(&status);
     }
     if (GetTraditional(s)) r.flags |= proto::kTraditional;
+}
+
+void RimeHost::Follow(RimeSessionId s, const std::wstring& line) {
+    if (!started_ || !s) return;
+    line_ = WideToUtf8(line);
+    // The engine's own model gets the Chinese characters right in front, none behind a comma.
+    size_t from = line.size();
+    while (from > 0 && line.size() - from < 8 && (line[from - 1] == 0x3007 ||
+           (line[from - 1] >= 0x3400 && line[from - 1] <= 0x4DBF) || (line[from - 1] >= 0x4E00 && line[from - 1] <= 0x9FFF)))
+        --from;
+    api_->set_property(s, "ay_sense", sense_ && sense_->Ready() ? sense_->AnswerPath().c_str() : "");
+    api_->set_property(s, "ay_line", line_.c_str());
+    api_->set_property(s, "ay_before", WideToUtf8(line.substr(from)).c_str());
 }
 
 // Seconds that the clock on the wall is ahead of UTC.

@@ -1,0 +1,267 @@
+#include "sense.h"
+
+#include "llama.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr int kContext = 256;    // tokens, text in front and all words together
+constexpr int kBatch = 64;
+constexpr size_t kFar = 72;      // characters in front that are read
+constexpr size_t kNear = 40;     // at least so many when the text is cut at the end of a sentence
+constexpr float kPatience = 60;  // milliseconds that an answer may take on average
+constexpr int kPause = 300;      // questions that are left out when it took longer
+
+using Tokens = std::vector<llama_token>;
+
+bool First(char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }
+
+/// The end of a long text, from the beginning of a sentence if there is one: while the user types on,
+/// the beginning stays the same, and what was read once need not be read again.
+std::string Tail(const std::string &text) {
+    std::vector<size_t> at;
+    for (size_t i = 0; i < text.size(); i++) if (First(text[i])) at.push_back(i);
+    if (at.size() <= kFar) return text;
+    for (size_t i = at.size() - kFar; i + kNear < at.size(); i++) {
+        const std::string mark = text.substr(at[i], at[i + 1] - at[i]);
+        for (const char *end : {"\n", "。", "！", "？", ".", "!", "?", "；", "，", ","})
+            if (mark == end) return text.substr(at[i + 1]);
+    }
+    return text.substr(at[at.size() - kFar]);
+}
+
+}  // namespace
+
+struct ay_sense {
+    std::mutex one;
+    float time = 0;             // an average that forgets
+    int asked = 0;
+    int pause = 0;
+    llama_model *model = nullptr;
+    llama_context *context = nullptr;
+    const llama_vocab *words = nullptr;
+    llama_batch batch{};
+    int size = 0;               // of the vocabulary
+    std::vector<llama_token> start;   // what every text begins with, if the model wants that
+    Tokens read;                // what sequence 0 holds
+    std::vector<float> next;    // logarithms of the probabilities of the token after `read`
+
+    ~ay_sense() {
+        if (batch.token) llama_batch_free(batch);
+        if (context) llama_free(context);
+        if (model) llama_model_free(model);
+    }
+
+    Tokens Split(const std::string &text) const {
+        Tokens out(start);
+        out.resize(start.size() + text.size() + 8);
+        const int n = llama_tokenize(words, text.data(), static_cast<int>(text.size()), out.data() + start.size(),
+                                     static_cast<int>(text.size() + 8), false, false);
+        out.resize(start.size() + static_cast<size_t>(std::max(n, 0)));
+        return out;
+    }
+
+    void Add(llama_token token, size_t place, int sequence, bool ask) {
+        const int i = batch.n_tokens++;
+        batch.token[i] = token;
+        batch.pos[i] = static_cast<llama_pos>(place);
+        batch.n_seq_id[i] = 1;
+        batch.seq_id[i][0] = sequence;
+        batch.logits[i] = ask;
+    }
+
+    /// What has to be taken off every value of a row to get logarithms of probabilities.
+    float Sum(const float *row) const {
+        const float top = *std::max_element(row, row + size);
+        double sum = 0;
+        for (int i = 0; i < size; i++) sum += std::exp(static_cast<double>(row[i] - top));
+        return top + static_cast<float>(std::log(sum));
+    }
+
+    bool Forget() {
+        llama_memory_clear(llama_get_memory(context), false);
+        read.clear();
+        next.clear();
+        return false;
+    }
+
+    /// Brings sequence 0 to exactly these tokens and fills `next`.
+    bool Read(const Tokens &text) {
+        if (text == read && !next.empty()) return true;
+        size_t same = 0;
+        while (same < read.size() && same + 1 < text.size() && read[same] == text[same]) same++;
+        llama_memory_t memory = llama_get_memory(context);
+        if (same == 0) llama_memory_clear(memory, false);
+        else if (!llama_memory_seq_rm(memory, 0, static_cast<llama_pos>(same), -1)) return Forget();
+        read.assign(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(same));
+        next.clear();
+        while (read.size() < text.size()) {
+            batch.n_tokens = 0;
+            while (read.size() < text.size() && batch.n_tokens < kBatch) {
+                Add(text[read.size()], read.size(), 0, read.size() + 1 == text.size());
+                read.push_back(text[read.size()]);
+            }
+            if (llama_decode(context, batch)) return Forget();
+        }
+        const float *row = llama_get_logits_ith(context, -1);
+        if (!row) return Forget();
+        const float sum = Sum(row);
+        next.resize(static_cast<size_t>(size));
+        for (int i = 0; i < size; i++) next[static_cast<size_t>(i)] = row[i] - sum;
+        return true;
+    }
+};
+
+ay_sense *ay_sense_open(const char *path, int threads) {
+    static const bool ready = [] {
+        llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
+        llama_backend_init();
+        return true;
+    }();
+    (void)ready;
+    auto *sense = new ay_sense;
+    llama_model_params how = llama_model_default_params();
+    how.n_gpu_layers = 0;
+    how.load_mode = LLAMA_LOAD_MODE_MMAP;
+    how.use_extra_bufts = false;   // would copy the weights into memory of our own
+    sense->model = llama_model_load_from_file(path, how);
+    if (sense->model) {
+        llama_context_params room = llama_context_default_params();
+        room.n_ctx = kContext;
+        room.n_batch = room.n_ubatch = kBatch;
+        room.n_seq_max = AY_SENSE_WORDS + 1;
+        room.kv_unified = true;
+        room.n_threads = room.n_threads_batch = threads;
+        room.no_perf = true;
+        sense->context = llama_init_from_model(sense->model, room);
+    }
+    if (!sense->context) {
+        delete sense;
+        return nullptr;
+    }
+    sense->words = llama_model_get_vocab(sense->model);
+    sense->size = llama_vocab_n_tokens(sense->words);
+    sense->batch = llama_batch_init(kBatch, 0, 1);
+    llama_token first = llama_vocab_bos(sense->words);
+    if (first == LLAMA_TOKEN_NULL) first = llama_vocab_eos(sense->words);
+    if (first != LLAMA_TOKEN_NULL) sense->start.push_back(first);
+    return sense;
+}
+
+void ay_sense_close(ay_sense *sense) { delete sense; }
+
+void ay_sense_read(ay_sense *sense, const char *before) {
+    if (!sense || !before || !*before) return;
+    std::lock_guard<std::mutex> lock(sense->one);
+    const Tokens text = sense->Split(Tail(before));
+    if (!text.empty()) sense->Read(text);
+}
+
+int ay_sense_score(ay_sense *sense, const char *before, const char *const *words, int count, float *scores) {
+    count = std::min(count, AY_SENSE_WORDS);
+    if (!sense || count <= 0) return 0;
+    std::lock_guard<std::mutex> lock(sense->one);
+    const std::string text = Tail(before ? before : "");
+
+    // The end of the text and the beginning of a word can share a token, so every word is split
+    // together with the text, and what all have in common is the part that is read once.
+    std::vector<Tokens> all;
+    for (int i = 0; i < count; i++) all.push_back(sense->Split(text + words[i]));
+    size_t common = all[0].size();
+    for (const Tokens &one : all) {
+        size_t same = 0;
+        while (same < common && same < one.size() && one[same] == all[0][same]) same++;
+        common = std::min(common, same);
+        common = std::min(common, one.empty() ? 0 : one.size() - 1);
+    }
+    // Not even the text itself counts for more than its own length: a word that is alone in the call
+    // is judged as a whole.
+    common = std::max<size_t>(std::min(common, sense->Split(text).size()), 1);
+    if (all[0].size() < common || !sense->Read(Tokens(all[0].begin(), all[0].begin() + static_cast<std::ptrdiff_t>(common)))) return 0;
+
+    llama_memory_t memory = llama_get_memory(sense->context);
+    struct Ask { int row; int word; llama_token token; };
+    std::vector<Ask> asks;
+    int done = 0;
+    bool ok = true;
+    sense->batch.n_tokens = 0;
+    for (; done < count; done++) {
+        const Tokens &one = all[static_cast<size_t>(done)];
+        if (one.size() <= common) { scores[done] = -100; continue; }
+        const int more = static_cast<int>(one.size() - common) - 1;
+        if (sense->batch.n_tokens + more > kBatch) break;
+        scores[done] = sense->next[static_cast<size_t>(one[common])];
+        if (!more) continue;
+        llama_memory_seq_cp(memory, 0, done + 1, -1, -1);
+        for (size_t place = common; place + 1 < one.size(); place++) {
+            asks.push_back({sense->batch.n_tokens, done, one[place + 1]});
+            sense->Add(one[place], place, done + 1, true);
+        }
+    }
+    if (sense->batch.n_tokens) {
+        ok = llama_decode(sense->context, sense->batch) == 0;
+        for (const Ask &ask : asks) {
+            const float *row = ok ? llama_get_logits_ith(sense->context, ask.row) : nullptr;
+            if (!row) { ok = false; break; }
+            scores[ask.word] += row[ask.token] - sense->Sum(row);
+        }
+        for (int i = 1; i <= done; i++) llama_memory_seq_rm(memory, i, -1, -1);
+    }
+    if (!ok) sense->Forget();
+    return ok ? done : 0;
+}
+
+void ay_sense_answer(ay_sense *sense, const char *before, const char *ask, char out[AY_SENSE_ANSWER]) {
+    std::memset(out, ' ', AY_SENSE_ANSWER);
+    std::vector<std::string> parts(1);
+    for (const char *p = ask ? ask : ""; *p; p++) {
+        if (*p == '\t') parts.emplace_back();
+        else parts.back() += *p;
+    }
+    size_t used = std::min<size_t>(parts[0].size(), 20);
+    std::memcpy(out, parts[0].data(), used);
+    float scores[AY_SENSE_WORDS];
+    const int count = static_cast<int>(parts.size()) - 2;
+    if (count < 1 || count > AY_SENSE_WORDS) return;
+    if (!sense) return;
+    {
+        std::lock_guard<std::mutex> lock(sense->one);
+        if (sense->pause > 0 && sense->pause--) return;
+    }
+    std::vector<const char *> words;
+    for (size_t i = 2; i < parts.size(); i++) words.push_back(parts[i].c_str());
+    const auto start = std::chrono::steady_clock::now();
+    const bool good = ay_sense_score(sense, ((before ? before : "") + parts[1]).c_str(), words.data(), count, scores) == count;
+    const float took = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+    {
+        std::lock_guard<std::mutex> lock(sense->one);
+        sense->time += (took - sense->time) / static_cast<float>(std::min(++sense->asked, 12));
+        // The first ones read the model from the disk.
+        if (sense->asked >= 24 && sense->time > kPatience) {
+            sense->pause = kPause;
+            sense->asked = 12;
+        }
+    }
+    if (!good) return;
+    // Hundredths, so that no decimal point can look different in another language.
+    for (int i = 0; i < count; i++) {
+        char number[16];
+        const int length = std::snprintf(number, sizeof number, " %d", static_cast<int>(std::lround(std::max(scores[i], -100.0f) * 100)));
+        std::memcpy(out + used, number, static_cast<size_t>(length));
+        used += static_cast<size_t>(length);
+    }
+}
+
+float ay_sense_time(ay_sense *sense) {
+    if (!sense) return 0;
+    std::lock_guard<std::mutex> lock(sense->one);
+    return sense->time;
+}

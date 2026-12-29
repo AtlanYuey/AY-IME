@@ -61,6 +61,7 @@ private:
         bool lastTraditional = false;
         bool composing = false;
         bool awaitingCaret = false;  // composition just started; publish once the caret arrives
+        std::wstring front;          // in front of the caret, as far as known
 
         LatinInput latin;            // Spanish: the word that is being typed
         uint32_t toggling = 0;       // … Shift went down and nothing else since
@@ -77,8 +78,12 @@ private:
     // Pipe side (worker threads)
     void AcceptLoop();
     void ServeClient(HANDLE pipe);
-    proto::Response Handle(const proto::Request& req, std::shared_ptr<Client>& client);
+    // `front`: the text in front of the caret, if the request brings it.
+    proto::Response Handle(const proto::Request& req, std::shared_ptr<Client>& client, const std::wstring& front);
     void Publish(const Client& c);  // requires mutex_
+    // Text went to the application: the model reads it while the next word has not begun. Requires mutex_.
+    void WroteInFront(Client& c, const std::wstring& text);
+    void ApplySense(bool on);
 
     // Spanish (Server.cpp); all require mutex_.
     enum class Language { Chinese, English, Spanish };
@@ -159,6 +164,7 @@ private:
     std::string bundledDataVersion_, bundledHotwordsVersion_;
 
     std::mutex mutex_;   // guards everything below plus all Rime calls
+    Sense sense_;
     RimeHost rime_;
     Settings settings_;
     bool trayShown_ = false;   // UI thread

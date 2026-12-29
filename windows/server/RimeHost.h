@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../common/Protocol.h"
+#include "Sense.h"
 
 namespace ayime {
 
@@ -65,6 +66,11 @@ public:
     void DestroySession(RimeSessionId s);
     bool EnsureSession(RimeSessionId& s);
 
+    // Asked by the engine for the words that go on from the text in front (data/rime/lua/ay_rank.lua).
+    void SetSense(Sense* sense) { sense_ = sense; }
+    // A word begins behind `line`.
+    void Follow(RimeSessionId s, const std::wstring& line);
+
     // Feeds a key and fills the response for the text service.
     proto::Response ProcessKey(RimeSessionId s, uint32_t keysym, uint32_t mask);
     // Response with pending commit (after a mouse selection) and current preedit.
@@ -87,6 +93,8 @@ private:
     bool setupDone_ = false;
     Paths paths_;
     std::string shared_, user_, logs_, staging_, prebuilt_;
+    Sense* sense_ = nullptr;
+    std::string line_;   // in front of the word that is being typed, UTF-8
 };
 
 }  // namespace ayime

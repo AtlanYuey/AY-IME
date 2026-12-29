@@ -1,6 +1,9 @@
 #include "PipeClient.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cstring>
+#include <vector>
 
 #include "../common/Pipe.h"
 #include "Globals.h"
@@ -126,7 +129,8 @@ bool PipeClient::Connect() {
     return true;
 }
 
-bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t arg0, uint32_t arg1, const RECT* rect) {
+bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t arg0, uint32_t arg1, const RECT* rect,
+                      const std::wstring& text) {
     resp = proto::Response();
     proto::Request req;
     req.command = command;
@@ -139,13 +143,18 @@ bool PipeClient::Call(proto::Command command, proto::Response& resp, uint32_t ar
         req.rect[3] = rect->bottom;
     }
 
+    const size_t extra = std::min<size_t>(text.size(), 1024) * sizeof(wchar_t);
+    std::vector<uint8_t> message(sizeof(req) + extra);
+    std::memcpy(message.data(), &req, sizeof(req));
+    if (extra) std::memcpy(message.data() + sizeof(req), text.data(), extra);
+
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (!Connect()) return false;
         OVERLAPPED ov{};
         ov.hEvent = event_;
         ResetEvent(event_);
         DWORD read = 0;
-        BOOL ok = TransactNamedPipe(pipe_, &req, sizeof(req), buffer_, sizeof(buffer_), &read, &ov);
+        BOOL ok = TransactNamedPipe(pipe_, message.data(), DWORD(message.size()), buffer_, sizeof(buffer_), &read, &ov);
         if (!ok && GetLastError() == ERROR_IO_PENDING) {
             const DWORD patience = firstCall_ && !timedOut_ ? kFirstCallTimeoutMs : kCallTimeoutMs;
             if (WaitForSingleObject(event_, patience) != WAIT_OBJECT_0) {

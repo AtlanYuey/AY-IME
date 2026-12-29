@@ -1,0 +1,17 @@
+{
+  "about": "The small language model that reads the text in front of the caret. To put another one in its place, change this file; docs/SENSE.md says how to compare them first.",
+  "name": "MiniMind-3 (64M parameters, 8 bits)",
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/jingyaogong/minimind-3-gguf",
+  "url": "https://huggingface.co/jingyaogong/minimind-3-gguf/resolve/64f1758c2fecc37920ebdb635bad464636045db1/minimind-3.q8.gguf",
+  "size": 68189920,
+  "sha256": "c994601ed72cb24addd206ed28ee7e8cea0283081a0434947c4e1e7a6d2ce45e",
+  "chosen": "2026-12-29",
+  "runtime": {
+    "about": "llama.cpp (MIT), as it comes inside this package",
+    "url": "https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/llama_cpp_python-0.3.38.tar.gz",
+    "folder": "llama_cpp_python-0.3.38/vendor/llama.cpp",
+    "size": 79441646,
+    "sha256": "0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f"
+  }
+}

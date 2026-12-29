@@ -14,7 +14,7 @@ struct CloudView: View {
             if cloud.accounts.isEmpty { intro } else {
                 Section {
                     ForEach(cloud.accounts, id: \.slot) { account in
-                        NavigationLink { CloudStatus(slot: account.slot) } label: { CloudRow(account: account) }
+                        NavigationLink { CloudStatus(slot: account.slot) } label: { StorageRow(account: account) }
                     }
                 } header: {
                     Text("已连接")
@@ -73,7 +73,7 @@ private struct CloudIcon: View {
 }
 
 /// One storage with how it is doing.
-private struct CloudRow: View {
+private struct StorageRow: View {
     @Environment(AppModel.self) private var model
     let account: CloudAccount
     var isLarge = false
@@ -323,7 +323,7 @@ private struct CloudStatus: View {
     @ViewBuilder private func content(_ account: CloudAccount) -> some View {
         let cloud = model.cloud, memory = cloud.memory(account), isOn = !cloud.data.off.contains(slot)
         Section {
-            CloudRow(account: account, isLarge: true)
+            StorageRow(account: account, isLarge: true)
             Toggle("在这台设备上同步", isOn: Binding(get: { isOn }, set: { cloud.setOn($0, slot) }))
             if isOn { Problem(code: memory.problem) }
         } footer: {

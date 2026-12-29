@@ -291,7 +291,8 @@ final class ScreensTests: XCTestCase {
         // a process that cannot be asked by name, so its "Not Now" is tapped where it is.
         pause(2)
         let covered = app.descendants(matching: .any)["cloudPassword"].firstMatch
-        for y in [0.626, 0.60, 0.65] where !covered.isHittable {
+        // Newer versions say that what lies behind the offer can be tapped: the first tap is always made.
+        for (n, y) in [0.626, 0.60, 0.65].enumerated() where n == 0 || !covered.isHittable {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.315, dy: y)).tap()
             pause(1.5)
         }

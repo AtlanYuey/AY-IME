@@ -9,6 +9,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -20,6 +21,8 @@ constexpr size_t kNear = 40;     // at least so many when the text is cut at the
 constexpr float kGoesOn = -0.5f; // a word goes on when the next token is as likely as this (logarithm)
 constexpr float kPatience = 60;  // milliseconds that an answer may take on average
 constexpr int kPause = 300;      // questions that are left out when it took longer
+constexpr float kStall = 150;    // … and one answer: the device is busy with something else
+constexpr int kStallPause = 30;
 
 using Tokens = std::vector<llama_token>;
 
@@ -64,6 +67,10 @@ struct ay_sense {
     llama_batch batch{};
     int size = 0;               // of the vocabulary
     std::vector<llama_token> start;   // what every text begins with, if the model wants that
+    size_t room = kContext;     // tokens that the model has learned to look back
+    std::unordered_map<std::string, llama_token> list;   // of a vocabulary that is a plain list of words
+    size_t longest = 0;         // bytes of a word in it
+    llama_token unknown = 0;
     Tokens read;                // what sequence 0 holds
     std::vector<float> next;    // logarithms of the probabilities of the token after `read`
 
@@ -73,14 +80,59 @@ struct ay_sense {
         if (model) llama_model_free(model);
     }
 
-    Tokens Split(const std::string &text) const {
+    /// Reads the vocabulary when it is a list of words that wants the longest one to be taken. The
+    /// function of llama.cpp for these never ends at a character that is not in the list.
+    void List() {
+        if (llama_vocab_type(words) != LLAMA_VOCAB_TYPE_RWKV) return;
+        unknown = std::max(llama_vocab_bos(words), 0) + 1;
+        for (llama_token i = 0; i < size; i++) {
+            const std::string piece = Piece(i);
+            if (llama_vocab_get_attr(words, i) & LLAMA_TOKEN_ATTR_UNKNOWN) unknown = i;
+            if (piece.empty() || (llama_vocab_get_attr(words, i) & (LLAMA_TOKEN_ATTR_UNKNOWN | LLAMA_TOKEN_ATTR_CONTROL))) continue;
+            list.emplace(piece, i);
+            longest = std::max(longest, piece.size());
+        }
+    }
+
+    /// How many tokens to leave out at the beginning, so that the text and a word behind it fit. They
+    /// go sixteen at a time: what has been read stays of use for a while.
+    size_t Over(const Tokens &text) const {
+        const size_t most = room - std::min<size_t>(room / 4, 16);
+        return text.size() <= most ? 0 : (text.size() - most + 15) / 16 * 16;
+    }
+
+    Tokens Split(const std::string &text, size_t without = 0) const {
+        Tokens out = Whole(text);
+        without = std::min(without, out.size() - start.size());
+        out.erase(out.begin() + static_cast<std::ptrdiff_t>(start.size()),
+                  out.begin() + static_cast<std::ptrdiff_t>(start.size() + without));
+        return out;
+    }
+
+    Tokens Whole(const std::string &text) const {
         Tokens out(start);
+        if (!list.empty()) {
+            for (size_t at = 0; at < text.size();) {
+                size_t length = std::min(longest, text.size() - at);
+                auto found = list.end();
+                for (; length > 0; length--) {
+                    if (at + length < text.size() && !First(text[at + length])) continue;
+                    if ((found = list.find(text.substr(at, length))) != list.end()) break;
+                }
+                out.push_back(found == list.end() ? unknown : found->second);
+                if (found == list.end()) for (length = 1; at + length < text.size() && !First(text[at + length]);) length++;
+                at += length;
+            }
+            return out;
+        }
         out.resize(start.size() + text.size() + 8);
         const int n = llama_tokenize(words, text.data(), static_cast<int>(text.size()), out.data() + start.size(),
                                      static_cast<int>(text.size() + 8), false, false);
         out.resize(start.size() + static_cast<size_t>(std::max(n, 0)));
         return out;
     }
+
+    Tokens Text(const std::string &text) const { return Split(text, Over(Split(text))); }
 
     std::string Piece(llama_token token) const {
         char text[64];
@@ -168,6 +220,8 @@ ay_sense *ay_sense_open(const char *path, int threads) {
     }
     sense->words = llama_model_get_vocab(sense->model);
     sense->size = llama_vocab_n_tokens(sense->words);
+    sense->List();
+    sense->room = std::min<size_t>(kContext - kBatch, static_cast<size_t>(std::max(llama_model_n_ctx_train(sense->model), 32)));
     sense->batch = llama_batch_init(kBatch, 0, 1);
     llama_token first = llama_vocab_bos(sense->words);
     if (first == LLAMA_TOKEN_NULL) first = llama_vocab_eos(sense->words);
@@ -180,7 +234,7 @@ void ay_sense_close(ay_sense *sense) { delete sense; }
 void ay_sense_read(ay_sense *sense, const char *before) {
     if (!sense || !before || !*before) return;
     std::lock_guard<std::mutex> lock(sense->one);
-    const Tokens text = sense->Split(Tail(before));
+    const Tokens text = sense->Text(Tail(before));
     if (!text.empty()) sense->Read(text);
 }
 
@@ -192,8 +246,9 @@ int ay_sense_score(ay_sense *sense, const char *before, const char *const *words
 
     // The end of the text and the beginning of a word can share a token, so every word is split
     // together with the text, and what all have in common is the part that is read once.
+    const size_t without = sense->Over(sense->Split(text));
     std::vector<Tokens> all;
-    for (int i = 0; i < count; i++) all.push_back(sense->Split(text + words[i]));
+    for (int i = 0; i < count; i++) all.push_back(sense->Split(text + words[i], without));
     size_t common = all[0].size();
     for (const Tokens &one : all) {
         size_t same = 0;
@@ -203,7 +258,7 @@ int ay_sense_score(ay_sense *sense, const char *before, const char *const *words
     }
     // Not even the text itself counts for more than its own length: a word that is alone in the call
     // is judged as a whole.
-    common = std::max<size_t>(std::min(common, sense->Split(text).size()), 1);
+    common = std::max<size_t>(std::min(common, sense->Split(text, without).size()), 1);
     if (all[0].size() < common || !sense->Read(Tokens(all[0].begin(), all[0].begin() + static_cast<std::ptrdiff_t>(common)))) return 0;
 
     llama_memory_t memory = llama_get_memory(sense->context);
@@ -242,7 +297,7 @@ int ay_sense_next(ay_sense *sense, const char *before, char *out, int size) {
     if (size > 0) *out = 0;
     if (!sense || size <= 0 || !before || !*before) return 0;
     std::lock_guard<std::mutex> lock(sense->one);
-    const Tokens text = sense->Split(Tail(before));
+    const Tokens text = sense->Text(Tail(before));
     if (text.empty() || !sense->Read(text)) return 0;
 
     struct Word { std::string text; Tokens tokens; float score; bool whole; };
@@ -327,6 +382,8 @@ void ay_sense_answer(ay_sense *sense, const char *before, const char *ask, char 
         if (sense->asked >= 24 && sense->time > kPatience) {
             sense->pause = kPause;
             sense->asked = 12;
+        } else if (took > kStall) {
+            sense->pause = kStallPause;
         }
     }
     if (!good) return;

@@ -65,7 +65,7 @@ int main(int count, char **arg) {
     Host host;
     host.answers = std::string(arg[2]) + "/ay_sense.txt";
     if (std::string(arg[4]) != "-") {
-        host.sense = ay_sense_open(arg[4], count > 6 ? std::atoi(arg[6]) : 2);
+        host.sense = ay_sense_open(arg[4], count > 6 ? std::atoi(arg[6]) : 1);
         if (!host.sense) { std::fprintf(stderr, "cannot read %s\n", arg[4]); return 1; }
     }
     RimeApi *api = rime_get_api();

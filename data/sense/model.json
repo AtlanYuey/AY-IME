@@ -1,11 +1,31 @@
 {
   "about": "The small language model that reads the text in front of the caret. To put another one in its place, change this file; docs/SENSE.md says how to compare them first.",
-  "name": "MiniMind-3 (64M parameters, 8 bits)",
+  "name": "Chime micro 8L v2 (19M parameters, 8 bits)",
   "license": "Apache-2.0",
-  "page": "https://huggingface.co/jingyaogong/minimind-3-gguf",
-  "url": "https://huggingface.co/jingyaogong/minimind-3-gguf/resolve/64f1758c2fecc37920ebdb635bad464636045db1/minimind-3.q8.gguf",
-  "size": 68189920,
-  "sha256": "c994601ed72cb24addd206ed28ee7e8cea0283081a0434947c4e1e7a6d2ce45e",
+  "page": "https://huggingface.co/mlpupil/chime-models",
+  "convert": "tools/sense/chime.py",
+  "from": [
+    {
+      "file": "model.safetensors",
+      "url": "https://huggingface.co/mlpupil/chime-models/resolve/2936f4e7bc1b8d50a7c142dfbc0cde7a43f581b3/ios/micro_8l_q4_v2/model_final.safetensors",
+      "size": 37769384,
+      "sha256": "e4da0caaa4d662026499b227a0d797295bbc0ab069c5d1eebafc09f86e687fd4"
+    },
+    {
+      "file": "vocab.json",
+      "url": "https://huggingface.co/mlpupil/chime-models/resolve/2936f4e7bc1b8d50a7c142dfbc0cde7a43f581b3/ios/micro_8l_q4_v2/vocab.json",
+      "size": 154720,
+      "sha256": "4765f7a499adf76bc0fd8c1cd5b285f2db8ed52a75c1951d2505e3f15b3e552d"
+    },
+    {
+      "file": "config.json",
+      "url": "https://huggingface.co/mlpupil/chime-models/resolve/2936f4e7bc1b8d50a7c142dfbc0cde7a43f581b3/ios/micro_8l_q4_v2/config.json",
+      "size": 460,
+      "sha256": "e610e7f12b850a9a3354c5480cbd8520cb938090f95fb1ad87f74c8a3b743c9d"
+    }
+  ],
+  "size": 20371264,
+  "sha256": "6b9ab4f1a91fac8a0b8f92c27e366970fe38429e369364358f08dece110448ee",
   "chosen": "2026-12-29",
   "runtime": {
     "about": "llama.cpp (MIT), as it comes inside this package",

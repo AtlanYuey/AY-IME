@@ -57,7 +57,8 @@ final class KeyboardSense: @unchecked Sendable {
             var opened: OpaquePointer?
             let began = ProcessInfo.processInfo.systemUptime
             if let url = Self.url, Self.isFast, os_proc_available_memory() == 0 || os_proc_available_memory() > Self.room {
-                opened = ay_sense_open(url.path, 2)
+                // One thread: two are a little faster, but wait for each other when the phone is busy.
+                opened = ay_sense_open(url.path, 1)
                 ay_sense_read(opened, "今天")   // gets it from the disk
             }
             let file = Darwin.open(Self.file, O_RDWR | O_CREAT | O_TRUNC, 0o600)

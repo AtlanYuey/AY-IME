@@ -1,7 +1,8 @@
 理解前文的小模型 / The small language model
 
-MiniMind-3, by jingyaogong, https://huggingface.co/jingyaogong/minimind-3-gguf
-Licensed under the Apache License 2.0 (its text follows below). The file is distributed unmodified.
+Chime micro 8L v2 (ios/micro_8l_q4_v2), by mlpupil, https://huggingface.co/mlpupil/chime-models
+Licensed under the Apache License 2.0 (its text follows below). Changed: the weights were rounded to
+8 bits and put into a GGUF file by tools/sense/chime.py of https://github.com/AtlanYuey/AY-IME.
 
 It is run by llama.cpp and ggml, https://github.com/ggml-org/llama.cpp
 
@@ -32,7 +33,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-MiniMind-3
+Chime micro 8L v2
 ================================================================================
 
                                  Apache License

@@ -2,7 +2,6 @@
 
 #include <intrin.h>
 
-#include <algorithm>
 #include <memory>
 
 #include "../../shared/sense/sense.h"
@@ -73,6 +72,8 @@ void Sense::Stop() {
     }
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
+    if (const float time = model_ ? library_->time(static_cast<ay_sense*>(model_)) : 0; time > 0)
+        log::Write("model: an answer took " + std::to_string(int(time * 10 + 0.5f) / 10) + "." + std::to_string(int(time * 10 + 0.5f) % 10) + " ms");
     if (model_) library_->close(static_cast<ay_sense*>(model_));
     model_ = nullptr;
     library_.reset();
@@ -89,9 +90,9 @@ void Sense::Work(fs::path program, fs::path model) {
         log::Write(std::wstring(L"model: cannot load ") + name);
         return;
     }
-    // Half of the processors, so that whatever else runs does not hold up an answer.
-    const int threads = int(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u));
-    void* opened = library->open(WideToUtf8(model.wstring()).c_str(), threads);
+    // One thread: two answer a little sooner, but wait for each other up to a second when all
+    // processors are busy, for instance while the dictionaries are compiled.
+    void* opened = library->open(WideToUtf8(model.wstring()).c_str(), 1);
     if (!opened) {
         log::Write(L"model: cannot read " + model.wstring());
         return;
@@ -101,7 +102,7 @@ void Sense::Work(fs::path program, fs::path model) {
     model_ = opened;
     ready_ = true;
     log::Write(std::string("model: ready after ") + std::to_string(GetTickCount64() - started) + " ms, " +
-               (avx2 ? "AVX2, " : "no AVX2, ") + std::to_string(threads) + " threads");
+               (avx2 ? "AVX2" : "no AVX2"));
 
     std::unique_lock lock(mutex_);
     while (!stopping_) {

@@ -60,7 +60,22 @@ enum ClipStore {
 
     // MARK: system clipboard
 
+    /// `changeCount` is not the same everywhere: in an app it jumps whenever the app comes to the front,
+    /// though nothing was copied. So only the keyboard's goes into the log. With the app's in there the
+    /// keyboard took every return to the app for a new copy, and iOS asked again after a no.
+    private static let isKeyboard: Bool = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-keyboardTest") { return true }   // the app is the keyboard
+        #endif
+        return Bundle.main.bundlePath.hasSuffix(".appex")
+    }()
+    /// What the app saw last.
+    private static var appCount: Int?
+    /// Lies next to a text that came from another device. To see it the keyboard need not read, nor iOS ask.
+    private static let placedType = "com.atlanyuey.ayime.placed"
+
     private struct Content: Sendable {
+        var isPlaced = false
         var isProtected = false
         var hasText = false
         var text: String?
@@ -70,11 +85,13 @@ enum ClipStore {
     /// theirs, and holds whoever reads until that is done. On the main thread the keyboard would stand
     /// still for so long, maybe half drawn: the question comes while it appears.
     private static func read(_ then: @escaping @MainActor (Content) -> Void) {
-        let sensitive = sensitiveTypes
+        let sensitive = sensitiveTypes, placed = placedType
         DispatchQueue.global(qos: .userInitiated).async {
             let board = UIPasteboard.general
-            var content = Content(isProtected: !Set(board.types).isDisjoint(with: sensitive), hasText: board.hasStrings)
-            if !content.isProtected, content.hasText { content.text = board.string }
+            let types = Set(board.types)
+            var content = Content(isPlaced: types.contains(placed), isProtected: !types.isDisjoint(with: sensitive),
+                                  hasText: board.hasStrings)
+            if !content.isPlaced, !content.isProtected, content.hasText { content.text = board.string }
             let found = content
             Task { @MainActor in then(found) }
         }
@@ -107,8 +124,12 @@ enum ClipStore {
     /// Notes that something was copied, without reading it.
     static func glance() {
         let count = UIPasteboard.general.changeCount
-        guard !isReading, count != load().boardCount else { return }
+        guard !isReading, count != (isKeyboard ? nil : appCount) ?? load().boardCount else { return }
         note("glance \(count)")
+        guard isKeyboard else {
+            appCount = count
+            return update { $0.boardChanged(now: now) }
+        }
         update {
             $0.boardChanged(now: now)
             $0.boardCount = count
@@ -140,14 +161,19 @@ enum ClipStore {
                     $0.boardCount = count
                     $0.readCount = count
                     $0.started = started
+                    $0.sentByApp = nil
                 }
+            }
+            guard !content.isPlaced else {
+                keep { _ in }
+                return then(.nothing)
             }
             guard let text = content.text, text.contains(where: { !$0.isWhitespace }) else {
                 keep { if isNew { $0.boardChanged(now: seen) } }
                 return then(content.isProtected ? .protected : content.hasText && content.text == nil ? .denied : .nothing)
             }
             let id = SyncCrypto.clipID(text)
-            if restarted, log.items.contains(where: { $0.id == id }) {
+            if restarted && log.items.contains(where: { $0.id == id }) || load().sentByApp == id {
                 keep { _ in }
                 return then(.nothing)
             }
@@ -167,15 +193,17 @@ enum ClipStore {
     static func record(_ text: String, share: Bool) {
         let me = SyncStore.load().deviceID
         update {
-            $0.copied(id: SyncCrypto.clipID(text), text: text, by: me, shared: share, now: now)
+            let id = SyncCrypto.clipID(text)
+            $0.copied(id: id, text: text, by: me, shared: share, now: now)
             seen(&$0)
+            if !isKeyboard { $0.sentByApp = id }
         }
     }
 
     /// Puts a text of another device on the clipboard, so that 粘贴 gives it in every app. For this device only:
     /// the others have it already.
     static func place(_ text: String) {
-        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text, placedType: Data([1])]], options: [.localOnly: true])
         update { seen(&$0) }
     }
 
@@ -188,7 +216,9 @@ enum ClipStore {
     }
 
     private static func seen(_ log: inout ClipLog) {
-        log.boardCount = UIPasteboard.general.changeCount
+        let count = UIPasteboard.general.changeCount
+        guard isKeyboard else { return appCount = count }
+        log.boardCount = count
         log.readCount = log.boardCount
         log.started = started
     }

@@ -396,6 +396,18 @@ final class ScreensTests: XCTestCase {
         save("access-list")
         print("VALUE: in the list: \(element("别处复制的一句话", in: app).exists), refused: \(element("还有一句", in: app).exists)")
         XCTAssertTrue(element("别处复制的一句话", in: app).exists, "what was allowed is not in the list")
+
+        // Away and back, with the keyboard up: nothing was copied, there is nothing to ask.
+        XCUIDevice.shared.press(.home)
+        pause(2)
+        app.activate()
+        pause(2)
+        if !isOurs(app) { field.tap() }
+        pause(5)
+        save("access-back")
+        let last = question("Allow Paste", "允许粘贴")
+        print("VALUE: asked after coming back: \(last != nil)")
+        XCTAssertNil(last, "asks again though nothing was copied")
     }
 
     private func question(_ answers: String...) -> XCUIElement? {
@@ -1327,8 +1339,10 @@ final class ScreensTests: XCTestCase {
 
     private func type(_ text: String, in app: XCUIApplication) {
         for ch in text {
-            let key = app.keys[String(ch).uppercased()].exists ? app.keys[String(ch).uppercased()] : app.keys[String(ch)]
-            guard key.exists else { print("NO KEY", ch); return }
+            // iOS 18 keeps the keys of the system keyboard, too.
+            let keys = [String(ch).uppercased(), String(ch)].map { app.keys.matching(NSPredicate(format: "label == %@", $0)) }
+                .flatMap { $0.count > 1 ? $0.allElementsBoundByIndex.filter(\.isHittable) : [$0.firstMatch] }
+            guard let key = keys.first(where: \.exists) else { print("NO KEY", ch); return }
             key.tap()
         }
     }

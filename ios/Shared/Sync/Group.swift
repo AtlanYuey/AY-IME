@@ -232,8 +232,11 @@ struct ClipLog: Codable, Equatable, Sendable {
     /// When something was last put on the clipboard of this device.
     private(set) var boardTime: Double = 0
     /// `UIPasteboard.changeCount` when it was last looked at, and when its text was last read.
+    /// As the keyboard counts, see ClipStore.
     var boardCount: Int?
     var readCount: Int?
+    /// A text that the app sent to the others: when the keyboard finds it, it is no new copy.
+    var sentByApp: String?
     var started: Double?                            // when the device was started: the count begins anew
     var looked: Double = 0
     private var handled: Double = 0                 // items up to here were used or waved away

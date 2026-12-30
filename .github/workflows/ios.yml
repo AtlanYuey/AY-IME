@@ -292,6 +292,10 @@ jobs:
           xcrun simctl ui "$UDID" appearance light
           xcrun simctl spawn "$UDID" log show --last 15m --style compact \
             --predicate 'process == "AYIMEKeyboard" OR process == "AYIME"' > ../shots/log.txt 2>&1 || true
+          # Why the app or the keyboard went away, if it did.
+          sleep 5
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'AYIME*.ips' -exec cp {} ../shots/ \; || true
+          ls ../shots/*.ips 2>/dev/null || echo "no crash reports"
 
       - uses: actions/upload-artifact@v7
         if: always()

@@ -38,6 +38,14 @@ struct InputSettingsView: View {
             }
 
             Section {
+                Toggle("自动排版", isOn: $model.settings.input.typeset)
+            } header: {
+                Text("排版")
+            } footer: {
+                Text("中文与英文、数字之间自动加空格，例如「我有 3 辆汽车」「买了 iPhone 手机」。数字与单位之间也加，例如「30 kg」；°、℃ 和 % 前面不加。\n连打三个句号会变成「……」，省略号和破折号「——」自动补全，逗号、句号前面多余的空格会去掉。\n不想要的空格，把光标点到它后面删掉，那个位置就不会再加。密码、网址、邮箱和搜索框里不处理。")
+            }
+
+            Section {
                 fuzzy("z = zh", \.zh_z)
                 fuzzy("c = ch", \.ch_c)
                 fuzzy("s = sh", \.sh_s)

@@ -62,11 +62,12 @@ enum UnitGuess {
     private static func split(_ text: String) -> (front: String, number: String)? {
         let number = String(text.reversed().prefix { $0.isASCII && ($0.isNumber || $0 == ".") }.reversed())
         guard let last = number.last, last.isNumber, number.count < 7 else { return nil }
-        let front = String(text.dropLast(number.count))
+        var front = text.dropLast(number.count)
+        while front.last == " " { front.removeLast() }   // 气温 30
         // A code, a name with a number or a calculation, no amount.
         if let c = front.last, c.isASCII, c.isLetter || "-/:=+*#@_$".contains(c) { return nil }
         if let c = front.last, "¥€£：×÷".contains(c) { return nil }
-        return (front, number)
+        return (String(front), number)
     }
 }
 

@@ -79,6 +79,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     /// came between the halves, nil once the caret was moved. Apps tell late what they contain.
     private struct OpenPair { var open: Character, close: Character, typed: String? }
     private var openPairs: [OpenPair] = []
+    /// 自动排版: the spaces it added in front of the caret, and where none is wanted.
+    private var spaces = AddedSpaces()
     /// The punctuation above the number keypad was closed with ✕ (until the next time it opens).
     private var symbolRowClosed = false
 
@@ -95,6 +97,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         }
     }
     private var isTranslating: Bool { translator.isOn && fieldAllowsTranslation }
+    /// 自动排版 is for sentences: addresses, names of accounts and what is looked for stay as they are typed.
+    private var typesets: Bool {
+        guard settings.input.typeset, fieldAllowsTranslation, !isTranslating else { return false }
+        switch textDocumentProxy.keyboardType ?? .default {
+        case .webSearch, .asciiCapable, .namePhonePad: return false
+        default: break
+        }
+        switch textDocumentProxy.returnKeyType ?? .default {
+        case .search, .google, .yahoo, .go, .route: return false
+        default: return true
+        }
+    }
     /// While translating the words wait in the strip, so the pinyin stays with them.
     private var showsPinyinInBar: Bool { settings.appearance.showPinyin || isTranslating }
     /// `hasFullAccess` is about extensions; the test page of the app runs this keyboard too.
@@ -365,7 +379,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         root.bar.onSelectSymbol = { [weak self] symbol in
             guard let self else { return }
             self.lastKeyTime = CACurrentMediaTime()
-            self.typeSymbol(symbol)
+            self.typeSymbol(self.typeset(symbol, .key))
             self.showCandidates()
         }
         root.bar.onDismissNextWords = { [weak self] in
@@ -850,6 +864,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     private func adjustCursor(utf16Offset: Int) {
         for i in openPairs.indices { openPairs[i].typed = nil }
         guard utf16Offset != 0 else { return }
+        spaces.forget()
         preceding.reset()
         latin.reset()
         lastSelfEditTime = CACurrentMediaTime()
@@ -994,7 +1009,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
             if let ch = d.first, let code = RimeKey.code(for: ch) { sendToRime(code) }
         case .t9Separator:
             if isComposing { sendToRime(0x27) }
-            else { insert("，") }
+            else { insert(typeset("，", .key)) }
         case .backspace:
             if !pendingKeys.isEmpty && !engine.isReady {
                 pendingKeys.removeLast()
@@ -1007,7 +1022,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
                 if let last = textDocumentProxy.documentContextBeforeInput?.last {
                     deletedThisPress = String(last) + deletedThisPress
                 }
-                if deleteEmptyPair() { deletedThisPress = "" } else { deleteBackward() }
+                if deleteEmptyPair() { deletedThisPress = "" } else { deleteOne() }
             }
             updateAutoShift()
         case .clearAll: clearAll()
@@ -1092,7 +1107,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         insertIntoDocument(text)
     }
 
-    private func insertIntoDocument(_ text: String) {
+    private func insertIntoDocument(_ typed: String) {
+        let (backs, new) = Typeset.settle(typed)
+        for _ in 0..<backs {
+            var kept = spaces
+            _ = kept.deleted()
+            delete(1, keeping: kept)
+        }
+        let text = spaces.take(new)
         guard !text.isEmpty else { return }
         if !openPairs.isEmpty { openPairs[openPairs.count - 1].typed?.append(text) }
         cancelSelection()
@@ -1114,7 +1136,47 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         checkReturnKey(now: true)
     }
 
+    /// 自动排版: `text` as it should stand behind `line`, or behind what is in front of the caret now.
+    private func typeset(_ text: String, after line: String? = nil, _ kind: Typeset.Kind) -> String {
+        guard typesets else { return text }
+        let line = line ?? textInFront()
+        return Typeset.fit(text, after: line, kind, gap: spaces.wanted(after: line))
+    }
+
+    /// While a word is being typed the app may count its pinyin as text, so what was there before counts.
+    private func textInFront() -> String {
+        isComposing ? preceding.text + Typeset.plain(held ?? "") : lineBefore()
+    }
+
+    /// The delete key. An added space goes with the only character behind it; the space itself, once
+    /// deleted, does not come back.
+    private func deleteOne() {
+        let line = lineBefore()
+        var kept = spaces
+        var also = kept.deleted()
+        if also, line.dropLast().last != " " {   // the caret is not where we thought
+            also = false
+            kept.forget()
+        }
+        if also {
+            deletedThisPress = " " + deletedThisPress
+        } else if line.last == " " {
+            kept.decline(after: String(line.dropLast()))
+        }
+        delete(also ? 2 : 1, keeping: kept)
+    }
+
+    /// Deletes in front of the caret and still knows what is there.
+    private func delete(_ count: Int, keeping kept: AddedSpaces) {
+        var known = preceding
+        for _ in 0..<count { deleteBackward() }
+        known.deleted(count, now: lastSelfEditTime)
+        preceding = known
+        spaces = kept
+    }
+
     private func deleteBackward() {
+        spaces.forget()
         if let typed = openPairs.last?.typed {
             if typed.isEmpty { openPairs.removeLast() } else { openPairs[openPairs.count - 1].typed?.removeLast() }
         }
@@ -1199,7 +1261,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         return true
     }
 
-    private func forgetPairs() { openPairs = [] }
+    private func forgetPairs() {
+        openPairs = []
+        spaces.forget()
+    }
 
     // MARK: settings
 
@@ -1404,7 +1469,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     private func typeNextWord(_ word: String) {
         lastKeyTime = CACurrentMediaTime()
         if language == .spanish { return chooseSpanish(word) }
-        insert(word)
+        insert(typeset(word, .word))
         committed(word)
         showCandidates()
     }
@@ -1465,7 +1530,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
                 if engine.status == .loading { pendingKeys.append(.key(code)); return }
             }
             endRun()
-            insert(s)          // Rime unavailable: still let the user type
+            insert(typeset(s, .raw))   // Rime unavailable: still let the user type
             return
         }
 
@@ -1479,9 +1544,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
 
     /// A number, a symbol or a capital: ends the word that is being typed and comes behind it.
     private func typeBehindWord(_ text: String) {
+        let line = textInFront()
         let word = chinese && !isSecureField ? takeWord() : ""
         endRun()
-        typeSymbol(text, after: word)
+        typeSymbol(typeset(text, after: line + Typeset.plain(word), chinese ? .key : .raw), after: word)
         // Behind a number: its unit, by what the number is about.
         guard page == .letters, settings.input.nextWords, chinese, !isSecureField, text.last?.isNumber == true else { return }
         nextWords = UnitGuess.after(lineBefore())
@@ -1672,7 +1738,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         }
         let handled = engine.process(code, mask: mask)
         if let commit = engine.takeCommit() {
-            insert(commit)
+            insert(typeset(commit, .word))
             committed(commit)
         }
         if !handled && fallbackInsert {
@@ -1691,7 +1757,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     private func insertRawInput() {
         let raw = snapshot.input
         engine.clear()
-        insert(raw)
+        insert(typeset(raw, .word))
         endRun()
         refreshSnapshot()
     }
@@ -1735,7 +1801,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     private func selectCandidate(_ index: Int) {
         engine.selectCandidate(index)
         if let commit = engine.takeCommit() {
-            insert(commit)
+            insert(typeset(commit, .word))
             committed(commit)
         }
         refreshSnapshot()
@@ -1777,7 +1843,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
             typeCharacter(item)
         } else {
             endRun()
-            typeSymbol(item)
+            typeSymbol(typeset(item, .key))
             showCandidates()
         }
     }

@@ -21,7 +21,15 @@ struct Preceding {
         time = now
     }
 
-    /// Something was deleted or the caret went elsewhere: only the app knows what is there now.
+    /// Characters right in front of the caret were deleted.
+    mutating func deleted(_ count: Int, now: Double) {
+        guard text.count > count else { return reset() }
+        text.removeLast(count)
+        last = String(text.suffix(4))
+        time = now
+    }
+
+    /// The caret went elsewhere, or more was deleted than known: only the app knows what is there now.
     mutating func reset() { self = Preceding() }
 
     /// A word begins, and the app says that `told` is in front of it. Returns the Chinese characters

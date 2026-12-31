@@ -63,10 +63,10 @@ enum SymbolGuess {
         if front == "=" { return [comma, stop, ".", "+", "-"] }
         if front == "¥" || front == "$" || front == "€" || front == "£" { return [".", comma, stop, "～", "-", "/"] }
         let hasPoint = number.contains(".")
+        let words = String(line.dropLast(number.count)).trimmingCharacters(in: .whitespaces)   // 上午 10
         var list = hasPoint ? ["%", comma, stop, "+", "-", "×", "=", "℃"] : ["%", ".", "+", "-", comma, stop, "×", "/", "=", colon, "℃"]
         if digits == 4, !hasPoint, let year = Int(number), (1900...2100).contains(year) { list = ["-", "/", ".", comma, stop, "～"] + list }
-        else if digits <= 2, !hasPoint, let hour = Int(number), hour < 24, line.hasSuffix("点\(number)") == false,
-                line.dropLast(number.count).last.map({ "午晨晚天早在于到".contains($0) }) == true { list = [":"] + list }
+        else if digits <= 2, !hasPoint, let hour = Int(number), hour < 24, words.last.map({ "午晨晚天早在于到".contains($0) }) == true { list = [":"] + list }
         else if digits >= 7, !hasPoint { list = [comma, stop, "-"] + list }
         return list.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }

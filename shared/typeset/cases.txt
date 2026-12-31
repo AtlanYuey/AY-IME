@@ -1,0 +1,143 @@
+# Automatic typesetting: what is written when something is typed behind a text.
+# Read by ios/CoreTests/main.swift and windows/tests/TypesetTest.cpp, so both editions agree.
+# text in front <Tab> kind <Tab> typed <Tab> what is written
+#   _ a space that was added, < the character in front of the caret is taken back, \n a line break
+#   key: one character from a key, Chinese. raw: the same in another language.
+#   word: a word from the engine or the bar, or letters taken as they are.
+
+# Chinese and numbers
+我有	key	3	_3
+我有 3	word	辆汽车	_辆汽车
+我有 3	key	0	0
+我有30	word	辆	_辆
+第	key	1	_1
+	key	3	3
+	word	辆	辆
+花了 5000	word	元	_元
+3.14	word	是	_是
+，	key	3	3
+3	word	，	，
+我有 	key	3	3
+我有 3 	word	辆	辆
+第一行\n	key	3	3
+〇	key	3	_3
+𠮷	key	3	_3
+3	word	𠮷	_𠮷
+
+# Chinese and Latin letters
+我用	word	iPhone	_iPhone
+我用	key	i	_i
+我用 i	key	P	P
+iPhone	word	很好用	_很好用
+café	word	很好	_很好
+我爱	key	é	_é
+（	word	iPhone	iPhone
+iPhone	word	（	（
+C++	word	里	_里
+C#	word	里	_里
++	word	里	里
+“	word	AI	AI
+
+# Signs that belong to the number
+50%	word	的人	_的人
+30℃	word	左右	_左右
+90°	word	的角	_的角
+%	word	的	的
+今天	word	30℃	_30℃
+80	word	℃	℃
+80	key	%	%
+
+# Units
+30	word	kg	_kg
+约 30	word	cm	_cm
+1.5	word	mL	_mL
+120	word	km/h	_km/h
+30	word	g	_g
+30	word	℃	℃
+5	key	G	G
+8	word	G	G
+iPhone15	word	kg	kg
+30	word	abc	abc
+
+# Words that are one word with their letter
+一件	word	T恤	T恤
+一个	word	U盘	U盘
+用	word	AI绘画	_AI绘画
+唱	word	卡拉OK	卡拉OK
+买 T	word	恤	恤
+买 A	word	股	股
+我是 O	word	型	型
+我是 O	word	型血	型血
+拍了 X	word	光	光
+买 iPhoneT	word	恤	_恤
+小 A	word	说	_说
+
+# The name of this keyboard's author stays in one piece
+月影	key	A	A
+月影	key	a	a
+月影	word	Atlan	Atlan
+月影	word	atlan	atlan
+月影	word	AtlanYuey	AtlanYuey
+月影A	word	tlan	tlan
+我是月影	word	Atlan	Atlan
+	word	月影Atlan	月影Atlan
+月影Atlan	word	的	_的
+月影	word	App	_App
+月影	key	3	_3
+月影 	word	Atlan	Atlan
+
+# Dates that come in one piece
+今天是	word	2026年12月31日	_2026_年_12_月_31_日
+	word	15点30分	15_点_30_分
+	word	2026年12月31日 星期四	2026_年_12_月_31_日 星期四
+	word	2026-12-31	2026-12-31
+	word	90后	90后
+	word	5G手机	5G手机
+
+# Other languages: spaces, nothing else
+我用	raw	i	_i
+你好	raw	.	.
+你好..	raw	.	.
+你好 	raw	，	，
+
+# The ellipsis has six dots
+等等。。	word	。	<<……
+等等。	word	。	。
+等等……。。	word	。	<<
+等等..	key	.	<<……
+等等，..	key	.	<<……
+3..	key	.	.
+etc..	key	.	.
+等等	key	…	……
+	key	…	……
+等等…	key	…	…
+等等……	key	…	
+。。\n	word	。	。
+
+# The dash is two characters long
+他说	key	—	——
+他说—	key	—	—
+他说——	key	—	
+1949	key	—	—
+	key	—	——
+他说-	word	-	<——
+他说	word	-	-
+a-	word	-	-
+3-	word	-	-
+
+# No space in front of a sign that closes
+iPhone 	word	，	<，
+我有 3 	word	。	<。
+你好 	word	！	<！
+你好  	word	，	，
+ 	word	，	，
+他说 	word	（	（
+iPhone 	key	？	<？
+
+# A comma behind a number that is no thousands separator
+买了3	word	,然后	，然后
+现在12	word	:现在	：现在
+买了3	word	,000	,000
+买了3	word	.然后	.然后
+1	word	,苹果	,苹果
+12	word	:30	:30

@@ -106,7 +106,7 @@ jobs:
         run: |
           swiftc -swift-version 6 ios/CoreTests/main.swift ios/Shared/Predict/*.swift \
             ios/Shared/Sync/{LocalNetwork,Group,CloudWords,CloudSeal,SettingsLog}.swift -o "$RUNNER_TEMP/core-tests"
-          "$RUNNER_TEMP/core-tests" ios/Keyboard/Predict tools/cloud/cases.txt
+          "$RUNNER_TEMP/core-tests" ios/Keyboard/Predict tools/cloud/cases.txt shared/typeset/cases.txt
 
       - name: Generate Xcode project
         run: |

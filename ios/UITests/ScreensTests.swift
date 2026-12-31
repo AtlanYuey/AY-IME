@@ -1024,6 +1024,9 @@ final class ScreensTests: XCTestCase {
                 while played < times, tries < times * 2 {
                     tries += 1
                     let before = field.value as? String ?? ""
+                    // 自动排版: behind the 2 of the last round.
+                    let latin = before.last.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false
+                    let add = (latin && add.first?.isASCII == false ? " " : "") + add
                     var fingers = Fingers()
                     touches(&fingers)
                     let wrong = fingers.play(way)
@@ -1075,11 +1078,11 @@ final class ScreensTests: XCTestCase {
                 f.tap(CGPoint(x: middle("o").x, y: keys["o"]!.minY - 8), at: 0.12, for: 0.07)
                 f.tap(CGPoint(x: space.midX, y: space.midY), at: 0.6, for: 0.08)
             }
-            round("a number behind the word being typed", "你好2") { f in
+            round("a number behind the word being typed", "你好 2") { f in
                 nihao(&f)
                 f.tap(middle("w"), at: 0.8, for: 0.16, slip: CGVector(dx: 0, dy: -60))
             }
-            round("a number right behind a word", "你好2") { f in
+            round("a number right behind a word", "你好 2") { f in
                 nihao(&f)
                 f.tap(CGPoint(x: space.midX, y: space.midY), at: 0.45, for: 0.07)
                 f.tap(middle("w"), at: 0.56, for: 0.2, slip: CGVector(dx: 0, dy: -60))
@@ -1265,7 +1268,7 @@ final class ScreensTests: XCTestCase {
         print("VALUE: 度 ℃ 读 at \(row)")
         XCTAssertTrue(row[0] < row[1] && row[1] < row[2], "℃ comes second")
         press("℃", in: app)
-        expect(text, "气温30℃", "the sign")
+        expect(text, "气温 30℃", "the sign")
         press("，", in: app)
         letters("zhege", in: app)
         press("空格", in: app)
@@ -1279,7 +1282,7 @@ final class ScreensTests: XCTestCase {
         pause(0.8)
         save("signs-alcohol")
         press("°", in: app)
-        expect(text, "气温30℃，这个酒精是30°", "° for alcohol")
+        expect(text, "气温 30℃，这个酒精是 30°", "° for alcohol")
         press("，", in: app)
         letters("haha", in: app)
         pause(0.8)
@@ -1289,10 +1292,73 @@ final class ScreensTests: XCTestCase {
         pause(0.8)
         save("faces-after")
         press("😂", in: app)
-        expect(text, "气温30℃，这个酒精是30°，哈哈😂", "a face behind the word")
+        expect(text, "气温 30℃，这个酒精是 30°，哈哈😂", "a face behind the word")
         press("123", in: app)
         pause(0.5)
         save("signs-number-page")
+    }
+
+    /// 自动排版: the spaces come by themselves, go with the character behind them, and stay away where
+    /// the user deleted one.
+    func testTypesetting() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        func digit(_ key: String) { push(key, CGVector(dx: 0, dy: -60), in: app) }
+        letters("wo", in: app)
+        press("空格", in: app)
+        letters("you", in: app)
+        press("有", in: app)
+        digit("E")
+        expect(text, "我有 3", "a space in front of the number")
+        letters("liang", in: app)
+        press("辆", in: app)
+        letters("qiche", in: app)
+        press("空格", in: app)
+        expect(text, "我有 3 辆汽车", "and behind it")
+        save("typesetting")
+        for _ in 0..<3 { press("删除", in: app) }
+        expect(text, "我有 3", "the space goes with the last character behind it")
+        press("删除", in: app)
+        expect(text, "我有", "the one before as well")
+        digit("T")
+        expect(text, "我有 5", "typed again")
+
+        // The caret behind the space, one deletion: it is gone and stays away.
+        if element("关闭联想", in: app).exists { press("关闭联想", in: app) }
+        pause(0.5)
+        press("文字编辑", in: app)
+        pause(1)
+        press("光标左移", in: app, for: 0.05)
+        pause(1)
+        press("删除", in: app)
+        expect(text, "我有5", "the space is deleted")
+        press("返回键盘", in: app)
+        pause(1)
+        digit("E")
+        expect(text, "我有35", "and does not come back")
+        push("删除", CGVector(dx: 0, dy: -60), in: app)
+        expect(text, "5", "everything in front of the caret is deleted")
+        letters("yueying", in: app)
+        press("空格", in: app)
+        press("Shift", in: app)
+        letters("a", in: app)
+        expect(text, "月影A", "the name of this keyboard")
+        press("删除", in: app)
+        letters("ma", in: app)
+        press("空格", in: app)
+        press("Shift", in: app)
+        letters("a", in: app)
+        expect(text, "月影吗 A", "any other word")
+
+        // The other signs.
+        press("，", in: app)
+        press("123", in: app)
+        press("符号", in: app)
+        pause(0.8)
+        save("typesetting-signs")
+        press("…", in: app)
+        expect(text, "月影吗 A，……", "the ellipsis has six dots")
     }
 
     /// v and a calculation from the number page and by swipes, u and the parts of a character.
@@ -1315,17 +1381,17 @@ final class ScreensTests: XCTestCase {
         pause(0.8)
         save("mode-v-number")
         press("壹佰贰拾叁", in: app)
-        expect(text, "56088壹佰贰拾叁", "a number in words")
+        expect(text, "56088 壹佰贰拾叁", "a number in words")
         letters("umumu", in: app)
         pause(0.8)
         save("mode-u")
         press("空格", in: app)
-        expect(text, "56088壹佰贰拾叁林", "two trees")
+        expect(text, "56088 壹佰贰拾叁林", "two trees")
         letters("nijao", in: app)
         pause(0.8)
         save("typo")
         press("空格", in: app)
-        expect(text, "56088壹佰贰拾叁林你好", "a key beside the right one")
+        expect(text, "56088 壹佰贰拾叁林你好", "a key beside the right one")
         letters("i", in: app)
         pause(0.8)
         save("mode-i")
@@ -1334,7 +1400,7 @@ final class ScreensTests: XCTestCase {
         save("mode-i-date")
         press("空格", in: app)
         let today = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        expect(text, "56088壹佰贰拾叁林你好\(today.year!)年\(today.month!)月\(today.day!)日", "the date")
+        expect(text, "56088 壹佰贰拾叁林你好 \(today.year!) 年 \(today.month!) 月 \(today.day!) 日", "the date")
     }
 
     private func type(_ text: String, in app: XCUIApplication) {

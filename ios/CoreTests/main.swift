@@ -1,7 +1,8 @@
 // Tests of the parts that need no Apple framework. Runs on Linux too:
 //   swiftc -swift-version 6 ios/CoreTests/main.swift ios/Shared/Predict/*.swift ios/Shared/Sync/LocalNetwork.swift \
 //     ios/Shared/Sync/{Group,CloudWords,CloudSeal,SettingsLog}.swift \
-//     -o /tmp/core && /tmp/core <folder with next_words.tsv and letters.bin> tools/cloud/cases.txt
+//     -o /tmp/core && /tmp/core <folder with next_words.tsv and letters.bin> tools/cloud/cases.txt \
+//     shared/typeset/cases.txt
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -569,6 +570,67 @@ if CommandLine.arguments.count > 2 {
     }
     check("cloud: three devices agree, then stay quiet", agree)
     check("cloud: no use of a word is lost", counts)
+}
+
+// MARK: typesetting
+
+if CommandLine.arguments.count > 3 {
+    let marks = [Typeset.mark: "_", Typeset.back: "<"]
+    var count = 0
+    for row in try! String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8).split(separator: "\n") where !row.hasPrefix("#") {
+        let part = row.split(separator: "\t", omittingEmptySubsequences: false).map { $0.replacingOccurrences(of: "\\n", with: "\n") }
+        guard part.count == 4, let kind = ["key": Typeset.Kind.key, "word": .word, "raw": .raw][part[1]] else {
+            check("typesetting: a line of the examples", false, String(row))
+            continue
+        }
+        let written = Typeset.fit(part[2], after: part[0], kind).map { marks[$0] ?? String($0) }.joined()
+        count += 1
+        if written != part[3] { check("typesetting: \(row)", false, written) }
+    }
+    check("typesetting: \(count) examples", count > 90)
+}
+do {
+    /// Types and deletes like the keyboard does.
+    struct Page {
+        var text = "", spaces = AddedSpaces()
+        mutating func type(_ s: String, _ kind: Typeset.Kind = .word) {
+            let fitted = Typeset.fit(s, after: text, kind, gap: spaces.wanted(after: text))
+            let (backs, new) = Typeset.settle(fitted)
+            for _ in 0..<backs { text.removeLast(); _ = spaces.deleted() }
+            text += spaces.take(new)
+        }
+        mutating func delete() {
+            let also = spaces.deleted()
+            if !also, text.last == " " { spaces.decline(after: String(text.dropLast())) }
+            text.removeLast(also ? 2 : 1)
+        }
+    }
+    let marks = "等等。。\(Typeset.back)\(Typeset.back)……\(Typeset.mark)3"
+    check("typesetting: several at once", Typeset.plain(marks) == "等等…… 3", Typeset.plain(marks))
+    var page = Page()
+    page.type("我有"); page.type("3", .key); page.type("辆汽车")
+    check("typesetting: 我有 3 辆汽车", page.text == "我有 3 辆汽车", page.text)
+    for _ in 0..<3 { page.delete() }
+    check("typesetting: the space goes with the last character behind it", page.text == "我有 3", page.text)
+    page.delete()
+    check("typesetting: also the one before", page.text == "我有", page.text)
+    page.type("5", .key)
+    check("typesetting: it comes again", page.text == "我有 5", page.text)
+    // The caret behind the space, one deletion: gone, and it stays away.
+    page.text = "我有 "; page.spaces.forget()
+    page.delete()
+    page.type("5", .key)
+    check("typesetting: a space that was deleted does not come back", page.text == "我有5", page.text)
+    page.type("辆")
+    check("typesetting: elsewhere it does", page.text == "我有5 辆", page.text)
+    page.text = ""
+    page.type("我有"); page.type("5", .key)
+    check("typesetting: a new text begins anew", page.text == "我有 5", page.text)
+    for _ in 0..<3 { page.type("。") }
+    check("typesetting: 。。。 is ……", page.text == "我有 5……", page.text)
+    for _ in 0..<2 { page.delete() }
+    page.delete()
+    check("typesetting: counted right behind an ellipsis", page.text == "我有", page.text)
 }
 
 print(failures == 0 ? "OK" : "\(failures) FAILED")

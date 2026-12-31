@@ -212,6 +212,19 @@ bool Answers(HWND w) {
     return false;
 }
 
+// The program is busy: waits for it, says for how long, and keeps its stacks from the middle of that.
+void WaitFor(HWND w, const wchar_t* dump) {
+    DWORD_PTR result = 0;
+    const ULONGLONG began = GetTickCount64();
+    if (SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_NORMAL, 1000, &result)) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    PrintWindow(IsWindow(w) ? "busy" : "gone", w);
+    Dump(pid, dump);
+    Answers(w);
+    std::printf("  answered after %llu ms\n", GetTickCount64() - began);
+}
+
 bool Foreground(HWND w) {
     if (!Answers(w)) ExitProcess(3);
     ShowWindowAsync(w, SW_SHOWNORMAL);
@@ -816,8 +829,15 @@ struct Module { std::wstring path; const void* base; };
 
 std::vector<Module> TextServices(DWORD pid) {
     std::vector<Module> found;
-    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
-    if (snap == INVALID_HANDLE_VALUE) return found;
+    HANDLE snap = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 20 && snap == INVALID_HANDLE_VALUE; ++i) {   // fails while the program loads something
+        snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+        if (snap == INVALID_HANDLE_VALUE) Sleep(100);
+    }
+    if (snap == INVALID_HANDLE_VALUE) {
+        std::printf("no list of modules of %lu (%lu)\n", pid, GetLastError());
+        return found;
+    }
     MODULEENTRY32W m{sizeof(m)};
     for (BOOL more = Module32FirstW(snap, &m); more; more = Module32NextW(snap, &m))
         if (_wcsnicmp(m.szModule, L"AYIME.", 6) == 0) found.push_back({m.szExePath, m.modBaseAddr});
@@ -858,6 +878,8 @@ bool TestUpdate(HWND notepad, HWND stage) {
     const size_t name = first.rfind(L'\\'), folder = name == std::wstring::npos ? name : first.rfind(L'\\', name - 1);
     if (folder == std::wstring::npos) {
         std::printf("FAILED: no text service in Notepad\n");
+        PrintWindow(IsWindow(notepad) ? "Notepad" : "Notepad is gone", notepad);
+        PrintWindows();
         return false;
     }
     const std::wstring dir = first.substr(0, folder) + L"\\update-test", second = dir + first.substr(name);
@@ -1050,6 +1072,7 @@ int wmain(int argc, wchar_t** argv) {
     Type("yu");
     Shot(L"typing-behind-pasted-text");
     Tap(VK_SPACE);
+    WaitFor(notepad, L"busy-1");
     Chord(VK_CONTROL, 'A');
     Chord(VK_CONTROL, 'C');
     Sleep(500);
@@ -1062,6 +1085,7 @@ int wmain(int argc, wchar_t** argv) {
     TestTypeset(
         [&](const wchar_t* what, const wchar_t* value) {
             Sleep(300);
+            WaitFor(notepad, L"busy-2");
             Chord(VK_CONTROL, 'A');
             Chord(VK_CONTROL, 'C');
             Sleep(500);

@@ -1044,7 +1044,7 @@ void TextService::WatchPairs(uint32_t keysym, uint32_t mask) {
     if (pairs_.empty() || composing_) return;
     if (keysym == k::BackSpace && !(mask & (k::ControlMask | k::AltMask))) {
         // Backspace in an empty pair takes both halves: the application deletes the one in
-        // front, and Delete the one behind. Behind the pair it is an ordinary Backspace.
+        // front, we the one behind. Behind the pair it is an ordinary Backspace.
         bool empty = nextToPair_;
         ComPtr<ITfContext> ctx = empty && GetTickCount64() - pairTime_ < 300 ? nullptr : FocusContext();
         if (ctx) {
@@ -1058,14 +1058,47 @@ void TextService::WatchPairs(uint32_t keysym, uint32_t mask) {
             if (nextToPair_) ForgetPairs();   // a finger or another program moved the caret
             return;
         }
+        const wchar_t close = pairs_.back();
         pairs_.pop_back();
         UpdateHooks();
-        PressKey(VK_DELETE);
+        // A key of ours comes after those the user has typed already, and deletes something else then.
+        if (!DeleteBehind(close)) PressKey(VK_DELETE);
         return;
     }
     const bool moves = (keysym >= k::Home && keysym <= k::End) || keysym == k::Delete || keysym == k::Return ||
                        keysym == k::KP_Enter || keysym == k::Tab || keysym == k::Escape;
     if (moves || (mask & (k::ControlMask | k::AltMask | k::SuperMask))) ForgetPairs();
+}
+
+// Deletes this character right behind the caret. False: it is not there, or the program does not
+// let us write.
+bool TextService::DeleteBehind(wchar_t c) {
+    ComPtr<ITfContext> ctx = FocusContext();
+    if (!ctx) return false;
+    bool done = false;
+    RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READWRITE, [&](TfEditCookie ec) {
+        const Around around = ReadAround(ec, ctx.Get());
+        if (around.selected || around.after.empty() || around.after.front() != c) return;
+        if (around.editBox) {
+            DWORD start = 0, end = 0;
+            SendMessageW(GetFocus(), EM_GETSEL, WPARAM(&start), LPARAM(&end));
+            SendMessageW(GetFocus(), EM_SETSEL, end, LPARAM(end) + 1);
+            SendMessageW(GetFocus(), EM_REPLACESEL, TRUE, LPARAM(L""));
+            done = true;
+            return;
+        }
+        TF_SELECTION sel{};
+        ULONG fetched = 0;
+        LONG moved = 0;
+        if (around.byKeys || FAILED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) || !fetched || !sel.range)
+            return;
+        ComPtr<ITfRange> range;
+        range.Attach(sel.range);
+        range->Collapse(ec, TF_ANCHOR_END);
+        done = SUCCEEDED(range->ShiftEnd(ec, 1, &moved, nullptr)) && moved == 1 &&
+               SUCCEEDED(range->SetText(ec, 0, L"", 0)) && TextOf(ec, range.Get()).empty();
+    });
+    return done;
 }
 
 void TextService::ForgetPairs() {

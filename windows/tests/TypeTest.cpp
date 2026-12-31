@@ -17,8 +17,10 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "../common/Pipe.h"
@@ -100,6 +102,21 @@ void Key(WORD vk, bool down) {
     in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
     SendInput(1, &in, sizeof(in));
     Sleep(40);
+}
+
+// All at once, as if the program were too busy to take the first key before the last one is typed.
+void Burst(std::initializer_list<std::pair<WORD, bool>> keys) {
+    std::vector<INPUT> in;
+    for (const auto& [vk, down] : keys) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = vk;
+        i.ki.wScan = WORD(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+        i.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        in.push_back(i);
+    }
+    SendInput(UINT(in.size()), in.data(), sizeof(INPUT));
+    Sleep(200);
 }
 
 void Tap(WORD vk) {
@@ -994,8 +1011,8 @@ int wmain(int argc, wchar_t** argv) {
     Type("nihao");
     Tap(VK_SPACE);
     Chord(VK_SHIFT, VK_OEM_COMMA);
-    Tap(VK_BACK);
-    Chord(VK_SHIFT, VK_OEM_7);
+    Sleep(300);
+    Burst({{VK_BACK, true}, {VK_BACK, false}, {VK_SHIFT, true}, {VK_OEM_7, true}, {VK_OEM_7, false}, {VK_SHIFT, false}});
     Shot(L"after-pair");
 
     // One tap of Shift switches 中/英, also right after an application shortcut.

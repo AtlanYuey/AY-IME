@@ -132,6 +132,7 @@ private:
     Around ReadAround(TfEditCookie ec, ITfContext* ctx);
     void CommitSymbol(TfEditCookie ec, ITfContext* ctx, const std::wstring& commit, bool pair);
     void WatchPairs(uint32_t keysym, uint32_t mask);
+    bool DeleteBehind(wchar_t c);
     void ForgetPairs();
     void CheckCaret();
     void PressKey(WORD vk);

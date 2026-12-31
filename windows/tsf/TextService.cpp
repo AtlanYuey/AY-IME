@@ -605,9 +605,9 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
             }
         }
         if (moved_) about.top |= proto::kCaretMoved;
-        if (typesets_) about.top |= proto::kTypesets;
         moved_ = false;
     }
+    if (typesets_) about.top |= proto::kTypesets;
     p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0), &about, before);
     if (!up) latinAt_ = latin && p.ok && !p.response.composing() ? now : 0;
     if (p.ok) {

@@ -67,6 +67,8 @@ jobs:
           cmake --build build/x64 --config Release
           & build/x64/Release/AYIMEPairsTest.exe
           if ($LASTEXITCODE) { throw 'paired symbols' }
+          & build/x64/Release/AYIMETypesetTest.exe shared/typeset/cases.txt
+          if ($LASTEXITCODE) { throw 'typesetting' }
           & build/x64/Release/AYIMELatinTest.exe data/latin tools/latin/cases.txt
           if ($LASTEXITCODE) { throw 'Spanish' }
           & build/x64/Release/AYIMEGroupTest.exe tools/cloud/cases.txt

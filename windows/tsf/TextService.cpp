@@ -1,11 +1,14 @@
 #include "TextService.h"
 
+#include <InputScope.h>
+
 #include <algorithm>
 #include <functional>
 #include <new>
 #include <utility>
 
 #include "../common/Pairs.h"
+#include "../common/Typeset.h"
 #include "DisplayAttribute.h"
 #include "KeyMap.h"
 #include "LangBarButton.h"
@@ -19,6 +22,7 @@ constexpr wchar_t kRefreshClass[] = L"AYIME.TextService.Refresh";
 constexpr UINT kCheckCaret = WM_APP + 1;
 constexpr UINT kHandOver = WM_APP + 2;
 constexpr LONG kAround = 200;   // characters read before and after the caret
+constexpr GUID kPropInputScope = {0x1713dd5a, 0x68e7, 0x4a5b, {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
 
 class EditSession final : public ITfEditSession {
 public:
@@ -83,10 +87,11 @@ std::wstring TextOf(TfEditCookie ec, ITfRange* range) {
 }
 
 // Old edit boxes know nothing of TSF, but they are windows of this very thread: ask them.
-bool ReadEditBox(std::wstring& before, std::wstring& after) {
+bool ReadEditBox(std::wstring& before, std::wstring& after, bool& selected) {
     const HWND box = GetFocus();
     wchar_t name[64]{};
     if (!box || !GetClassNameW(box, name, 64) || (_wcsicmp(name, L"Edit") != 0 && !wcsstr(name, L".EDIT."))) return false;
+    if (GetWindowLongPtrW(box, GWL_STYLE) & ES_PASSWORD) return false;
     DWORD start = 0, end = 0;
     SendMessageW(box, EM_GETSEL, WPARAM(&start), LPARAM(&end));
     const LRESULT line = SendMessageW(box, EM_LINEFROMCHAR, end, 0);
@@ -97,7 +102,62 @@ bool ReadEditBox(std::wstring& before, std::wstring& after) {
     if (lineStart < 0 || size >= 1023 || end < DWORD(lineStart) || end - DWORD(lineStart) > size) return false;
     before.assign(text, start > DWORD(lineStart) ? start - DWORD(lineStart) : 0);
     after.assign(text + (end - DWORD(lineStart)), size - (end - DWORD(lineStart)));
+    selected = start != end;
     return true;
+}
+
+// Selects the characters in front of the caret in such a box, for the next text to replace.
+void SelectBackInEditBox(size_t count) {
+    DWORD start = 0, end = 0;
+    SendMessageW(GetFocus(), EM_GETSEL, WPARAM(&start), LPARAM(&end));
+    if (start >= count) SendMessageW(GetFocus(), EM_SETSEL, start - count, LPARAM(end));
+}
+
+// 自动排版 is for sentences: addresses, names of accounts, commands and what is looked for stay as
+// they are typed.
+bool TakesSentences(TfEditCookie ec, ITfContext* ctx) {
+    static const bool program = [] {
+        wchar_t path[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        const wchar_t* slash = wcsrchr(path, L'\\');
+        const wchar_t* name = slash ? slash + 1 : path;
+        for (const wchar_t* other : {L"WindowsTerminal.exe", L"OpenConsole.exe", L"conhost.exe", L"cmd.exe", L"powershell.exe",
+                                     L"pwsh.exe", L"putty.exe", L"mintty.exe", L"alacritty.exe", L"wezterm-gui.exe",
+                                     L"SearchHost.exe", L"SearchApp.exe", L"SearchUI.exe", L"Everything.exe"})
+            if (_wcsicmp(name, other) == 0) return false;
+        return true;
+    }();
+    if (!program) return false;
+    ComPtr<ITfReadOnlyProperty> prop;
+    TF_SELECTION sel{};
+    ULONG fetched = 0;
+    if (FAILED(ctx->GetAppProperty(kPropInputScope, &prop)) || !prop ||
+        FAILED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) || !fetched || !sel.range)
+        return true;
+    ComPtr<ITfRange> range;
+    range.Attach(sel.range);
+    VARIANT v;
+    VariantInit(&v);
+    if (FAILED(prop->GetValue(ec, range.Get(), &v))) return true;
+    bool sentences = true;
+    ComPtr<ITfInputScope> scope;
+    if (v.vt == VT_UNKNOWN && v.punkVal && SUCCEEDED(v.punkVal->QueryInterface(__uuidof(ITfInputScope), &scope)) && scope) {
+        InputScope* list = nullptr;
+        UINT count = 0;
+        if (SUCCEEDED(scope->GetInputScopes(&list, &count)) && list) {
+            for (UINT i = 0; i < count; ++i) {
+                switch (int(list[i])) {
+                    case IS_URL: case IS_FILE_FULLFILEPATH: case IS_FILE_FILENAME: case IS_EMAIL_USERNAME:
+                    case IS_EMAIL_SMTPEMAILADDRESS: case IS_LOGINNAME: case IS_PASSWORD: case IS_SEARCH:
+                    case IS_SEARCH_INCREMENTAL: case IS_EMAILNAME_OR_ADDRESS:
+                        sentences = false;
+                }
+            }
+            CoTaskMemFree(list);
+        }
+    }
+    VariantClear(&v);
+    return sentences;
 }
 
 void MoveCaret(TfEditCookie ec, ITfContext* ctx, int by) {
@@ -343,6 +403,8 @@ void TextService::FocusIn() {
     if (secureMode_ || !threadMgr_) return;
     ForgetPairs();
     focused_ = true;
+    scopeRead_ = typesets_ = false;
+    latinAt_ = 0;
     pending_ = PendingKey();
     modTapDirty_ = false;
     proto::Response r;
@@ -373,6 +435,8 @@ void TextService::FocusIn() {
 void TextService::FocusOut() {
     ForgetPairs();
     focused_ = false;
+    blind_ = false;
+    UpdateHooks();
     pending_ = PendingKey();
     modTapDirty_ = false;
     if (!pipe_.Connected()) return;
@@ -477,7 +541,11 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     // Shortcuts (Ctrl+C, Ctrl+., Alt+Tab, Win+V) go straight to the app unless we're composing.
     // Rime's own ones (Ctrl+`, Ctrl+Shift+4...) are used by editors and Excel, so they only
     // work while composing; 繁体 also has a switch in the tray menu and the settings.
-    if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask | k::SuperMask))) return false;
+    if (!up && !composing_ && !key.modifier && (key.mask & (k::ControlMask | k::AltMask | k::SuperMask))) {
+        moved_ = true;   // pasted, undone, …
+        latinAt_ = 0;
+        return false;
+    }
 
     // If the pipe disconnected (e.g. server restarted), re-register our refresh window first.
     if (focused_ && (!pipe_.Connected() || pipe_.Generation() != focusedGeneration_)) FocusIn();
@@ -504,19 +572,44 @@ bool TextService::TestKey(WPARAM vk, LPARAM lp, bool up) {
     p.up = up;
     p.vk = vk;
     p.at = now;
-    // A word begins: the text in front of it says which one is likely.
+    // The text in front of the caret says which word is likely, and whether a space belongs there.
     std::wstring before;
-    RECT told{};
-    if (!up && !composing_ && !ascii_ && key.keysym >= 'a' && key.keysym <= 'z') {
-        if (ComPtr<ITfContext> ctx = FocusContext()) {
+    RECT about{};
+    const bool digit = (key.keysym >= '0' && key.keysym <= '9') || (key.keysym >= k::KP_0 && key.keysym <= k::KP_0 + 9);
+    const bool lower = key.keysym >= 'a' && key.keysym <= 'z';   // pinyin, unless English is on
+    const bool latin = digit || (key.keysym >= 'A' && key.keysym <= 'Z') || (lower && ascii_);
+    if (!up && !composing_) {
+        const bool deletes = key.keysym == k::BackSpace || key.keysym == k::Delete;
+        const bool writes = digit || deletes || (key.keysym >= 0x20 && key.keysym < 0x7f);
+        // Nothing to learn behind each letter of an English word.
+        ComPtr<ITfContext> ctx = writes && !(latin && latinAt_ && now - latinAt_ < 1000) ? FocusContext() : nullptr;
+        if (ctx) {
+            bool known = false;
             RunEditSession(ctx.Get(), clientId_, TF_ES_SYNC | TF_ES_READ, [&](TfEditCookie ec) {
+                if (!scopeRead_) typesets_ = TakesSentences(ec, ctx.Get());
+                scopeRead_ = true;
                 Around around = ReadAround(ec, ctx.Get());
-                told.left = around.known ? 1 : 0;
+                known = around.known;
+                if (around.selected && deletes) {   // the selection goes, nothing in front of it
+                    moved_ = true;
+                    return;
+                }
+                about.left = known ? 1 : 0;
+                if (known && (!around.byKeys || around.editBox) && !around.selected) about.top |= proto::kTakesBack;
+                if (!around.after.empty() && around.after.front() == L' ') about.top |= proto::kSpaceBehind;
                 before = std::move(around.before);
             });
+            if (blind_ == known) {
+                blind_ = !known;
+                UpdateHooks();
+            }
         }
+        if (moved_) about.top |= proto::kCaretMoved;
+        if (typesets_) about.top |= proto::kTypesets;
+        moved_ = false;
     }
-    p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0), &told, before);
+    p.ok = pipe_.Call(proto::Command::ProcessKey, p.response, key.keysym, key.mask | (up ? k::ReleaseMask : 0), &about, before);
+    if (!up) latinAt_ = latin && p.ok && !p.response.composing() ? now : 0;
     if (p.ok) {
         if (focused_ && pipe_.Generation() != focusedGeneration_) {
             proto::Response syncResp;
@@ -610,8 +703,26 @@ void TextService::ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::R
         compositionContext_.Reset();
         UnadviseLayout();
     }
-    const std::wstring commit = std::move(kept_) + r.commit;
+    size_t back = kept_.empty() ? typeset::Backs(r.commit) : 0;
+    const std::wstring commit = std::move(kept_) + typeset::Plain(r.commit);
     kept_.clear();
+    if (back) {   // only what the server has seen there
+        const Around around = ReadAround(ec, ctx);
+        const std::wstring& before = around.before;
+        const std::wstring_view end = std::wstring_view(before).substr(before.size() - std::min(back, before.size()));
+        const bool right = commit.empty() ? !end.empty() && end.front() == L' ' : end.find_first_not_of(L" 。.-") == std::wstring_view::npos;
+        if (composition_ || (around.byKeys && !around.editBox) || around.selected || end.size() < back || !right) back = 0;
+        if (back && around.editBox) {
+            SelectBackInEditBox(back);
+            if (commit.empty()) SendMessageW(GetFocus(), EM_REPLACESEL, TRUE, LPARAM(L""));
+            else CommitText(ec, ctx, commit);
+            return;
+        }
+        if (back || commit.empty()) {
+            CommitText(ec, ctx, commit, commit.empty() && !back && !end.empty() ? 1 : back);
+            return;
+        }
+    }
     if ((r.flags & proto::kSymbol) && pairs::EndsWithSymbol(commit))
         CommitSymbol(ec, ctx, commit, (r.flags & proto::kPairSymbol) != 0);
     else if ((r.flags & proto::kSymbol) && r.spanish() && commit.size() == 1) {   // ¿ or ?
@@ -624,16 +735,18 @@ void TextService::ApplyResponse(TfEditCookie ec, ITfContext* ctx, const proto::R
     if (r.composing()) ReportCaret(ec, ctx);
 }
 
-void TextService::CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstring& text) {
+void TextService::CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstring& text, size_t back) {
     // Commit through a composition: some applications only accept IME text that way.
     if (!composition_) {
         ComPtr<ITfInsertAtSelection> insert;
         ComPtr<ITfContextComposition> compose;
         ComPtr<ITfRange> at;
         ComPtr<ITfComposition> temp;
+        LONG moved = 0;
         if (SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&insert))) &&
             SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&compose))) &&
             SUCCEEDED(insert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, nullptr, 0, &at)) && at &&
+            (!back || SUCCEEDED(at->ShiftStart(ec, -LONG(back), &moved, nullptr))) &&
             SUCCEEDED(compose->StartComposition(ec, at.Get(), static_cast<ITfCompositionSink*>(this), &temp)) && temp) {
             ComPtr<ITfRange> range;
             if (SUCCEEDED(temp->GetRange(&range))) {
@@ -645,6 +758,11 @@ void TextService::CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstrin
             return;
         }
         ComPtr<ITfRange> range;
+        if (back && at && SUCCEEDED(at->SetText(ec, 0, text.c_str(), LONG(text.size())))) {
+            at->Collapse(ec, TF_ANCHOR_END);
+            SetSelection(ec, ctx, at.Get());
+            return;
+        }
         if (insert && SUCCEEDED(insert->InsertTextAtSelection(ec, 0, text.c_str(), LONG(text.size()), &range)) && range) {
             range->Collapse(ec, TF_ANCHOR_END);
             SetSelection(ec, ctx, range.Get());
@@ -856,6 +974,8 @@ TextService::Around TextService::ReadAround(TfEditCookie ec, ITfContext* ctx) {
         ULONG fetched = 0;
         if (SUCCEEDED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) && fetched && sel.range)
             here.Attach(sel.range);
+        BOOL empty = TRUE;
+        around.selected = here && SUCCEEDED(here->IsEmpty(ec, &empty)) && !empty;
     }
     ComPtr<ITfRange> range;
     LONG moved = 0;
@@ -870,7 +990,8 @@ TextService::Around TextService::ReadAround(TfEditCookie ec, ITfContext* ctx) {
         around.after = TextOf(ec, range.Get());
     }
     around.known = !around.byKeys || !around.before.empty() || !around.after.empty();
-    if (!around.known && !composition_) around.known = ReadEditBox(around.before, around.after);
+    if (!around.known && !composition_)
+        around.known = around.editBox = ReadEditBox(around.before, around.after, around.selected);
     return around;
 }
 
@@ -991,7 +1112,7 @@ thread_local TextService* t_watching = nullptr;
 }
 
 void TextService::UpdateHooks() {
-    const bool mouse = watching_ || !pairs_.empty();   // a click also takes the caret out of a pair
+    const bool mouse = watching_ || !pairs_.empty() || blind_;   // a click also takes the caret out of a pair
     if (mouse) t_watching = this;
     else if (t_watching == this) t_watching = nullptr;
     auto set = [](HHOOK& hook, bool on, int kind, HOOKPROC proc) {
@@ -1010,6 +1131,8 @@ LRESULT CALLBACK TextService::MouseHook(int code, WPARAM wp, LPARAM lp) {
         TextService* self = t_watching;
         self->CancelComposition();
         self->ForgetPairs();
+        self->moved_ = true;
+        self->latinAt_ = 0;
     }
     return CallNextHookEx(nullptr, code, wp, lp);
 }

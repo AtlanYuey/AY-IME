@@ -52,7 +52,7 @@ inline bool Ends(std::wstring_view s, std::wstring_view with) {
 inline bool OneOf(wchar_t c, std::wstring_view set) { return set.find(c) != std::wstring_view::npos; }
 inline std::wstring_view Cut(std::wstring_view s, size_t n) { return s.substr(0, s.size() - std::min(n, s.size())); }
 
-inline constexpr std::wstring_view kClosing = L"，。！？；：、）》」』】”’";
+inline constexpr std::wstring_view kClosing = L"，。！？；：、";
 
 // The ellipsis has six dots and the dash is two characters long. False: nothing special.
 inline bool Sign(wchar_t c, std::wstring_view line, std::wstring& out) {
@@ -202,23 +202,63 @@ inline size_t Backs(std::wstring_view text) {
     return n;
 }
 
+// Writes `text` behind `front`.
+inline void Write(std::wstring& front, std::wstring_view text) {
+    front.resize(front.size() - std::min(front.size(), Backs(text)));
+    front += Plain(std::wstring(text));
+}
+
 // Places where the user deleted the space: none is added there again.
-class Unwanted {
+class Places {
 public:
-    void Add(std::wstring_view line) {
-        const std::wstring place = Place(line);
+    // `front`: the text in front of the place; its last line counts.
+    void Add(std::wstring_view front) {
+        const std::wstring place = Place(front);
         if (std::find(places_.begin(), places_.end(), place) != places_.end()) return;
         places_.push_back(place);
         if (places_.size() > 16) places_.erase(places_.begin());
     }
-    bool Has(std::wstring_view line) {
-        if (line.empty()) places_.clear();   // a new text
-        return std::find(places_.begin(), places_.end(), Place(line)) != places_.end();
+    bool Has(std::wstring_view front) {
+        const std::wstring place = Place(front);
+        if (place.empty()) places_.clear();   // a new text
+        return std::find(places_.begin(), places_.end(), place) != places_.end();
     }
 
 private:
-    static std::wstring Place(std::wstring_view line) { return std::wstring(line.size() > 12 ? line.substr(line.size() - 12) : line); }
+    static std::wstring Place(std::wstring_view front) {
+        const std::wstring_view line = detail::LastLine(front);
+        return std::wstring(line.size() > 12 ? line.substr(line.size() - 12) : line);
+    }
     std::vector<std::wstring> places_;
+};
+
+// Follows what is typed into one text field: what to write for each word or key, by what is in
+// front of the caret, and what Backspace takes.
+class Typist {
+public:
+    // Behind `front`. `kind` as in Fit.
+    std::wstring Write(std::wstring_view text, const std::wstring& front, Kind kind, bool canTakeBack) {
+        std::wstring out = Fit(text, front, kind, !unwanted_.Has(front), canTakeBack);
+        if (out.size() > 1 && out[0] == kSpace) added_.Add(front + L" ");
+        return out;
+    }
+    // How many characters Backspace deletes: an added space goes with the only character behind it.
+    // The space itself, once deleted, does not come back.
+    size_t Backspace(const std::wstring& front) {
+        if (front.empty()) return 1;
+        if (front.back() == L' ') {
+            unwanted_.Add(std::wstring_view(front).substr(0, front.size() - 1));
+            return 1;
+        }
+        const size_t last = front.size() > 1 && detail::IsLow(front.back()) && detail::IsHigh(front[front.size() - 2]) ? 2 : 1;
+        if (front.size() <= last + 1 || front[front.size() - last - 1] != L' ') return last;
+        return added_.Has(std::wstring_view(front).substr(0, front.size() - last)) ? last + 1 : last;
+    }
+    // Delete with a space behind the caret.
+    void DeleteSpace(const std::wstring& front) { unwanted_.Add(front); }
+
+private:
+    Places added_, unwanted_;
 };
 
 }  // namespace ayime::typeset

@@ -125,6 +125,7 @@ if(AYIME_BUILD_SERVER)
   # How long the small model takes on this computer (CI).
   add_executable(AYIMESenseTest tests/SenseTest.cpp)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
+  add_executable(AYIMETypesetTest tests/TypesetTest.cpp)
   add_executable(AYIMELatinTest tests/LatinTest.cpp server/Latin.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)
   add_executable(AYIMESnapshotsTest tests/SnapshotsTest.cpp server/Snapshots.cpp)

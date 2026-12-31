@@ -493,6 +493,59 @@ bool TestTranslation(HWND edge, Expect expect, Clear clear) {
     return true;
 }
 
+// 自动排版: spaces between Chinese and numbers or English, whole signs. `edits`: the program lets us
+// change what is in front of the caret, which browsers do not.
+template <typename Expect, typename Clear>
+void TestTypeset(Expect expect, Clear clear, bool edits) {
+    clear();
+    Type("woyou");
+    Tap(VK_SPACE);
+    Type("3");
+    expect(L"a space in front of a number", L"我有 3");
+    Type("0");
+    Type("tian");
+    Tap(VK_SPACE);
+    expect(L"and behind it", L"我有 30 天");
+    Shot(L"typeset");
+    if (edits) {
+        Tap(VK_BACK);
+        expect(L"the space goes with the last character behind it", L"我有 30");
+        Tap(VK_BACK);
+        Tap(VK_BACK);
+        expect(L"the one before as well", L"我有");
+    } else {
+        clear();
+        Type("woyou");
+        Tap(VK_SPACE);
+    }
+    Type("5");
+    expect(L"typed again", L"我有 5");
+    Tap(VK_LEFT);
+    Tap(VK_BACK);
+    Type("3");
+    expect(L"a space that was deleted does not come back", L"我有35");
+    clear();
+    Type("yueying");
+    Tap(VK_SPACE);
+    Chord(VK_SHIFT, 'A');
+    expect(L"the name of this input method", L"月影A");
+    Type("nihao");
+    Tap(VK_SPACE);
+    Chord(VK_SHIFT, 'B');
+    expect(L"any other word", L"月影A 你好 B");
+    clear();
+    Type("nihao");
+    Tap(VK_SPACE);
+    for (int i = 0; i < 3; ++i) Tap(VK_OEM_PERIOD);
+    expect(L"three full stops", edits ? L"你好……" : L"你好。。。");
+    clear();
+    Type("nihao");
+    Tap(VK_SPACE);
+    Type("3.14,ranhou");
+    Tap(VK_SPACE);
+    expect(L"the point of a number and a comma behind it", L"你好 3.14，然后");
+}
+
 // Chromium turns a composition into text itself when it sees a click or loses the focus.
 bool TestEdge(HWND stage) {
     wchar_t full[MAX_PATH]{};
@@ -617,6 +670,7 @@ bool TestEdge(HWND stage) {
     Chord(VK_SHIFT, VK_OEM_7);
     expect(L"and gets closed", L"“你好”");
 
+    TestTypeset(expect, clear, false);
     if (!TestTranslation(edge, expect, clear)) ok = false;
 
     // A setting that needs new dictionaries: typing goes on meanwhile, then it works by itself.
@@ -978,7 +1032,7 @@ int wmain(int argc, wchar_t** argv) {
     expect(L"2026 ");
     expect(L"shurufa");   // Enter commits the raw input
     expect(L"shurufa“你好”abc");
-    expect(L"abc今天天气很");   // English after the first Shift, Chinese again after the second
+    expect(L"abc 今天天气很");   // English after the first Shift, Chinese again after the second
     if (text.find(L"ce") != std::wstring::npos) {
         std::printf("FAILED: half-typed pinyin stayed after clicking elsewhere or switching windows\n");
         ok = false;
@@ -1005,6 +1059,26 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("FAILED: the text in the document was not understood\n");
         ok = false;
     }
+    TestTypeset(
+        [&](const wchar_t* what, const wchar_t* value) {
+            Sleep(300);
+            Chord(VK_CONTROL, 'A');
+            Chord(VK_CONTROL, 'C');
+            Sleep(500);
+            const std::wstring now = ClipboardText();
+            Tap(VK_RIGHT);   // the caret behind the text again
+            std::printf("Notepad, %s: [%s]\n", Utf8(what).c_str(), Utf8(now).c_str());
+            if (now == value) return;
+            std::printf("FAILED: expected [%s]\n", Utf8(value).c_str());
+            ok = false;
+            Shot(L"failed");
+        },
+        [] {
+            Chord(VK_CONTROL, 'A');
+            Tap(VK_DELETE);
+            Sleep(200);
+        },
+        true);
     if (ok) std::printf("OK: typed in Notepad\n");
     if (argc > 2) {
         const bool update = TestUpdate(notepad, stage);

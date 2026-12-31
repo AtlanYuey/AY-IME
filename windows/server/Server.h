@@ -15,6 +15,7 @@
 #include <string>
 #include <thread>
 
+#include "../common/Typeset.h"
 #include "Ai.h"
 #include "CandidateWindow.h"
 #include "Firewall.h"
@@ -63,6 +64,9 @@ private:
         bool composing = false;
         bool awaitingCaret = false;  // composition just started; publish once the caret arrives
         std::wstring front;          // in front of the caret, as far as known
+        bool typesets = false;       // 自动排版: the text service and the field take part …
+        bool takesBack = false;      // … and it can delete in front of the caret
+        typeset::Typist typist;
 
         LatinInput latin;            // Spanish: the word that is being typed
         uint32_t toggling = 0;       // … Shift went down and nothing else since

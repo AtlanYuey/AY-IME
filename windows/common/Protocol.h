@@ -39,6 +39,14 @@ enum class Command : uint32_t {
     ShowMenu,           // rect.left/top = screen position       -> kEaten when the server shows its menu
 };
 
+// ProcessKey, key down: rect[0] = 1 when the text in front of the caret comes with it, rect[1]:
+enum KeyContext : int32_t {
+    kCaretMoved = 1,      // by a click or a shortcut since the last key
+    kTypesets = 2,        // the text service knows the marks of common/Typeset.h, and the field takes sentences
+    kTakesBack = 4,       // it can delete what is in front of the caret
+    kSpaceBehind = 8,     // a space is right behind the caret
+};
+
 #pragma pack(push, 4)
 struct Request {
     uint32_t size = sizeof(Request);

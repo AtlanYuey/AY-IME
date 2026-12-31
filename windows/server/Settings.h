@@ -26,6 +26,7 @@ struct Settings {
     bool fuzzy_an_ang = false, fuzzy_en_eng = false, fuzzy_in_ing = false;
     bool spaceSelectsFirst = true;
     bool directCapitals = true;   // Shift + letter types the capital; off: it looks for English words
+    bool typeset = true;                 // 自动排版: 我有 3 辆汽车 (common/Typeset.h)
     bool faces = true;                   // 哈哈 also offers 😂 and (≧▽≦)
     bool fixTypos = true;                // nijao also offers 你好
     bool sense = true;                   // a small language model reads the text in front (Sense.h)

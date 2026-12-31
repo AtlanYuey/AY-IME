@@ -68,7 +68,7 @@ enum Typeset {
         default: return nil
         }
     }
-    private static let closing: Set<Character> = ["，", "。", "！", "？", "；", "：", "、", "）", "》", "」", "』", "】", "”", "’"]
+    private static let closing: Set<Character> = ["，", "。", "！", "？", "；", "：", "、"]
 
     /// 买了3,然后: behind a number the engine keeps , and : narrow for 1,000 and 12:30. Chinese follows,
     /// so it was a comma of the sentence.

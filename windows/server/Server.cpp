@@ -605,12 +605,21 @@ CandidateState Server::LatinState(const Client& c) const {
     return st;
 }
 
+// The character that the application types for a key, 0 for none.
+static wchar_t Typed(uint32_t keysym) {
+    if ((keysym >= 0x20 && keysym < 0x7F) || (keysym >= 0xA0 && keysym <= 0xFF)) return wchar_t(keysym);
+    if (keysym >= 0xFFAA && keysym <= 0xFFB9) return wchar_t(keysym - 0xFFAA + L'*');   // number pad: * + , - . / 0 … 9
+    if (keysym > 0x01000000 && keysym < 0x01010000) return wchar_t(keysym & 0xFFFF);
+    return 0;
+}
+
 // What a key that the application got did to the text in front of the caret. Used until the program says
 // what is there, which browsers and old programs do not.
 static void TypeInFront(std::wstring& front, uint32_t keysym) {
     namespace key = proto::key;
-    if (keysym >= 0x20 && keysym < 0x7F) {
-        front.push_back(wchar_t(keysym));
+    if (const wchar_t c = Typed(keysym)) {
+        front.push_back(c);
+        if (front.size() > 400) front.erase(0, 200);
     } else if (keysym == key::Return || keysym == key::KP_Enter) {
         front.push_back(L'\n');
     } else if (keysym == key::BackSpace) {
@@ -623,7 +632,7 @@ static void TypeInFront(std::wstring& front, uint32_t keysym) {
 
 void Server::WroteInFront(Client& c, const std::wstring& text) {
     if (text.empty()) return;
-    c.front += text;
+    typeset::Write(c.front, text);
     if (c.front.size() > 200) c.front.erase(0, c.front.size() - 200);
     sense_.ReadSoon(WideToUtf8(c.front));
 }
@@ -676,6 +685,8 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             if (spanish_) {
                 lastKeyAt_ = GetTickCount64();
                 active_ = c.id;
+                c.front.clear();   // not followed here
+                c.typesets = false;
                 const bool wasShown = c.composing || !c.draft.empty();
                 if (LeavesSpanish(c, req.arg0, req.arg1)) {
                     r.commit = c.latin.Finish();
@@ -708,6 +719,16 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             if (cloud_) cloud_->KeyPressed();
             const uint32_t mods = req.arg1 & ~proto::key::LockMask;
             const bool isRelease = (req.arg1 & proto::key::ReleaseMask) != 0;
+            const bool isPlain = !(mods & (proto::key::ControlMask | proto::key::AltMask | proto::key::SuperMask));
+            if (!isRelease) {
+                if (req.rect[0]) c.front = front;
+                else if (req.rect[1] & proto::kCaretMoved) c.front.clear();
+                c.typesets = settings_.typeset && (req.rect[1] & proto::kTypesets);
+                c.takesBack = c.typesets && (req.rect[1] & proto::kTakesBack);
+            }
+            const bool typesets = c.typesets && !translate_ && c.draft.empty();
+            const typeset::Kind wordKind = c.lastAscii ? typeset::Kind::Raw : typeset::Kind::Word;
+            std::wstring behind;   // the character that typeAfterWord adds
             bool handledLocally = false;
             // The word that is highlighted, then the character itself.
             auto typeAfterWord = [&] {
@@ -721,7 +742,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                     rime_.Clear(c.session);
                     r = rime_.Snapshot(c.session);
                 }
-                committed.push_back(static_cast<wchar_t>(req.arg0));
+                behind.assign(1, static_cast<wchar_t>(req.arg0));
                 r.commit = std::move(committed);
                 r.flags |= proto::kEaten;
                 handledLocally = true;
@@ -766,13 +787,43 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
 
             if (!handledLocally) {
                 if (!c.composing && !isRelease && !c.lastAscii && req.arg0 >= 'a' && req.arg0 <= 'z') {
-                    if (req.rect[0]) c.front = front;
                     rime_.Follow(c.session, c.front + c.draft);
                 }
                 r = rime_.ProcessKey(c.session, req.arg0, mods);
             }
-            if (!r.eaten() && !isRelease && !(mods & (proto::key::ControlMask | proto::key::AltMask | proto::key::SuperMask)))
-                TypeInFront(c.front, req.arg0);
+            if (typesets) {
+                if (!r.commit.empty()) r.commit = c.typist.Write(r.commit, c.front, wordKind, c.takesBack);
+                if (!behind.empty()) {
+                    std::wstring line = c.front;
+                    typeset::Write(line, r.commit);
+                    behind = c.typist.Write(behind, line, typeset::Kind::Key, false);
+                }
+            }
+            r.commit += behind;
+            bool passes = false;   // the application gets the key
+            if (!r.eaten() && !isRelease && isPlain) {
+                // Numbers, capitals and English are typed by the application, unless a space comes with them.
+                std::wstring text, line = c.front;
+                typeset::Write(line, r.commit);
+                const wchar_t typed = Typed(req.arg0);
+                if (typesets && !r.composing()) {
+                    if (req.arg0 == proto::key::BackSpace) {
+                        const size_t count = c.typist.Backspace(line);
+                        if (count > 1 && c.takesBack) text.assign(count, typeset::kBack);
+                    } else if (req.arg0 == proto::key::Delete && (req.rect[1] & proto::kSpaceBehind)) {
+                        c.typist.DeleteSpace(line);
+                    } else if (typed) {
+                        text = c.typist.Write(std::wstring_view(&typed, 1), line, c.lastAscii ? typeset::Kind::Raw : typeset::Kind::Key,
+                                              c.takesBack && r.commit.empty());
+                        if (text.size() == 1 && text[0] == typed) text.clear();
+                    }
+                }
+                passes = text.empty();
+                if (!passes) {
+                    r.commit += text;
+                    r.flags |= proto::kEaten;
+                }
+            }
             active_ = c.id;
             const bool ascii = r.asciiMode();
             if (ascii != c.lastAscii) {
@@ -787,6 +838,7 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
             c.composing = r.composing();
             TypeIntoDraft(c, r, req.arg0, mods);
             WroteInFront(c, r.commit);
+            if (passes) TypeInFront(c.front, req.arg0);
             Decorate(c, r, r.eaten());   // no text can come with a key the application gets
             MarkSymbol(r);
             if (!ascii && !r.commit.empty()) {
@@ -812,6 +864,8 @@ proto::Response Server::Handle(const proto::Request& req, std::shared_ptr<Client
                 r.commit.clear();
                 DraftChanged(c);
             }
+            if (c.typesets && !r.commit.empty() && c.draft.empty())
+                r.commit = c.typist.Write(r.commit, c.front, typeset::Kind::Word, false);
             WroteInFront(c, r.commit);
             if (!r.commit.empty()) {
                 exported_ = false;

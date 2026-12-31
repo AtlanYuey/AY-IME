@@ -63,10 +63,33 @@ int main(int argc, char** argv) {
     check("without taking back", typeset::Fit(L"。", L"等等。。", typeset::Kind::Word, true, false) == L"。" &&
                                      typeset::Fit(L"，", L"iPhone ", typeset::Kind::Word, true, false) == L"，");
     check("a deleted space", typeset::Fit(L"3", L"我有", typeset::Kind::Key, false) == L"3");
-    typeset::Unwanted unwanted;
-    unwanted.Add(L"我有");
-    check("stays away", unwanted.Has(L"我有") && !unwanted.Has(L"他有"));
-    check("until a new text", !unwanted.Has(L"") && !unwanted.Has(L"我有"));
+    // Types and deletes like the server does.
+    typeset::Typist typist;
+    std::wstring page;
+    auto type = [&](const wchar_t* text, typeset::Kind kind = typeset::Kind::Word) {
+        typeset::Write(page, typist.Write(text, page, kind, true));
+    };
+    auto erase = [&] { page.resize(page.size() - typist.Backspace(page)); };
+    type(L"我有"), type(L"3", typeset::Kind::Key), type(L"辆"), type(L"😀");
+    check("我有 3 辆😀", page == L"我有 3 辆😀");
+    erase(), erase();
+    check("the space goes with the last character behind it", page == L"我有 3");
+    erase(), type(L"5", typeset::Kind::Key);
+    check("and comes again", page == L"我有 5");
+    page = L"我有 ";
+    erase(), type(L"5", typeset::Kind::Key);
+    check("a space that was deleted stays away", page == L"我有5");
+    type(L"辆");
+    check("elsewhere it does not", page == L"我有5 辆");
+    page = L"他说\n我有", type(L"5", typeset::Kind::Key);
+    check("also on another line", page == L"他说\n我有5");
+    page = L"", type(L"我有"), type(L"5", typeset::Kind::Key);
+    check("until a new text", page == L"我有 5");
+    page = L"我有 5";
+    typist.DeleteSpace(L"我有"), page = L"我有", type(L"5", typeset::Kind::Key);
+    check("deleted with Delete", page == L"我有5");
+    page = L"a 5", erase();
+    check("a space of the user stays", page == L"a ");
     check("plain", typeset::Plain(std::wstring{typeset::kBack, typeset::kSpace, L'3'}) == L" 3" &&
                        typeset::Backs(std::wstring{typeset::kBack, typeset::kBack, L'3'}) == 2);
     std::printf("%s: %d examples\n", failed ? "FAILED" : "OK", count);

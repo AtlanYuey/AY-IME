@@ -119,6 +119,7 @@ Settings Settings::FromJson(const json::Value& root) {
         }
         if (auto v = in->get("spaceSelectsFirst")) s.spaceSelectsFirst = v->asBool(s.spaceSelectsFirst);
         if (auto v = in->get("directCapitals")) s.directCapitals = v->asBool(s.directCapitals);
+        if (auto v = in->get("typeset")) s.typeset = v->asBool(s.typeset);
         if (auto v = in->get("faces")) s.faces = v->asBool(s.faces);
         if (auto v = in->get("fixTypos")) s.fixTypos = v->asBool(s.fixTypos);
         if (auto v = in->get("sense")) s.sense = v->asBool(s.sense);
@@ -206,6 +207,7 @@ void Settings::Put(json::Value& root) const {
     boo(f, "an_ang", s.fuzzy_an_ang); boo(f, "en_eng", s.fuzzy_en_eng); boo(f, "in_ing", s.fuzzy_in_ing);
     boo(in, "spaceSelectsFirst", s.spaceSelectsFirst);
     boo(in, "directCapitals", s.directCapitals);
+    boo(in, "typeset", s.typeset);
     boo(in, "faces", s.faces);
     boo(in, "fixTypos", s.fixTypos);
     boo(in, "sense", s.sense);

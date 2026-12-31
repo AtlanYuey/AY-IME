@@ -291,8 +291,12 @@
       </div>
 
       <div class="group">
-        <div class="header">标点</div>
+        <div class="header">排版和标点</div>
         <div class="card">
+          <div class="row">
+            <div class="text"><div class="title">自动排版</div><div class="detail">中文与英文、数字之间自动加空格，例如「我有 3 辆汽车」；连打三个句号变成「……」，逗号、句号前面多余的空格会去掉。不想要的空格删掉就行，那个位置不会再加。网址、邮箱和搜索框里不处理。</div></div>
+            <label class="switch"><input type="checkbox" data-bind="input.typeset"><span class="track"></span></label>
+          </div>
           <div class="row">
             <div class="text"><div class="title">成对输入符号</div><div class="detail">按一次《就出现《》，光标停在中间；再按》会越过已有的那个。引号、括号同样如此。</div></div>
             <label class="switch"><input type="checkbox" data-bind="windows.pairSymbols"><span class="track"></span></label>

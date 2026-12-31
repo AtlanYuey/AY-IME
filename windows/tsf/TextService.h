@@ -113,7 +113,8 @@ private:
     // Ends what the server is composing; returns the finished text to keep.
     std::wstring ClearServerComposition();
 
-    void CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstring& text);
+    // `back`: how many characters in front of the caret it replaces.
+    void CommitText(TfEditCookie ec, ITfContext* ctx, const std::wstring& text, size_t back = 0);
     void ShowPreedit(TfEditCookie ec, ITfContext* ctx, const std::wstring& preedit, uint32_t caret);
     void EndComposition(TfEditCookie ec, const std::wstring& keep = {});   // replaces the text with `keep`
     void SetInputAttribute(TfEditCookie ec, ITfContext* ctx, ITfRange* range);
@@ -125,6 +126,8 @@ private:
         std::wstring before, after;   // the text next to the insertion point
         bool known = false;           // the application tells
         bool byKeys = false;          // the caret can only be moved with the arrow keys
+        bool selected = false;        // something is selected, which the next text replaces
+        bool editBox = false;         // an old edit box, which takes messages instead
     };
     Around ReadAround(TfEditCookie ec, ITfContext* ctx);
     void CommitSymbol(TfEditCookie ec, ITfContext* ctx, const std::wstring& commit, bool pair);
@@ -177,6 +180,13 @@ private:
     WPARAM injected_ = 0;         // PressKey(): not a key of the user
     ULONGLONG injectedUntil_ = 0;
     bool restoredShift_ = false;
+
+    // 自动排版 (common/Typeset.h): the server decides by the text in front of the caret.
+    bool typesets_ = false;       // the field that has the focus takes sentences …
+    bool scopeRead_ = false;      // … which has been looked up
+    bool blind_ = false;          // the application does not tell its text: a click is all we notice
+    bool moved_ = false;          // the caret may have gone elsewhere since the last key
+    ULONGLONG latinAt_ = 0;       // the last key was a letter or digit that is text, and when
 
     LangBarButton* langBar_ = nullptr;
     HWND refreshWindow_ = nullptr;

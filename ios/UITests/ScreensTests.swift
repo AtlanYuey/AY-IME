@@ -1325,31 +1325,50 @@ final class ScreensTests: XCTestCase {
         expect(text, "我有 5", "typed again")
 
         // The caret behind the space, one deletion: it is gone and stays away.
-        if element("关闭联想", in: app).exists { press("关闭联想", in: app) }
-        pause(0.5)
-        press("文字编辑", in: app)
-        pause(1)
-        press("光标左移", in: app, for: 0.05)
-        pause(1)
+        func panel(_ keys: [String]) {
+            if element("关闭联想", in: app).exists { press("关闭联想", in: app) }
+            pause(0.5)
+            press("文字编辑", in: app)
+            pause(1)
+            for key in keys {
+                press(key, in: app, for: 0.05)
+                pause(1)
+            }
+            press("返回键盘", in: app)
+            pause(1)
+        }
+        func clear() {
+            panel(["末尾"])
+            push("删除", CGVector(dx: 0, dy: -60), in: app)
+            pause(1)
+        }
+        panel(["光标左移"])
         press("删除", in: app)
         expect(text, "我有5", "the space is deleted")
-        press("返回键盘", in: app)
-        pause(1)
         digit("E")
         expect(text, "我有35", "and does not come back")
-        push("删除", CGVector(dx: 0, dy: -60), in: app)
-        expect(text, "5", "everything in front of the caret is deleted")
+        clear()
+        letters("women", in: app)
+        press("我们", in: app)
+        digit("E")
+        expect(text, "我们 3", "in a new text")
+        panel(["光标左移", "删除"])
+        expect(text, "我们3", "deleted with the editing panel")
+        digit("T")
+        expect(text, "我们53", "does not come back either")
+        clear()
+
         letters("yueying", in: app)
         press("空格", in: app)
         press("Shift", in: app)
         letters("a", in: app)
         expect(text, "月影A", "the name of this keyboard")
         press("删除", in: app)
-        letters("ma", in: app)
-        press("空格", in: app)
+        letters("hao", in: app)
+        press("好", in: app)
         press("Shift", in: app)
         letters("a", in: app)
-        expect(text, "月影吗 A", "any other word")
+        expect(text, "月影好 A", "any other word")
 
         // The other signs.
         press("，", in: app)
@@ -1358,7 +1377,7 @@ final class ScreensTests: XCTestCase {
         pause(0.8)
         save("typesetting-signs")
         press("…", in: app)
-        expect(text, "月影吗 A，……", "the ellipsis has six dots")
+        expect(text, "月影好 A，……", "the ellipsis has six dots")
     }
 
     /// v and a calculation from the number page and by swipes, u and the parts of a character.

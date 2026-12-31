@@ -800,7 +800,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
                 self.updateAutoShift()
             }
         case .delete:
-            if !deleteSelection() { deleteBackward() }
+            if !deleteSelection() { deleteOne() }
         case .close:
             cancelSelection()
             root?.setEditing(false, animated: true)
@@ -966,6 +966,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
             return false
         }
         cancelSelection()
+        if chosen.text == " " {   // 自动排版: none is wanted here
+            let line = lineBefore()
+            spaces.decline(after: chosen.caretIsInFront ? line : String(line.dropLast()))
+        }
         if chosen.caretIsInFront { adjustCursor(utf16Offset: chosen.text.utf16.count) }
         for _ in chosen.characters { deleteBackward() }
         clearedText = chosen.text
@@ -1022,7 +1026,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
                 if let last = textDocumentProxy.documentContextBeforeInput?.last {
                     deletedThisPress = String(last) + deletedThisPress
                 }
-                if deleteEmptyPair() { deletedThisPress = "" } else { deleteOne() }
+                if deleteEmptyPair() { deletedThisPress = "" }
+                else if deleteOne() { deletedThisPress = " " + deletedThisPress }
             }
             updateAutoShift()
         case .clearAll: clearAll()
@@ -1148,9 +1153,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         isComposing ? preceding.text + Typeset.plain(held ?? "") : lineBefore()
     }
 
-    /// The delete key. An added space goes with the only character behind it; the space itself, once
-    /// deleted, does not come back.
-    private func deleteOne() {
+    /// The delete key. An added space goes with the only character behind it, then the result is true;
+    /// the space itself, once deleted, does not come back.
+    @discardableResult
+    private func deleteOne() -> Bool {
         let line = lineBefore()
         var kept = spaces
         var also = kept.deleted()
@@ -1158,12 +1164,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
             also = false
             kept.forget()
         }
-        if also {
-            deletedThisPress = " " + deletedThisPress
-        } else if line.last == " " {
-            kept.decline(after: String(line.dropLast()))
-        }
+        if !also, line.last == " " { kept.decline(after: String(line.dropLast())) }
         delete(also ? 2 : 1, keeping: kept)
+        return also
     }
 
     /// Deletes in front of the caret and still knows what is there.

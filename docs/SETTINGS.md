@@ -29,7 +29,7 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
     "defaultLayout": "qwerty",  // iOS：qwerty（26 键）| t9（九键）
     "spaceSelectsFirst": true,
     "directCapitals": true,     // Windows：中文状态下按住 Shift 打的大写字母直接上屏，不出候选；关闭后可以查英文单词、用 V 计算等
-    "typeset": true,            // 自动排版：中文与英文、数字之间加空格，补全省略号和破折号（两端通用，规则见 shared/typeset/cases.txt）
+    "typeset": true,            // 自动排版：中文与英文、数字之间加空格，补全省略号和破折号（两端通用，规则见 docs/TYPESETTING.md）
     "faces": true,              // 打「哈哈」这类词时，候选里带上表情和颜表情（两端通用）
     "sense": true,              // 理解前文的小模型（docs/SENSE.md），两端通用
     "fixTypos": true,           // 拼音纠错：nijao → 你好（两端通用，26 键）

@@ -137,16 +137,7 @@ final class ScreensTests: XCTestCase {
         field.tap()
         pause(4)
         save("keyboard")
-        let pad = UIDevice.current.userInterfaceIdiom == .pad   // its globe is elsewhere: pick from the list
-        if pad { _ = chooseOurs(app, "keyboard") }
-        for _ in 0..<6 where !pad && !oursIsShown(app) {
-            let globe = app.buttons["Next keyboard"].firstMatch
-            // Newer versions draw the globe below the keyboard, where it cannot be asked for by name.
-            if globe.exists { globe.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap() }
-            pause(3)
-            save("keyboard-switched")
-            closeTip(app)   // it lies over the keyboard
-        }
+        bringOurs(app, "keyboard")
         pause(3)   // until iOS 18 has forgotten the keys of the other one
         type("nihao", in: app)
         pause(1)
@@ -256,56 +247,72 @@ final class ScreensTests: XCTestCase {
 
     /// Away to the Home Screen and back, sooner or later: iOS takes pictures of the app in light and dark
     /// meanwhile. The keyboard has to type afterwards and has to have its own colours (see the pictures).
+    /// Once as the system is, once in a dark app, once with a field that wants a dark keyboard.
     func testBack() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "testKeyboard does it on an iPhone")
         continueAfterFailure = true
-        addKeyboard()
+        let system = ProcessInfo.processInfo.environment["LOOK"] ?? "light"
+        if system == "light" { addKeyboard() }
         let app = XCUIApplication()
-        app.launch()
-        pause(2)
-        let limit = Date().addingTimeInterval(240)
-        while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
-        app.swipeUp()
-        let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
-        for _ in 0..<3 where !field.isHittable { app.swipeUp() }
-        field.tap()
-        pause(3)
-        closeTip(app)
-        save("back-system")
+        func open(_ arguments: [String]) -> XCUIElement {
+            app.launchArguments = arguments
+            app.launch()
+            pause(2)
+            let limit = Date().addingTimeInterval(240)
+            while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
+            app.swipeUp()
+            let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+            for _ in 0..<3 where !field.isHittable { app.swipeUp() }
+            field.tap()
+            pause(3)
+            closeTip(app)
+            return field
+        }
         func leave(_ seconds: TimeInterval) {
             XCUIDevice.shared.press(.home)
             pause(seconds)
             app.activate()
             pause(3)
         }
-        leave(2)
-        save("back-system-2")   // the system's keyboard, to compare
+        for (look, arguments) in [("system", []), ("app", ["-lookDark"]), ("field", ["-fieldDark"])] as [(String, [String])] {
+            let name = "back-\(system)-\(look)", field = open(arguments)
+            bringOurs(app, name)
+            let key = shownKey("W", in: app)
+            guard key.exists else { XCTFail("\(name): no key W"); continue }
+            let place = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: key.frame.midX, dy: key.frame.midY))
+            func types(_ when: String) {   // by place: the test may not see the keys
+                let before = field.value as? String ?? "", keys = app.keys.count
+                save("\(name)-\(when)")
+                place.tap()
+                pause(1.5)
+                let after = field.value as? String ?? ""
+                print("VALUE: \(name) \(when): \(keys) keys, ours \(isOurs(app)), [\(before)] -> [\(after)]")
+                XCTAssertNotEqual(before, after, "\(name) \(when): the key does nothing")
+            }
+            types("before")
+            for seconds in look == "system" ? [2.0, 8.0] : [2.0] {
+                leave(seconds)
+                types("after-\(Int(seconds))")
+                pause(5)
+                types("after-\(Int(seconds))-later")
+            }
+            app.terminate()
+        }
+    }
 
-        guard chooseOurs(app, "back") else { return XCTFail("our keyboard does not come up") }
-        let key = shownKey("W", in: app)
-        guard key.exists else { return XCTFail("no key W") }
-        let place = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: key.frame.midX, dy: key.frame.midY))
-        func text() -> String { field.value as? String ?? "" }
-        func types(_ when: String) {   // by place: the test may not see the keys
-            let before = text(), keys = app.keys.count
-            place.tap()
-            pause(1.5)
-            let after = text()
-            print("VALUE: \(when): \(keys) keys, ours \(isOurs(app)), typed \(after != before): [\(before)] -> [\(after)]")
-            save("back-" + when)
-            XCTAssertNotEqual(before, after, "\(when): the key does nothing")
+    /// From the system's keyboard to ours.
+    private func bringOurs(_ app: XCUIApplication, _ name: String) {
+        if UIDevice.current.userInterfaceIdiom == .pad {   // its globe is elsewhere: pick from the list
+            _ = chooseOurs(app, name)
+            return
         }
-        types("before")
-        for seconds in [2.0, 6.0, 15.0, 2.0] {
-            leave(seconds)
-            save("back-after-\(Int(seconds))")
-            types("after-\(Int(seconds))-typed")
-            pause(6)
-            types("after-\(Int(seconds))-later")
+        for _ in 0..<6 where !oursIsShown(app) {
+            let globe = app.buttons["Next keyboard"].firstMatch
+            // Newer versions draw the globe below the keyboard, where it cannot be asked for by name.
+            if globe.exists { globe.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap() }
+            pause(3)
+            save(name + "-switched")
+            closeTip(app)   // it lies over the keyboard
         }
-        field.tap()
-        pause(2)
-        types("field-tapped")
     }
 
     /// iOS gives its own key the same name in Chinese; the language key only we have.

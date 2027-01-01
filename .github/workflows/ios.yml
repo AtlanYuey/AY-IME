@@ -295,15 +295,16 @@ jobs:
               -only-testing:AYIMEUITests/ScreensTests/testGlobe \
               test-without-building 2>&1 | grep --line-buffered -E 'error:|VALUE:|Test Case|\*\* ' || true
           fi
-          # The icon once more, in dark.
+          # The icon once more, in dark, and the way back to the keyboard if it is asked for.
           xcrun simctl ui "$UDID" appearance dark
           sleep 5
+          dark=(-only-testing:AYIMEUITests/ScreensTests/testIcon)
+          [[ " $ONLY " == *" testBack "* ]] && dark+=(-only-testing:AYIMEUITests/ScreensTests/testBack)
           TEST_RUNNER_LOOK=dark TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
-            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim \
-            -only-testing:AYIMEUITests/ScreensTests/testIcon \
-            test-without-building 2>&1 | grep --line-buffered -E 'error:|Test Case|\*\* ' || true
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim "${dark[@]}" \
+            test-without-building 2>&1 | grep --line-buffered -E 'error:|VALUE:|Test Case|\*\* ' || true
           xcrun simctl ui "$UDID" appearance light
-          xcrun simctl spawn "$UDID" log show --last 15m --style compact \
+          xcrun simctl spawn "$UDID" log show --last 20m --style compact \
             --predicate 'process == "AYIMEKeyboard" OR process == "AYIME"' > ../shots/log.txt 2>&1 || true
           # Why the app or the keyboard went away, if it did.
           sleep 5

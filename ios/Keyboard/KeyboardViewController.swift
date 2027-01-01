@@ -1,4 +1,5 @@
 import UIKit
+import os
 
 /// Input view that lets `UIDevice.playInputClick()` work.
 final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
@@ -510,9 +511,30 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     // MARK: appearance
 
     private func makeStyle() -> KeyboardStyle {
-        KeyboardStyle.make(settings: settings, traits: traitCollection,
-                           keyboardAppearance: textDocumentProxy.keyboardAppearance)
+        let style = KeyboardStyle.make(settings: settings, traits: traitCollection,
+                                       keyboardAppearance: textDocumentProxy.keyboardAppearance)
+        noteLook(style.isDark)
+        return style
     }
+
+    /// Who says that it is dark, each time the answers change.
+    private func noteLook(_ dark: Bool) {
+        let window = viewIfLoaded?.window
+        let look = """
+            dark \(dark): keyboard \(traitCollection.userInterfaceStyle.rawValue) \
+            view \(viewIfLoaded?.traitCollection.userInterfaceStyle.rawValue ?? -1) \
+            window \(window?.traitCollection.userInterfaceStyle.rawValue ?? -1) \
+            scene \(window?.windowScene?.traitCollection.userInterfaceStyle.rawValue ?? -1) \
+            screen \(window?.windowScene?.screen.traitCollection.userInterfaceStyle.rawValue ?? -1) \
+            field \(textDocumentProxy.keyboardAppearance?.rawValue ?? -1)
+            """
+        guard look != lastLook else { return }
+        lastLook = look
+        Self.lookLog.notice("look: \(look, privacy: .public)")
+    }
+
+    private var lastLook = ""
+    private static let lookLog = Logger(subsystem: "com.atlanyuey.ayime", category: "look")
 
     private func layoutContext() -> LayoutContext {
         var c = LayoutContext()

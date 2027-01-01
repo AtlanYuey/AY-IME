@@ -7,11 +7,23 @@ struct AYIMEApp: App {
 
     @ViewBuilder private var page: some View {
         #if DEBUG
-        if KeyboardTestView.isOn { KeyboardTestView() } else { HomeView() }
+        if KeyboardTestView.isOn { KeyboardTestView() } else { HomeView().preferredColorScheme(Self.testedLook) }
         #else
         HomeView()
         #endif
     }
+
+    #if DEBUG
+    /// For testBack: an app that is dark by itself, or a field that wants a dark keyboard.
+    private static let testedLook: ColorScheme? = {
+        let wanted = ProcessInfo.processInfo.arguments
+        if wanted.contains("-fieldDark") {
+            UITextField.appearance().keyboardAppearance = .dark
+            UITextView.appearance().keyboardAppearance = .dark
+        }
+        return wanted.contains("-lookDark") ? .dark : nil
+    }()
+    #endif
 
     var body: some Scene {
         WindowGroup {

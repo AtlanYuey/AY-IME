@@ -49,12 +49,10 @@ struct HomeView: View {
                     DeployStatusRow()
                 }
 
-                if model.keyboardSeen {
-                    Section {
-                        PasteAccessRow()
-                    } footer: {
-                        Text("iOS 总在询问「允许粘贴」？点这里打开系统设置，在「月影输入法」→「从其他 App 粘贴」中选「允许」。")
-                    }
+                Section {
+                    PasteAccessRow()
+                } footer: {
+                    Text("iOS 总在询问「允许粘贴」？点这里打开系统设置，在「月影输入法」→「从其他 App 粘贴」中选「允许」。没有这一项时，先用一次键盘里的剪贴板。")
                 }
 
                 Section("设置") {

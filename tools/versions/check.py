@@ -11,11 +11,16 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ElementTree
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ENV = ROOT / "versions.env"
 MODEL = ROOT / "data/sense/model.json"
+LIBRARIES = ROOT / "android/gradle/libs.versions.toml"
+WRAPPER = ROOT / "android/gradle/wrapper/gradle-wrapper.properties"
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 
 
@@ -42,10 +47,39 @@ def newest_tag(repository, form):
     return max(tags)[1:]
 
 
-def page(url):
+def fetch(url):
     request = urllib.request.Request(url, headers={"User-Agent": "version-check"})
-    with urllib.request.urlopen(request, timeout=60) as answer:
-        return json.load(answer)
+    for wait in (3, 10, 30, 0):   # Maven Central does not like many questions at once
+        try:
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as problem:
+            if problem.code != 429 or not wait:
+                raise
+            time.sleep(wait)
+
+
+def page(url):
+    return json.loads(fetch(url))
+
+
+def library(module):
+    """Newest release of a library for Android or Java."""
+    group, name = module.split(":")
+    ours = group.startswith(("androidx.", "com.android."))
+    root = "https://dl.google.com/android/maven2" if ours else "https://repo1.maven.org/maven2"
+    versions = ElementTree.fromstring(fetch(f"{root}/{group.replace('.', '/')}/{name}/maven-metadata.xml")).iter("version")
+    return max((v.text for v in versions if re.fullmatch(r"\d+(\.\d+)+", v.text)), key=number)
+
+
+def sdk():
+    """Newest stable part of every kind that the Android SDK has."""
+    found = {}
+    for part in ElementTree.fromstring(fetch("https://dl.google.com/android/repository/repository2-3.xml")).iter("remotePackage"):
+        m = re.fullmatch(r"(platforms;android-|build-tools;|ndk;|cmake;)(\d+(?:\.\d+)*)", part.get("path"))
+        if m and part.find("channelRef").get("ref") == "channel-0":
+            found[m[1]] = max(found.get(m[1], "0"), m[2], key=number)
+    return found
 
 
 def webview2():
@@ -88,6 +122,30 @@ def main():
         ("AtlanYuey Sans", "FONT_VERSION", lambda: newest_tag("AtlanYuey/AY-Fonts", r"v(\d+(?:\.\d+)+)")[0]),
     ]:
         row(what, env[key], find, into_env(key))
+
+    parts = {}
+    for what, key, kind in [
+        ("Android SDK", "ANDROID_COMPILE_SDK", "platforms;android-"),
+        ("Android build tools", "ANDROID_BUILD_TOOLS", "build-tools;"),
+        ("Android NDK", "ANDROID_NDK_VERSION", "ndk;"),
+        ("CMake of the Android SDK", "ANDROID_CMAKE_VERSION", "cmake;"),
+    ]:
+        row(what, env[key], lambda kind=kind: (parts or parts.update(sdk()) or parts)[kind], into_env(key))
+
+    def into(file, form):
+        def write(value):
+            text = file.read_text(encoding="utf-8")
+            file.write_text(re.sub(form, lambda m: m[1] + value + m[2], text, flags=re.M), encoding="utf-8", newline="\n")
+        return write
+
+    row("Gradle", re.search(r"gradle-([\d.]+)-bin", WRAPPER.read_text(encoding="utf-8"))[1],
+        lambda: page("https://services.gradle.org/versions/current")["version"], into(WRAPPER, r"(gradle-)[\d.]+(-bin)"))
+    libraries = LIBRARIES.read_text(encoding="utf-8")
+    for name, now in re.findall(r'^([\w-]+) = "([\d.]+)"$', libraries, re.M):
+        module = re.search(rf'module = "([^"]+)", version\.ref = "{name}"', libraries)
+        plugin = re.search(rf'id = "([^"]+)", version\.ref = "{name}"', libraries)
+        module = module[1] if module else f"{plugin[1]}:{plugin[1]}.gradle.plugin"
+        row(module, now, lambda module=module: library(module), into(LIBRARIES, rf'^({name} = ")[\d.]+(")$'))
 
     def llama(version):
         text = MODEL.read_text(encoding="utf-8")

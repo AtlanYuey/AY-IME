@@ -10,13 +10,15 @@ PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDRO
 OUT="$PWD/pictures"
 mkdir -p "$OUT"
 
-yes | sdkmanager --install emulator platform-tools "$IMAGE" > "$OUT/sdk.txt" 2>&1 || { tail -20 "$OUT/sdk.txt"; exit 1; }
+(yes || true) 2> /dev/null | sdkmanager --install emulator platform-tools "$IMAGE" > "$OUT/sdk.txt" 2>&1
+[ -x "$ANDROID_HOME/emulator/emulator" ] && [ -d "$ANDROID_HOME/${IMAGE//;//}" ] || { tr '\r' '\n' < "$OUT/sdk.txt" | tail -5; exit 1; }
 echo no | avdmanager create avd -n test -k "$IMAGE" -d "$DEVICE" --force > /dev/null
 CONFIG="$HOME/.android/avd/test.avd/config.ini"
 [ -f "$CONFIG" ] || CONFIG="${ANDROID_AVD_HOME:-$HOME/.config/.android/avd}/test.avd/config.ini"
 printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=no\n' >> "$CONFIG"
 emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores "$(nproc)" > "$OUT/emulator.txt" 2>&1 &
 timeout 240 adb wait-for-device
+grep -iE 'error|fatal|panic' "$OUT/emulator.txt" | head -5
 for _ in $(seq 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
 adb shell getprop ro.build.version.release_or_codename
 adb shell settings put global window_animation_scale 1

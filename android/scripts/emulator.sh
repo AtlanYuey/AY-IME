@@ -18,6 +18,7 @@ mkdir -p "$ANDROID_AVD_HOME"
 echo no | avdmanager create avd -n test -k "$IMAGE" -d "$DEVICE" --force > "$OUT/avd.txt" 2>&1
 CONFIG="$ANDROID_AVD_HOME/test.avd/config.ini"
 [ -f "$CONFIG" ] || { cat "$OUT/avd.txt"; exit 1; }
+sed -i -E '/^(hw.ramSize|disk.dataPartition.size|hw.keyboard) *=/d' "$CONFIG"
 printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=no\n' >> "$CONFIG"
 emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores "$(nproc)" > "$OUT/emulator.txt" 2>&1 &
 EMULATOR=$!
@@ -33,6 +34,8 @@ adb shell settings put global window_animation_scale 1
 # Nothing may cover the keyboard: no hints for the stylus or the gesture bar, no other keyboard's questions.
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell settings put secure stylus_handwriting_enabled 0
+# The emulator has a keyboard with real keys, which would keep the one on the screen away.
+adb shell settings put secure show_ime_with_hard_keyboard 1
 adb install -r -g "$PWD"/app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb install -r "$PWD"/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
 # The computers and the cloud storage that the tests talk to. 127.0.0.1 of the phone is this machine.

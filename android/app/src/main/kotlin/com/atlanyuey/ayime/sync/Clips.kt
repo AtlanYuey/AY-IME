@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
@@ -107,7 +108,10 @@ object Clips {
 
     private fun put(text: String, mark: String?) {
         val clip = ClipData.newPlainText(null, text)
-        if (mark != null) clip.description.extras = PersistableBundle().apply { putBoolean(mark, true) }
+        if (mark != null) clip.description.extras = PersistableBundle().apply {
+            putBoolean(mark, true)
+            if (mark == PLACED && Build.VERSION.SDK_INT >= 34) putBoolean(ClipDescription.EXTRA_IS_REMOTE_DEVICE, true)
+        }
         runCatching { board.setPrimaryClip(clip) }
         update { it.looked = runCatching { board.primaryClipDescription?.timestamp }.getOrNull() ?: it.looked }
     }

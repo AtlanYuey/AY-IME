@@ -83,6 +83,7 @@ dependencies {
     implementation(libs.camera.compose)
     implementation(libs.work)
     implementation(libs.zxing)
+    implementation(libs.okhttp)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.rules)
     androidTestImplementation(libs.uiautomator)

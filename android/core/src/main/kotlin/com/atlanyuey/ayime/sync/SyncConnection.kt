@@ -9,6 +9,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -18,6 +19,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -221,6 +223,7 @@ class SyncConnection private constructor(private val socket: Socket) {
             var failure: Throwable = SyncError.Unreachable()
             var left = places.size * routes.size
             var found: SyncConnection? = null
+            var clock: Job? = null
             try {
                 while (left > 0 && found == null) {
                     val result = results.receive() ?: break
@@ -228,7 +231,7 @@ class SyncConnection private constructor(private val socket: Socket) {
                     result.onSuccess { found = it }.onFailure { e ->
                         // A clear answer from the device; another address can still do better, but soon.
                         if (e is SyncError.Rejected) {
-                            if (failure !is SyncError.Rejected) launch(attempts) { delay(1000); results.trySend(null) }
+                            if (failure !is SyncError.Rejected) clock = launch { delay(1000); results.trySend(null) }
                             failure = e
                         } else if (e is SyncError.Permission && failure is SyncError.Unreachable) {
                             failure = e
@@ -237,6 +240,7 @@ class SyncConnection private constructor(private val socket: Socket) {
                 }
             } finally {
                 attempts.cancel()
+                clock?.cancel()
             }
             attempts.cancelAndJoin()
             while (true) (results.tryReceive().getOrNull() ?: break).onSuccess { if (found == null) found = it else it.close() }
@@ -244,7 +248,7 @@ class SyncConnection private constructor(private val socket: Socket) {
         }
 
         private suspend fun attempt(link: Link, place: Place, route: () -> Socket, milliseconds: Long): SyncConnection {
-            val address = place.address() ?: throw SyncError.Unreachable()
+            val address = withTimeoutOrNull(milliseconds) { place.address() } ?: throw SyncError.Unreachable()
             val conn = SyncConnection(route())
             try {
                 conn.waiting(milliseconds + 500) {

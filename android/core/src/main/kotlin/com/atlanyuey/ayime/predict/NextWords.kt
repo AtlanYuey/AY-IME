@@ -114,7 +114,7 @@ class WordHistory(private val after: MutableMap<String, List<Entry>> = HashMap()
 
     companion object {
         const val MAX_WORDS = 1500
-        private const val MAX_LENGTH = 8
+        const val MAX_LENGTH = 8
 
         fun isWord(text: String): Boolean = text.isNotEmpty() && text.length <= MAX_LENGTH && text.all { it in '\u4e00'..'\u9fff' }
     }

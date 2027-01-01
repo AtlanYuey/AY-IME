@@ -205,8 +205,7 @@ class Controller(private val service: InputMethodService, scope: CoroutineScope)
         translator.onChange = ::translatorChanged
         translator.onCommit = ::insertIntoDocument
         sync.onChange = ::syncChanged
-        sync.onNotice = ::toast
-        feedback.configure(settings.keyboard)
+            feedback.configure(settings.keyboard)
     }
 
     // ---- lifetime
@@ -250,7 +249,7 @@ class Controller(private val service: InputMethodService, scope: CoroutineScope)
         if (Engine.isStale) Engine.reload() else Engine.start(schema)
         if (Engine.status == Engine.Status.NOT_DEPLOYED) Deployer.ensure()
         applySense()
-        sync.appeared(settings.sync)
+        sync.appeared()
         Cloud.appeared()
         if (page == Page.NUMBERS) showCandidates()
     }
@@ -488,7 +487,6 @@ class Controller(private val service: InputMethodService, scope: CoroutineScope)
         if (isVisible) applySense()
         updateMarked()
         refreshLayout()
-        sync.setupChanged(new.sync)
     }
 
     private fun applySense() {

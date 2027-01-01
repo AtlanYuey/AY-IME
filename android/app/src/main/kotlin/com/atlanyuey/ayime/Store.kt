@@ -5,6 +5,8 @@ import android.security.keystore.KeyProperties
 import com.atlanyuey.ayime.engine.AYSettings
 import com.atlanyuey.ayime.engine.Folders
 import com.atlanyuey.ayime.engine.writeWhole
+import com.atlanyuey.ayime.sync.KeyPlace
+import com.atlanyuey.ayime.sync.SettingsPlace
 import com.atlanyuey.ayime.sync.json
 import java.io.File
 import java.security.KeyStore
@@ -18,18 +20,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 
 /** settings.json, for the keyboard and the app: they are one process. */
-object Settings {
+object Settings : SettingsPlace {
     private val state by lazy { MutableStateFlow(load()) }
     val flow: StateFlow<AYSettings> by lazy { state.asStateFlow() }
-    val now: AYSettings get() = state.value
+    override val now: AYSettings get() = state.value
 
     /** When the file was last written. */
-    val written: Long get() = Folders.settings.lastModified()
+    override val written: Long get() = Folders.settings.lastModified()
 
     private fun load(): AYSettings = runCatching { AYSettings.parse(Folders.settings.readText()) }.getOrDefault(AYSettings())
 
     @Synchronized
-    fun change(body: (AYSettings) -> AYSettings): AYSettings {
+    override fun change(body: (AYSettings) -> AYSettings): AYSettings {
         val new = body(now).sanitized()
         if (new != now) {
             runCatching { Folders.settings.writeWhole(json.encodeToString(new).encodeToByteArray()) }
@@ -43,10 +45,10 @@ object Settings {
  * A file with keys and passwords. It is encrypted with a key that never leaves the security chip of the
  * phone, and it is in no backup.
  */
-class SecretFile(name: String) {
+class SecretFile(name: String) : KeyPlace {
     private val file = File(Folders.root, "$name.secret")
 
-    fun read(): ByteArray? = runCatching {
+    override fun read(): ByteArray? = runCatching {
         val b = file.readBytes()
         if (b[0] == PLAIN) return b.copyOfRange(1, b.size)
         val cipher = Cipher.getInstance(KIND)
@@ -54,7 +56,7 @@ class SecretFile(name: String) {
         cipher.doFinal(b, 13, b.size - 13)
     }.getOrNull()
 
-    fun write(data: ByteArray) {
+    override fun write(data: ByteArray) {
         val sealed = runCatching {
             val cipher = Cipher.getInstance(KIND)
             cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -63,7 +65,7 @@ class SecretFile(name: String) {
         runCatching { file.writeWhole(sealed) }
     }
 
-    fun delete() {
+    override fun delete() {
         file.delete()
     }
 

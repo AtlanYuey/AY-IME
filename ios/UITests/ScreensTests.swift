@@ -332,6 +332,30 @@ final class ScreensTests: XCTestCase {
         return keys.allElementsBoundByIndex.contains { $0.exists && $0.frame.minY > app.frame.midY }
     }
 
+    /// Which link leads to 从其他 App 粘贴 itself.
+    func testPasteLinks() throws {
+        continueAfterFailure = true
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences"), id = "com.atlanyuey.ayime"
+        for (n, link) in [
+            "app-settings:",
+            "App-prefs:\(id)&path=PASTE_BETWEEN_APPS", "App-prefs:root=\(id)&path=PASTE_BETWEEN_APPS",
+            "App-prefs:\(id)&path=PASTEBOARD", "App-prefs:\(id)&path=Paste%20from%20Other%20Apps",
+            "App-prefs:APPS&path=\(id)/PASTE_BETWEEN_APPS", "App-prefs:com.apple.Settings.Apps&path=\(id)/PASTE_BETWEEN_APPS",
+            "settings-navigation://com.apple.Settings.Apps/\(id)/PASTE_BETWEEN_APPS",
+            "settings-navigation://com.apple.Settings.Apps/\(id)",
+        ].enumerated() {
+            settings.terminate()
+            XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
+            let came = settings.wait(for: .runningForeground, timeout: 8)
+            pause(2.5)
+            save("link-\(n)")
+            tree(settings, "link-\(n)")
+            let bars = came ? settings.navigationBars.allElementsBoundByIndex.map(\.identifier) : []
+            let words = ["Paste from Other Apps", "Ask", "Deny", "Allow"].filter { came && element($0, in: settings).exists }
+            print("VALUE: \(link): opened \(came), \(bars), \(words)")
+        }
+    }
+
     /// From the app and from the keyboard to the page of Settings where 从其他 App 粘贴 is.
     func testPasteAccess() throws {
         continueAfterFailure = true

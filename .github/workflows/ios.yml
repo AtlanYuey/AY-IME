@@ -267,6 +267,11 @@ jobs:
           tcc="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
           sqlite3 "$tcc" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
             VALUES ('kTCCServiceKeyboardNetwork', 'com.atlanyuey.ayime.keyboard', 0, 2, 2, 1, 0);" || true
+          # Settings has 从其他 App 粘贴 only after iOS asked once; the simulator of iOS 27.3 cannot ask.
+          if [[ " ${{ inputs.only_test }} " == *" testPasteLinks "* ]]; then
+            sqlite3 "$tcc" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
+              VALUES ('kTCCServicePasteboard', 'com.atlanyuey.ayime', 0, 0, 2, 1, 0);" || true
+          fi
 
       - name: Walk through the app
         env:

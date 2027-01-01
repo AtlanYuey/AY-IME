@@ -258,6 +258,11 @@ final class AppModel {
     /// ayime://pair… from the QR code of another device; from the keyboard ayime://paste, and
     /// ayime://settings, which only opens the app.
     func handleOpenURL(_ url: URL) {
+        #if DEBUG
+        if url.host() == "try", let link = url.query(percentEncoded: false).flatMap(URL.init(string:)) {   // testPasteLinks
+            return UIApplication.shared.open(link) { print("TRY \(link): \($0)") }
+        }
+        #endif
         if url.host() == PasteAccess.page {
             PasteAccess.openSettings()
             return

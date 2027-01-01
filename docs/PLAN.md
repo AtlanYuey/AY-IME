@@ -5,7 +5,7 @@
 | 项目 | 决定 |
 |---|---|
 | 名称 | AY-IME（月影输入法） |
-| 输入方式 | 全拼；iOS 另有九键。不做五笔、双拼 |
+| 输入方式 | 全拼；iOS 和 Android 另有九键。不做五笔、双拼 |
 | 平台 | iOS、Windows、Android |
 | 引擎 | librime（BSD；版本见 [versions.env](../versions.env)），含 librime-lua、librime-octagram 插件 |
 | 方案与词库 | 万象拼音 base 版（CC-BY-4.0），全拼用 `wanxiang`，九键用 `wanxiang_t9` |
@@ -52,7 +52,7 @@
 | 0.1 | Windows 输入法 + 设置 + 安装包；iOS 键盘（26 键、九键）+ 设置 App；每日热词 |
 | 0.2 | 局域网同步：剪贴板、个人词库与词频 |
 | 0.3 | 云端同步（Cloudflare），iOS 推送 |
-| 0.4 | 语法模型、Android |
+| 0.4 | 语法模型下载、皮肤分享、Android |
 
 ## iOS 签名需要的东西
 

@@ -18,8 +18,20 @@ struct AYIMEApp: App {
     private static let testedLook: ColorScheme? = {
         let wanted = ProcessInfo.processInfo.arguments
         if wanted.contains("-fieldDark") {
-            UITextField.appearance().keyboardAppearance = .dark
-            UITextView.appearance().keyboardAppearance = .dark
+            for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                    nonisolated(unsafe) let object = note.object
+                    MainActor.assumeIsolated {
+                        if let field = object as? UITextField, field.keyboardAppearance != .dark {
+                            field.keyboardAppearance = .dark
+                            field.reloadInputViews()
+                        } else if let field = object as? UITextView, field.keyboardAppearance != .dark {
+                            field.keyboardAppearance = .dark
+                            field.reloadInputViews()
+                        }
+                    }
+                }
+            }
         }
         return wanted.contains("-lookDark") ? .dark : nil
     }()

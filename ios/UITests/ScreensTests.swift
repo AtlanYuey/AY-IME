@@ -372,6 +372,11 @@ final class ScreensTests: XCTestCase {
         print("VALUE: \(name): ours \(isOurs(app))")
         XCTAssertTrue(isOurs(app), "not our keyboard")
         save(name + "-keys")
+        press("剪贴板", in: app)
+        pause(1)
+        save(name + "-clipboard")
+        press("收起剪贴板", in: app)
+        pause(1)
         type("nihao", in: app)
         pause(1)
         save(name + "-typing")
@@ -382,9 +387,6 @@ final class ScreensTests: XCTestCase {
         pause(1)
         app.keys["空格"].firstMatch.tap()
         pause(1)
-        press("剪贴板", in: app)
-        pause(1)
-        save(name + "-clipboard")
         XCUIDevice.shared.press(.home)
         pause(3)
         app.activate()
@@ -606,9 +608,10 @@ final class ScreensTests: XCTestCase {
         tree(settings, "access-settings")
         let toggle = settings.switches.firstMatch
         guard toggle.waitForExistence(timeout: 5) else { return false }
-        if toggle.value as? String != "1" {
+        for round in 0..<3 where toggle.value as? String != "1" {   // the first tap does not always arrive
             let knob = toggle.switches.firstMatch
-            if knob.exists { knob.tap() } else { toggle.tap() }
+            pause(1)
+            if knob.exists, round < 2 { knob.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap() }
             pause(1.5)
             save("access-warning")
             let allow = settings.alerts.buttons["Allow"].firstMatch

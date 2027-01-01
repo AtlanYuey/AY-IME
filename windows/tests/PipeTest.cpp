@@ -3,6 +3,7 @@
 // Chinese text, not only that it builds.
 //
 //   AYIMEPipeTest.exe [timeout seconds] [screenshot.bmp]
+//   AYIMEPipeTest.exe --type <letters>     only says what they become with a space
 //
 // Exit code 0 when the commit is 你好. With a file name it also saves
 // screenshots of the candidate window while "nihao" is being typed, in the
@@ -173,8 +174,19 @@ static bool MoveClock(long minutes) {
     return moved;
 }
 
+static int TypeOnly(const std::wstring& letters) {
+    Connection pipe;
+    proto::Response r;
+    if (!pipe.Open(20 * 1000) || !pipe.Send(proto::Command::Hello, proto::kVersion, 0, r) || !pipe.Send(proto::Command::FocusIn, 0, 0, r)) return 1;
+    for (const wchar_t c : letters + L' ')
+        if (!pipe.Send(proto::Command::ProcessKey, uint32_t(c), 0, r)) return 1;
+    std::printf("typed: %s\n", Utf8(r.commit).c_str());
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
+    if (argc > 2 && std::wstring(argv[1]) == L"--type") return TypeOnly(argv[2]);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     setvbuf(stdout, nullptr, _IONBF, 0);
     const DWORD timeoutMs = (argc > 1 ? _wtoi(argv[1]) : 300) * 1000;

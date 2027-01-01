@@ -367,6 +367,12 @@ final class ScreensTests: XCTestCase {
         field.tap()
         pause(4)
         save("access-field")
+        func waitForQuestion(_ seconds: TimeInterval, orOurs: Bool) {   // all of it takes seconds in a slow simulator
+            let start = Date()
+            while question("Allow Paste", "允许粘贴") == nil, !(orOurs && isOurs(app)), Date().timeIntervalSince(start) < seconds { pause(1) }
+            print("VALUE: waited \(Int(Date().timeIntervalSince(start))) s for the question: \(question("Allow Paste", "允许粘贴") != nil)")
+        }
+        waitForQuestion(12, orOurs: true)
         // The question first: a keyboard that waits for the answer does not answer the test either.
         for _ in 0..<6 where question("Allow Paste", "允许粘贴") == nil && !isOurs(app) {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap()
@@ -374,7 +380,9 @@ final class ScreensTests: XCTestCase {
             save("access-switched")
             if question("Allow Paste", "允许粘贴") == nil { closeTip(app) }
         }
+        waitForQuestion(40, orOurs: false)
         guard let allow = question("Allow Paste", "允许粘贴") else {
+            save("access-no-question")
             tree(app, "access")
             tree(XCUIApplication(bundleIdentifier: "com.apple.springboard"), "access-system")
             return XCTFail("iOS does not ask")

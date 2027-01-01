@@ -1,5 +1,6 @@
 """Devices with a common cloud storage and in one group, against the installed input method
-(docs/CLOUD.md, docs/SYNC.md). Needs `cryptography`, and cloud.py next to it or in ios/UITests.
+(docs/CLOUD.md, docs/SYNC.md). Needs `cryptography`, and cloud.py next to it or in ios/UITests;
+AYIMEPipeTest.exe next to it to type.
 
     python together.py
 
@@ -75,6 +76,12 @@ def change(**sections):   # as the settings window does it
     with open(SETTINGS + ".new", "w", encoding="utf-8") as f:
         json.dump(tree, f)
     os.replace(SETTINGS + ".new", SETTINGS)
+
+
+def typed(letters):
+    out = subprocess.run([os.path.join(HERE, "AYIMEPipeTest.exe"), "--type", letters], capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
+    print("      ", letters, "->", out.strip())
+    return out.strip().removeprefix("typed: ")
 
 
 def cloud(path):
@@ -165,6 +172,7 @@ try:
         json.loads(cloud("config" + at))["settings"]["input.fixTypos"]["v"] is False for at in ("", "?in=/dav2")))
     until("both are read and written", lambda: all(a["lastSync"] and not a["error"] for a in ask("cloud.get")["accounts"]), 150)
     until("a word of the first storage is in the second", lambda: "月颖蝶漪" in cloud("words?in=/dav2"), 90)
+    until("and is typed", lambda: typed("yueyingdieyi") == "月颖蝶漪")
 
     print("--- a change here")
     change(windows=dict(cornerRadius=9))

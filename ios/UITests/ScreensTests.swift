@@ -145,7 +145,7 @@ final class ScreensTests: XCTestCase {
             save("keyboard-switched")
             closeTip(app)   // it lies over the keyboard
         }
-        print("KEYS:", app.keys.allElementsBoundByIndex.prefix(60).map { $0.label })
+        pause(3)   // until iOS 18 has forgotten the keys of the other one
         type("nihao", in: app)
         pause(1)
         save("typed-nihao")

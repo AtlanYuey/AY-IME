@@ -37,6 +37,8 @@ rm -rf "$DATA"/.github "$DATA"/custom 2>/dev/null || true
 # 万象's examples of custom phrases go in front of everything: 吧 for "b", a whole poem for "jys".
 awk -F'\t' '$2 != "b" && $2 != "jys" && $2 != "xgsj"' "$DATA/custom_phrase.dict.yaml" > "$WORK/phrases"
 mv "$WORK/phrases" "$DATA/custom_phrase.dict.yaml"
+# librime 1.19 writes a broken table for a dictionary with a single entry: 哈哈哈哈哈 gets company.
+printf '哈\\6\thhhhhh\t5\n' >> "$DATA/custom_phrase.dict.yaml"
 cp "$ROOT"/data/rime/lua/*.lua "$DATA/lua/"
 cp "$ROOT"/data/rime/*.txt "$ROOT"/data/rime/*.bin "$ROOT"/data/latin/es_words.tsv "$ROOT"/data/latin/es_next.tsv "$DATA/"
 

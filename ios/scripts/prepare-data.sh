@@ -40,6 +40,8 @@ echo "==> language model"
 # 万象's examples of custom phrases go in front of everything: 吧 for "b", a whole poem for "jys".
 awk -F'\t' '$2 != "b" && $2 != "jys" && $2 != "xgsj"' "$OUT/custom_phrase.dict.yaml" > "$WORK/phrases"
 mv "$WORK/phrases" "$OUT/custom_phrase.dict.yaml"
+# librime 1.19 writes a broken table for a dictionary with a single entry: 哈哈哈哈哈 gets company.
+printf '哈\\6\thhhhhh\t5\n' >> "$OUT/custom_phrase.dict.yaml"
 cp "$ROOT"/data/rime/lua/*.lua "$OUT/lua/"
 cp "$ROOT"/data/rime/*.txt "$ROOT"/data/rime/*.bin "$OUT/"
 curl -fsSL --retry 3 -o "$WORK/full.gram" \

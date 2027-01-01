@@ -602,6 +602,15 @@ enum RimeSyncFiles {
         return ((try? FileManager.default.contentsOfDirectory(at: syncDir, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != own }
     }
 
+    /// Own words that librime stopped offering go into the next merge (`CloudWords.woken`).
+    static func wake() {
+        let name = "wanxiang.userdb.txt"
+        guard let own = try? Data(contentsOf: exportDir.appendingPathComponent(name)), let woken = CloudWords.woken(own) else { return }
+        let dir = syncDir.appendingPathComponent("woken", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? woken.write(to: dir.appendingPathComponent(name), options: .atomic)
+    }
+
     /// Merging our own export into the dictionary that it came from takes long and changes nothing.
     static func beforeMerge() {
         guard let own = installationID() else { return }

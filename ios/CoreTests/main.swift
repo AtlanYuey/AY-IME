@@ -446,6 +446,9 @@ if CommandLine.arguments.count > 2 {
 
     var own = CloudWords(snapshot: bytes("snapshot"))!
     check("cloud: snapshot", own.rows.count == 5 && own.tick == 1000)
+    let woken = CloudWords.woken(bytes("snapshot")) ?? Data()
+    check("cloud: woken", woken == bytes("woken"), String(decoding: woken, as: UTF8.self))
+    check("cloud: then awake", CloudWords.woken(woken) == nil && CloudWords.woken(own.snapshot(from: "x")) == nil)
     (own.name, own.time) = ("书房的\"电脑\"", 1_767_000_000_000)
     check("cloud: written", own.written() == bytes("written"), String(decoding: own.written(), as: UTF8.self))
     let read = CloudWords(written: bytes("written"))!

@@ -33,6 +33,9 @@ using Known = std::unordered_map<uint64_t, int>;
 // librime's text snapshot (sync/<id>/wanxiang.userdb.txt).
 bool FromSnapshot(std::string_view text, Words& out);
 std::string ToSnapshot(const Words& words, const std::string& from);
+// The words in our own export that librime does not offer any more, or soon will not, as a snapshot
+// that brings them back once it is merged. Empty if there are none.
+std::string Woken(std::string_view exported);
 
 // The content of a file in the storage, before compression and encryption.
 std::string Write(const Words& words);

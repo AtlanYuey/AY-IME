@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../common/Utf.h"
+#include "CloudWords.h"
 
 namespace ayime::snapshots {
 namespace fs = std::filesystem;
@@ -107,6 +108,12 @@ bool Waiting(const fs::path& user, const std::string& own) {
     for (const auto& folder : Folders(user / L"sync"))
         if (folder.filename() != Utf8ToWide(own) && !Files(folder).empty()) return true;
     return false;
+}
+
+void Wake(const fs::path& user) {
+    std::lock_guard lock(g_mutex);
+    const wchar_t* name = L"wanxiang.userdb.txt";
+    if (const std::string woken = cloud::Woken(Read(Exported(user) / name)); !woken.empty()) Write(user / L"sync" / L"woken" / name, woken);
 }
 
 void Before(const fs::path& user, const std::string& own) {

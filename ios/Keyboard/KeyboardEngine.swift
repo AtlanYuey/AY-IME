@@ -160,6 +160,7 @@ final class KeyboardEngine {
     /// Waits for a pause, then lets librime merge the words of the other devices. Keys pressed
     /// meanwhile show only when it has finished, so it never begins between two words.
     func mergeWhenIdle() async -> Bool {
+        await Task.detached(priority: .utility) { RimeSyncFiles.wake() }.value
         let end = CACurrentMediaTime() + 90
         while !isReady || user.map({ $0.isComposing || $0.pause <= 8 }) ?? false {
             guard CACurrentMediaTime() < end, !Task.isCancelled else { return false }

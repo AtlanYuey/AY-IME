@@ -55,6 +55,19 @@ int main() {
     snapshots::After(user, "me", true);
     snapshots::Forget(user);
     Check("all is new for a new dictionary", snapshots::Receive(user, "phone", name, head + one) && Read(inbox) == head + one);
+
+    const std::string type = "#@/db_type\tuserdb\n#@/tick\t5\n", asleep = "wo \t\xE6\x88\x91\tc=3 d=0 t=5\n";
+    Put(snapshots::Exported(user) / name, type + one);
+    snapshots::Wake(user);
+    Check("nothing to wake", !fs::exists(sync / "woken"));
+    Put(snapshots::Exported(user) / name, type + one + asleep);
+    snapshots::Wake(user);
+    const std::string woken = Read(sync / "woken" / name);
+    Check("a word that sleeps is woken", woken.find("c=3 d=1e-09 t=5") != std::string::npos && woken.find("ni hao") == std::string::npos);
+    snapshots::Before(user, "me");
+    Check("and merged", fs::exists(sync / "woken" / name));
+    snapshots::After(user, "me", true);
+    Check("once", !fs::exists(sync / "woken"));
     fs::remove_all(user);
     std::printf(failed ? "%d FAILED\n" : "all ok\n", failed);
     return failed ? 1 : 0;

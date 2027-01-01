@@ -1263,6 +1263,7 @@ void Server::SyncOnce() {
     const std::string own = OwnInstallationId(userDir_);
     bool ok = exported_ && !snapshots::Waiting(userDir_, own);   // nothing new, here or elsewhere
     if (!ok) {
+        snapshots::Wake(userDir_);
         const std::optional<bool> merged = WhileNobodyTypes(true, [&] {
             if (!ready_) return false;
             const ULONGLONG started = GetTickCount64();

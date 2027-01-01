@@ -140,6 +140,8 @@ int main(int argc, char** argv) {
     }
     Words own;
     Check("snapshot", FromSnapshot(cases["snapshot"], own) && own.rows.size() == 5 && own.tick == 1000);
+    Check("woken", Woken(cases["snapshot"]) == cases["woken"]);
+    Check("then awake", Woken(cases["woken"]).empty() && Woken(ToSnapshot(own, "x")).empty());
     own.name = "书房的\"电脑\"";
     own.time = 1767000000000.0;
     Check("written", Write(own) == cases["written"]);

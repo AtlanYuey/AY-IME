@@ -12,6 +12,14 @@ míng tiān 	明天	c=3 d=2.5 t=1000
 nǐ hǎo 	你好	c=12 d=1 t=800
 shān chú 	删除	c=-4 d=0.5 t=100
 xiè xie 	谢谢	c=5 d=1.23456 t=999
+== woken
+# Rime user dictionary
+#@/db_name	wanxiang
+#@/db_type	userdb
+#@/rime_version	1.0
+#@/tick	1000
+#@/user_id	woken
+bú shì 	不是	c=7 d=1e-09 t=1000
 == written
 {"v":1,"tick":1000,"time":1767000000000,"name":"书房的\"电脑\""}
 bú shì 	不是	7

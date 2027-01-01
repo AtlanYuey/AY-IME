@@ -127,8 +127,23 @@ struct CloudWords: Equatable, Sendable {
     func snapshot(from user: String) -> Data {
         let time = String(format: "%.0f", tick)
         var out = "# Rime user dictionary\n#@/db_name\twanxiang\n#@/db_type\tuserdb\n#@/rime_version\t1.0\n#@/tick\t\(time)\n#@/user_id\t\(user)\n"
-        for row in rows { out += "\(row.key)\tc=\(row.commits) d=\(String(format: "%.6g", row.weight)) t=\(time)\n" }
+        for row in rows {
+            let weight = row.commits > 0 ? max(row.weight, Self.least) : row.weight
+            out += "\(row.key)\tc=\(row.commits) d=\(String(format: "%.6g", weight)) t=\(time)\n"
+        }
         return Data(out.utf8)
+    }
+
+    /// librime (since 1.19) no longer offers a word whose recent use has faded below 1e-200, however
+    /// often it was used. 0 is that as well, and `written` leaves small weights out.
+    private static let least = 1e-9
+
+    /// The words in our own export that librime does not offer any more, or soon will not, as a
+    /// snapshot that brings them back once it is merged. `nil` if there are none.
+    static func woken(_ exported: Data) -> Data? {
+        guard var words = CloudWords(snapshot: exported) else { return nil }
+        words.rows.removeAll { $0.commits < 0 || $0.weight > 1e-100 }
+        return words.rows.isEmpty ? nil : words.snapshot(from: "woken")
     }
 
     // MARK: the content of a file in the storage, before compression and encryption

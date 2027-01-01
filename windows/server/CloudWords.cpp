@@ -21,6 +21,9 @@ uint64_t Hash(std::string_view key) {
     return h;
 }
 
+// librime (since 1.19) no longer offers a word whose recent use has faded below 1e-200, however often
+// it was used. 0 is that as well, and Write leaves small weights out.
+constexpr double kLeast = 1e-9;
 double Faded(double weight, double from, double to) { return from < to ? weight * std::exp((from - to) / kFade) : weight; }
 
 bool ValidKey(std::string_view key) {
@@ -90,10 +93,18 @@ std::string ToSnapshot(const Words& words, const std::string& from) {
     std::string out = "# Rime user dictionary\n#@/db_name\twanxiang\n#@/db_type\tuserdb\n#@/rime_version\t1.0\n#@/tick\t" + tick +
                       "\n#@/user_id\t" + from + "\n";
     for (const Row& row : words.rows) {
-        std::snprintf(number, sizeof number, "\tc=%d d=%.6g t=", row.commits, row.weight);
+        const double weight = row.commits > 0 ? std::max(row.weight, kLeast) : row.weight;
+        std::snprintf(number, sizeof number, "\tc=%d d=%.6g t=", row.commits, weight);
         out += row.key + number + tick + "\n";
     }
     return out;
+}
+
+std::string Woken(std::string_view exported) {
+    Words words;
+    if (!FromSnapshot(exported, words)) return {};
+    std::erase_if(words.rows, [](const Row& row) { return row.commits < 0 || row.weight > 1e-100; });
+    return words.rows.empty() ? std::string() : ToSnapshot(words, "woken");
 }
 
 std::string Write(const Words& words) {

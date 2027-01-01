@@ -137,7 +137,7 @@ final class ScreensTests: XCTestCase {
         field.tap()
         pause(4)
         save("keyboard")
-        for _ in 0..<6 where !app.keys["空格"].exists && !app.keys["分词"].exists {
+        for _ in 0..<6 where !oursIsShown(app) {
             let globe = app.buttons["Next keyboard"].firstMatch
             // Newer versions draw the globe below the keyboard, where it cannot be asked for by name.
             if globe.exists { globe.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap() }
@@ -150,7 +150,7 @@ final class ScreensTests: XCTestCase {
         pause(1)
         save("typed-nihao")
 
-        app.keys["空格"].firstMatch.tap()
+        shownKey("空格", in: app).tap()
         pause(1)
         print("VALUE:", String(describing: field.value))
 
@@ -175,26 +175,26 @@ final class ScreensTests: XCTestCase {
         type("shijie", in: app)
         pause(1)
         save("typed-after-change")
-        app.keys["空格"].firstMatch.tap()
+        shownKey("空格", in: app).tap()
         pause(1)
         print("VALUE:", String(describing: field.value))
 
         // iOS 27 may put an empty strip above a keyboard that was open while its app was away.
-        let space = app.keys["空格"].firstMatch.frame, board = app.keyboards.firstMatch.frame
+        let space = shownKey("空格", in: app).frame, board = app.keyboards.firstMatch.frame
         XCUIDevice.shared.press(.home)
         pause(2)
         app.activate()
         pause(3)
-        if !app.keys["空格"].exists {
+        if !oursIsShown(app) {
             field.tap()
             pause(3)
         }
         save("keyboard-back")
-        print("VALUE: back again: keyboard \(board) -> \(app.keyboards.firstMatch.frame), space \(space) -> \(app.keys["空格"].firstMatch.frame)")
+        print("VALUE: back again: keyboard \(board) -> \(app.keyboards.firstMatch.frame), space \(space) -> \(shownKey("空格", in: app).frame)")
         type("women", in: app)
         pause(1)
         save("typed-back")
-        app.keys["空格"].firstMatch.tap()
+        shownKey("空格", in: app).tap()
         pause(1)
         XCTAssertTrue((field.value as? String ?? "").hasSuffix("我们"), "typing after coming back: \(String(describing: field.value))")
     }
@@ -1441,11 +1441,25 @@ final class ScreensTests: XCTestCase {
         expect(text, "56088 壹佰贰拾叁林你好 \(today.year!) 年 \(today.month!) 月 \(today.day!) 日", "the date")
     }
 
+    /// A key of the keyboard at the bottom. iOS 18 also lists the keys of a keyboard that is not on the
+    /// screen, and an iPad has room for the preview in the app at the same time.
+    private func shownKey(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        let keys = app.keys.matching(NSPredicate(format: "label == %@", name))
+        guard keys.count > 0 else { return keys.firstMatch }
+        let shown = keys.allElementsBoundByIndex.filter(\.isHittable), middle = app.frame.midY
+        return shown.first { $0.frame.midY > middle } ?? shown.first ?? keys.firstMatch
+    }
+
+    private func oursIsShown(_ app: XCUIApplication) -> Bool {
+        ["空格", "分词"].contains {
+            let key = shownKey($0, in: app)
+            return key.exists && key.isHittable && key.frame.midY > app.frame.midY
+        }
+    }
+
     private func type(_ text: String, in app: XCUIApplication) {
         for ch in text {
-            // iOS 18 keeps the keys of the system keyboard, too.
-            let keys = [String(ch).uppercased(), String(ch)].map { app.keys.matching(NSPredicate(format: "label == %@", $0)) }
-                .flatMap { $0.count > 1 ? $0.allElementsBoundByIndex.filter(\.isHittable) : [$0.firstMatch] }
+            let keys = [String(ch).uppercased(), String(ch)].map { shownKey($0, in: app) }
             guard let key = keys.first(where: \.exists) else { print("NO KEY", ch); return }
             key.tap()
         }

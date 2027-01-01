@@ -6,6 +6,7 @@
 //   received/<device>/   what a device sent last, to tell what is new the next time
 //   inbox/<device>/      what is new and was not merged yet
 //   sync/<device>/       the same while librime merges it (cloud-…: put there by Cloud.cpp)
+//   sync/woken/          own words that it has stopped offering
 //   export/              our own words, as of the last merge
 #pragma once
 
@@ -21,6 +22,9 @@ bool Receive(const std::filesystem::path& user, const std::string& device, const
 
 // Whether a merge would bring anything.
 bool Waiting(const std::filesystem::path& user, const std::string& own);
+
+// Own words that librime stopped offering go into the next merge (CloudWords.h, Woken).
+void Wake(const std::filesystem::path& user);
 
 // Right before and after the merge. `own`: the folder in `sync` that librime exports to.
 void Before(const std::filesystem::path& user, const std::string& own);

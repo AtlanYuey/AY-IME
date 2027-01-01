@@ -31,8 +31,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atlanyuey.ayime.BuildConfig
@@ -107,16 +110,38 @@ fun AboutPage(back: () -> Unit, go: (Place) -> Unit) {
     }
 }
 
+/** The paragraphs of a licence: lines that were only broken for a width are joined, the little Markdown there is gets shown. */
+private fun legal(text: String): List<AnnotatedString> {
+    val link = Regex("""\[([^\]]+)]\(([^)]+)\)""")
+    fun plain(s: String) = s.replace(link) { if (it.groupValues[2].startsWith("http")) "${it.groupValues[1]}（${it.groupValues[2].removePrefix("https://")}）" else it.groupValues[1] }.replace("`", "").replace("**", "").trim()
+    fun bold(s: String, rest: String = "") = buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(s) }; append(rest) }
+    val found = ArrayList<AnnotatedString>()
+    for (block in text.replace("\r", "").split(Regex("\n\\s*\n"))) {
+        val lines = block.lines().filter(String::isNotBlank)
+        when {
+            lines.isEmpty() -> {}
+            lines[0].startsWith("#") -> { found += bold(plain(lines[0].trimStart('#'))); if (lines.size > 1) found += AnnotatedString(plain(lines.drop(1).joinToString(" "))) }
+            lines[0].startsWith("|") -> lines.drop(2).forEach { row ->
+                val cells = row.trim().trim('|').split(" | ").map(::plain)
+                found += bold(cells[0], cells.drop(1).joinToString("") { "\n$it" })
+            }
+            lines.any { it.startsWith("  ") || it.trimStart().startsWith("- ") || it.trimStart().startsWith("* ") } -> found += AnnotatedString(lines.joinToString("\n") { plain(it) })
+            else -> found += AnnotatedString(plain(lines.joinToString(" ")))
+        }
+    }
+    return found
+}
+
 @Composable
 fun LegalPage(title: String, file: String, back: () -> Unit) {
     val context = LocalContext.current
-    val text by produceState(emptyList<String>()) {
-        value = withContext(Dispatchers.IO) { runCatching { context.assets.open("legal/$file").use { it.readBytes().decodeToString().lines() } }.getOrDefault(listOf("未找到 $file")) }
+    val text by produceState(emptyList<AnnotatedString>()) {
+        value = withContext(Dispatchers.IO) { runCatching { context.assets.open("legal/$file").use { legal(it.readBytes().decodeToString()) } }.getOrDefault(listOf(AnnotatedString("未找到 $file"))) }
     }
     Frame(title, back) { inner ->
         SelectionContainer(Modifier.padding(inner)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
-                items(text.size) { Text(text[it], fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+                items(text.size) { Text(text[it], Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodySmall) }
             }
         }
     }

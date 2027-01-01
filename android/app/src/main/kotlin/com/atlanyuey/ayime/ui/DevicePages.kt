@@ -176,13 +176,20 @@ private fun DeviceRow(peer: Peer, name: String, status: Status?, large: Boolean 
 /** The name that a person gives a device; without one it goes by what it calls itself. */
 @Composable
 private fun NameEntry(member: Member) {
-    var text by remember(member.given) { mutableStateOf(member.given) }
+    val shown = member.given.ifEmpty { member.name.ifEmpty { member.shown } }
+    var text by remember(shown) { mutableStateOf(shown) }
     var focused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    fun commit() { if (text.trim() != member.given) Sync.node.rename(member.id, text.trim()) }
+    fun commit() {
+        val name = text.trim()
+        if (name == shown) return
+        // An empty field brings back the name that the device has by itself.
+        Sync.node.rename(member.id, if (name == member.name) "" else name)
+        if (name.isEmpty()) text = shown
+    }
     DisposableEffect(Unit) { onDispose(::commit) }
     Entry(
-        text, "名称", { text = it }, Modifier.onFocusChanged { if (focused && !it.isFocused) commit(); focused = it.isFocused }, hint = member.name.ifEmpty { member.shown },
+        text, "名称", { text = it }, Modifier.onFocusChanged { if (focused && !it.isFocused) commit(); focused = it.isFocused },
         options = KeyboardOptions(imeAction = ImeAction.Done), actions = KeyboardActions { focus.clearFocus() },
     )
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -43,6 +44,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -83,6 +85,7 @@ fun Page(title: String, back: (() -> Unit)?, actions: @Composable RowScope.() ->
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Spacer(Modifier.height(0.dp))   // the distance to the title, which scrolls away
                 content()
                 Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars).padding(bottom = 24.dp))
             }
@@ -106,6 +109,9 @@ fun Frame(
             navigationIcon = { if (back != null) IconButton(back) { Sign(R.drawable.ic_left, "返回") } },
             actions = actions,
             scrollBehavior = scroll,
+            // Without the arrow there is nothing above the title but air.
+            collapsedHeight = if (back == null) 48.dp else TopAppBarDefaults.LargeAppBarCollapsedHeight,
+            expandedHeight = if (back == null) 96.dp else TopAppBarDefaults.LargeFlexibleAppBarWithoutSubtitleExpandedHeight,
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background,
             ),
@@ -259,7 +265,10 @@ fun Dial(title: String, value: String, now: Float, range: ClosedFloatingPointRan
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
-    Slider(value = now, onValueChange = change, valueRange = range, steps = steps)
+    Slider(
+        value = now, onValueChange = change, valueRange = range, steps = steps,
+        colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
+    )
 }
 
 /** A text field that fills a row. */

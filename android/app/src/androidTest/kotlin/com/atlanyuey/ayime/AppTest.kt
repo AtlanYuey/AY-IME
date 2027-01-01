@@ -250,7 +250,8 @@ class AppTest {
         val (url, password) = given("ayime-cloud").split(' ')
         val server = url.substringBeforeLast('/')
         // Alone again: the computer of the other test uses the same storage and would hand over its password.
-        hand.main { Sync.node.stop() }
+        hand.main { Settings.change { it.copy(sync = it.sync.copy(enabled = false)) } }
+        Thread.sleep(1000)
         for (slot in Sync.clouds.now.live.map { it.slot }) hand.main { com.atlanyuey.ayime.ui.Desk.disconnect(slot) }
         open("ayime://clouds")
         tap("坚果云")

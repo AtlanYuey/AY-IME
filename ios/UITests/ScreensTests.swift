@@ -259,7 +259,15 @@ final class ScreensTests: XCTestCase {
             pause(2)
             let limit = Date().addingTimeInterval(240)
             while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
+            // A slow machine shows the page late, and the field is far down on it.
+            let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label == '设置' OR elementType == %d",
+                                                                             XCUIElement.ElementType.textField.rawValue)).firstMatch
+            _ = shown.waitForExistence(timeout: 30)
             app.swipeUp()
+            for _ in 0..<5 where !app.textFields.firstMatch.exists && !app.textViews.firstMatch.exists {
+                pause(2)
+                app.swipeUp()
+            }
             let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
             for _ in 0..<3 where !field.isHittable { app.swipeUp() }
             field.tap()

@@ -332,6 +332,66 @@ final class ScreensTests: XCTestCase {
         return keys.allElementsBoundByIndex.contains { $0.exists && $0.frame.minY > app.frame.midY }
     }
 
+    /// The user wants a dark keyboard in a light system (and in the dark pass of the workflow a light one
+    /// in a dark system): iOS draws the ground in the system's colour, ours has to cover it.
+    func testOwnLook() throws {
+        continueAfterFailure = true
+        let system = ProcessInfo.processInfo.environment["LOOK"] ?? "light", wanted = system == "light" ? "dark" : "light"
+        // The keyboard reads the settings of the app only with Full Access.
+        if system == "light" { guard allowFullAccess() else { return XCTFail("no Full Access") } }
+        let app = XCUIApplication()
+        guard openTestPage(app) != nil else { return XCTFail("no keyboard") }
+        defer {
+            app.launchArguments = ["-keyboardTest"]
+            app.launch()
+            app.buttons["随系统"].tap()
+            pause(2)
+        }
+        app.buttons[wanted == "dark" ? "深色" : "浅色"].tap()
+        pause(2)
+        app.terminate()
+
+        app.launchArguments = []
+        app.launch()
+        pause(2)
+        app.swipeUp()
+        for _ in 0..<5 where !app.textFields.firstMatch.exists && !app.textViews.firstMatch.exists {
+            pause(2)
+            app.swipeUp()
+        }
+        let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+        for _ in 0..<3 where !field.isHittable { app.swipeUp() }
+        field.tap()
+        pause(3)
+        let name = "look-\(wanted)-in-\(system)"
+        for _ in 0..<2 {   // the question for the clipboard lies over everything until it is answered
+            bringOurs(app, name)
+            question("Allow Paste", "允许粘贴")?.tap()
+            pause(2)
+        }
+        print("VALUE: \(name): ours \(isOurs(app))")
+        XCTAssertTrue(isOurs(app), "not our keyboard")
+        save(name + "-keys")
+        type("nihao", in: app)
+        pause(1)
+        save(name + "-typing")
+        press("展开候选", in: app)
+        pause(1)
+        save(name + "-candidates")
+        press("收起候选", in: app)
+        pause(1)
+        app.keys["空格"].firstMatch.tap()
+        pause(1)
+        press("剪贴板", in: app)
+        pause(1)
+        save(name + "-clipboard")
+        XCUIDevice.shared.press(.home)
+        pause(3)
+        app.activate()
+        pause(4)
+        save(name + "-back")
+    }
+
     /// Settings > General > Keyboard > Keyboards > Add New Keyboard.
     private func addKeyboard() {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")

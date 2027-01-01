@@ -244,7 +244,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
 
     /// The colours always fit the background, which the system draws.
     private func refreshStyle() {
-        guard let root, view.window != nil, makeStyle().isDark != root.isDark else { return }
+        guard let root, view.window != nil, !root.fits(makeStyle()) else { return }
         refreshLayout()
         translatorChanged()
     }

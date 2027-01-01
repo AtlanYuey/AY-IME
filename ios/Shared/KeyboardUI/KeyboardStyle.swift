@@ -9,6 +9,9 @@ struct KeyboardStyle: Equatable {
     var commentFont: UIFont
     var preeditFont: UIFont
     var heightScale: CGFloat
+    /// Light or dark by the user's choice while the system's ground is the other one: white letters on
+    /// a light ground cannot be read. The keyboard then brings a ground of its own (KeyboardGround).
+    var needsOwnGround = false
 
     static let isModernDesign: Bool = {
         if #available(iOS 26.0, *) { return true }
@@ -67,7 +70,7 @@ struct KeyboardStyle: Equatable {
     /// that iOS keeps touches from a keyboard that land on a transparent place. Between the keys, a
     /// third of the letter rows, there was nothing drawn; no test inside an app shows this.
     var ground: UIColor { UIColor(white: isDark ? 0 : 1, alpha: 0.02) }
-    /// Approximates the system keyboard backdrop, for previews inside the app.
+    /// Approximates the system keyboard backdrop, for previews inside the app and for KeyboardGround.
     var previewBackground: UIColor {
         guard Self.isModernDesign else {
             return isDark ? UIColor(white: 0.133, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1)
@@ -102,7 +105,7 @@ struct KeyboardStyle: Equatable {
     }
 
     static func make(settings: AYSettings, traits: UITraitCollection, keyboardAppearance: UIKeyboardAppearance?) -> KeyboardStyle {
-        let dark: Bool
+        let dark: Bool, systemIsDark = traits.userInterfaceStyle == .dark
         switch settings.appearance.theme {
         case .light: dark = false
         case .dark: dark = true
@@ -111,7 +114,7 @@ struct KeyboardStyle: Equatable {
             // it always is when the user comes back to an app: still dark from the dark picture that
             // iOS took of it, and dark keys on the light background can hardly be seen.
             let fieldIsDark = if #available(iOS 27, *) { false } else { keyboardAppearance == .dark }
-            dark = traits.userInterfaceStyle == .dark || fieldIsDark
+            dark = systemIsDark || fieldIsDark
         }
         let resolvedTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
         let accent = UIColor(hex: settings.appearance.accent) ?? UIColor.systemBlue.resolvedColor(with: resolvedTraits)
@@ -123,7 +126,8 @@ struct KeyboardStyle: Equatable {
             candidateFont: FontRegistry.font(family: settings.appearance.fontFamily, size: size, weight: weight),
             commentFont: FontRegistry.font(family: settings.appearance.fontFamily, size: max(11, size * 0.55), weight: 400),
             preeditFont: .monospacedDigitSystemFont(ofSize: 13, weight: .regular),
-            heightScale: CGFloat(settings.keyboard.heightScale))
+            heightScale: CGFloat(settings.keyboard.heightScale),
+            needsOwnGround: settings.appearance.theme != .system && dark != systemIsDark)
     }
 }
 

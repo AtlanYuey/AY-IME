@@ -22,7 +22,10 @@ final class KeyboardRootView: UIView {
     private let toast = UILabel()
     private var toastToken = 0
 
-    var isDark: Bool { style.isDark }
+    private let ground = KeyboardGround()
+
+    /// Whether the colours are still the right ones.
+    func fits(_ new: KeyboardStyle) -> Bool { new.isDark == style.isDark && new.needsOwnGround == style.needsOwnGround }
     var barHeight: CGFloat {
         CandidateBar.preferredHeight(style: style, showPinyin: showPinyin)
     }
@@ -44,6 +47,8 @@ final class KeyboardRootView: UIView {
         super.init(frame: .zero)
         backgroundColor = style.ground
         overrideUserInterfaceStyle = style.isDark ? .dark : .light
+        ground.update(style: style)
+        addSubview(ground)
         addSubview(bar)
         addSubview(keys)
         edit.isHidden = true
@@ -112,6 +117,7 @@ final class KeyboardRootView: UIView {
         self.showPinyin = showPinyin
         backgroundColor = style.ground
         overrideUserInterfaceStyle = style.isDark ? .dark : .light
+        ground.update(style: style)
         panel.headerHeight = barHeight
         clipboard.headerHeight = barHeight
         bar.update(style: style, showPinyin: showPinyin)
@@ -288,6 +294,7 @@ final class KeyboardRootView: UIView {
         let b = space
         let h = barHeight
         let top = stripHeight
+        ground.frame = b
         strip.frame = CGRect(x: 0, y: 0, width: b.width, height: TranslateStrip.height(isLandscape: isCompact))
         bar.frame = CGRect(x: 0, y: top, width: b.width, height: h)
         keys.frame = CGRect(x: 0, y: top + h, width: b.width, height: max(0, b.height - top - h))

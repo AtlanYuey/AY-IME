@@ -16,6 +16,7 @@ struct KeyboardTestView: View {
             HStack {
                 Button("拼音在候选栏") { model.settings.appearance.showPinyin = true }
                 Button("拼音在输入框") { model.settings.appearance.showPinyin = false }
+                Button("随系统") { model.settings.appearance.theme = .system }
             }
             .buttonStyle(.bordered)
             HStack {

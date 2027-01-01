@@ -299,7 +299,9 @@ jobs:
           xcrun simctl ui "$UDID" appearance dark
           sleep 5
           dark=(-only-testing:AYIMEUITests/ScreensTests/testIcon)
-          [[ " $ONLY " == *" testBack "* ]] && dark+=(-only-testing:AYIMEUITests/ScreensTests/testBack)
+          for test in testBack testOwnLook; do
+            [[ " $ONLY " == *" $test "* ]] && dark+=("-only-testing:AYIMEUITests/ScreensTests/$test")
+          done
           TEST_RUNNER_LOOK=dark TEST_RUNNER_SHOT_DIR="$GITHUB_WORKSPACE/shots" xcodebuild -project AYIME.xcodeproj -scheme AYIME \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim "${dark[@]}" \
             test-without-building 2>&1 | grep --line-buffered -E 'error:|VALUE:|Test Case|\*\* ' || true

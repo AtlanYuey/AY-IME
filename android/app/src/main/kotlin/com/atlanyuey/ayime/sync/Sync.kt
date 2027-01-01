@@ -29,7 +29,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -76,6 +78,7 @@ object Sync : SyncHome {
         scope.launch { Settings.flow.drop(1).collect { restart(); tellSoon() } }
         scope.launch { AiStore.flow.drop(1).collect { tellSoon() } }
         scope.launch { clouds.flow.drop(1).collect { tellSoon() } }
+        scope.launch { store.flow.map { it.group.isEmpty }.distinctUntilChanged().drop(1).collect { follow() } }
         scope.launch(Dispatchers.IO) { store.identity() }
         watchNetworks()
     }
@@ -90,9 +93,15 @@ object Sync : SyncHome {
     // ---- lifetime
 
     fun need(who: Need, now: Boolean) {
-        if (if (now) !needs.add(who) else !needs.remove(who)) return
+        if (if (now) needs.add(who) else needs.remove(who)) follow()
+    }
+
+    /** Without other devices nothing has to be there when nobody looks. */
+    private val isNeeded: Boolean get() = needs.any { it != Need.SCREEN || !store.group.isEmpty }
+
+    private fun follow() {
         ending?.cancel()
-        if (needs.isNotEmpty()) return restart()
+        if (isNeeded) return restart()
         ending = scope.launch {
             delay(3000)   // the keyboard may only go from one text field to the next
             node.stop()
@@ -102,7 +111,7 @@ object Sync : SyncHome {
     private fun restart() {
         val wanted = Settings.now.sync
         if (!(wanted.enabled && wanted.ai) && AiStore.now.account) setAccount(false)
-        if (needs.isNotEmpty()) node.start(wanted)
+        if (isNeeded) node.start(wanted)
     }
 
     /** What was changed goes to the other devices a moment after the last touch. What just came from one of

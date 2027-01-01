@@ -113,6 +113,9 @@ object Hand {
     /** The candidates in the bar, or what else it offers. */
     fun candidates(): List<String> = main { view!!.bar.spots().map { it.name } }
 
+    /** The same, on the main thread. */
+    fun candidatesNow(): List<String> = view!!.bar.spots().map { it.name }
+
     // ---- fingers
 
     private fun send(down: Long, action: Int, points: List<Triple<Int, Float, Float>>) {

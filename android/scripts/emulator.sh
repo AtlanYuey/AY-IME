@@ -25,6 +25,17 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell settings put secure stylus_handwriting_enabled 0
 adb install -r -g "$PWD"/app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb install -r "$PWD"/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
+# The computers and the cloud storage that the tests talk to. 127.0.0.1 of the phone is this machine.
+if python3 -m venv "$OUT/../build/venv" && "$OUT/../build/venv/bin/pip" -q install cryptography; then
+  PY="$OUT/../build/venv/bin/python"
+  "$PY" ../ios/UITests/computer.py 47999 "$OUT" > "$OUT/link" 2> "$OUT/computer-errors.txt" &
+  "$PY" ../ios/UITests/cloud.py 47998 "$OUT" > "$OUT/cloud" 2> "$OUT/cloud-errors.txt" &
+  for file in link cloud; do
+    for _ in $(seq 40); do [ -s "$OUT/$file" ] && break; sleep 0.5; done
+    adb push "$OUT/$file" "/data/local/tmp/ayime-$file" > /dev/null
+  done
+  for port in 47998 47999 48000; do adb reverse "tcp:$port" "tcp:$port" > /dev/null; done
+fi
 adb logcat -c
 adb logcat -v time > "$OUT/logcat.txt" &
 LOG=$!

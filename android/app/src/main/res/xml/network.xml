@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- http only goes to devices at home (a NAS, a model on the computer); AiUrl and CloudHttp refuse it for
+     anything else. Such devices often bring a certificate that the user has to install. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

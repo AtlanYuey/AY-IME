@@ -1,7 +1,12 @@
 package com.atlanyuey.ayime.keyboard
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.PowerManager
 import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
@@ -13,6 +18,7 @@ import com.atlanyuey.ayime.Settings
 import com.atlanyuey.ayime.ai.AiStore
 import com.atlanyuey.ayime.engine.Deployer
 import com.atlanyuey.ayime.engine.Sense
+import com.atlanyuey.ayime.sync.Sync
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -33,9 +39,18 @@ class KeyboardService : InputMethodService() {
         scope.launch { Settings.flow.collect { controller.settingsChanged() } }
         scope.launch { AiStore.flow.collect { controller.aiChanged() } }
         scope.launch { Deployer.state.collect { controller.deployChanged() } }
+        registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
+        Sync.need(Sync.Need.SCREEN, getSystemService(PowerManager::class.java).isInteractive)
+    }
+
+    /** As long as this is the keyboard in use, the other devices are connected while somebody uses this one. */
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = Sync.need(Sync.Need.SCREEN, intent.action == Intent.ACTION_SCREEN_ON)
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screen)
+        Sync.need(Sync.Need.SCREEN, false)
         controller.disappeared()
         if (current === controller) current = null
         scope.cancel()

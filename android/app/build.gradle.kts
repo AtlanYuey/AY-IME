@@ -28,7 +28,10 @@ android {
         ndk { abiFilters += providers.gradleProperty("abis").orElse("arm64-v8a,x86_64").get().split(',') }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
         // Signing in to Google Drive needs a client made for this package and its signature.
-        buildConfigField("String", "GOOGLE_CLIENT", "\"${providers.environmentVariable("AYIME_GOOGLE_CLIENT").orElse("").get()}\"")
+        val client = providers.environmentVariable("AYIME_GOOGLE_CLIENT").orElse("").get()
+        buildConfigField("String", "GOOGLE_CLIENT", "\"$client\"")
+        // Its answer comes as a link that starts with the client, the other way round.
+        manifestPlaceholders["googleScheme"] = client.split('.').reversed().joinToString(".").ifEmpty { "com.atlanyuey.ayime.google" }
     }
 
     externalNativeBuild {

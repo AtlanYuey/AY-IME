@@ -194,6 +194,7 @@ class KeyboardView(context: Context, style: Style) : ViewGroup(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!isEnabled) return false   // only a picture: the page scrolls
         val time = e.eventTime / 1000.0
         fun place(h: Held, i: Int) {
             h.finger.x = e.getX(i) / density

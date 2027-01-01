@@ -53,4 +53,6 @@ object Histories {
         val text = json.encodeToString(history)
         queue.execute { runCatching { Folders.nextWords.writeWhole(text.encodeToByteArray()) } }
     }
+
+    fun clear() = queue.execute { Folders.nextWords.delete() }
 }

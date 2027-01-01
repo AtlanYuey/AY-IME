@@ -443,34 +443,47 @@ final class ScreensTests: XCTestCase {
             save("access-switched")
             if question("Allow Paste", "允许粘贴") == nil { closeTip(app) }
         }
-        waitForQuestion(20, orOurs: false)
-        if question("Allow Paste", "允许粘贴") == nil {   // maybe somebody has to touch the keyboard first
-            type("n", in: app)
-            waitForQuestion(10, orOurs: false)
-            save("access-typed-first")
+        waitForQuestion(15, orOurs: false)
+        // iOS 27 refuses without asking. Does it ask somebody who wants the text?
+        for (name, button) in [("panel", "剪贴板"), ("read", "读取当前剪贴板")] where question("Allow Paste", "允许粘贴") == nil {
+            press(button, in: app)
+            waitForQuestion(8, orOurs: false)
+            save("access-\(name)-first")
+            if name == "read", question("Allow Paste", "允许粘贴") == nil { press("收起剪贴板", in: app) }
         }
-        if question("Allow Paste", "允许粘贴") == nil {
-            press("剪贴板", in: app)
-            waitForQuestion(10, orOurs: false)
-            save("access-panel-first")
-        }
-        guard let allow = question("Allow Paste", "允许粘贴") else {
-            save("access-no-question")
-            tree(app, "access")
+        let asks = question("Allow Paste", "允许粘贴")
+        var pasted = ""
+        if asks == nil {
+            press("文字编辑", in: app)
+            pause(1)
+            press("粘贴", in: app)
+            waitForQuestion(8, orOurs: false)
+            save("access-paste-first")
+            press("返回键盘", in: app)
+            pause(1)
+            let text = field.value as? String ?? ""
+            print("VALUE: what 粘贴 gave: [\(text)]")
+            if text.hasPrefix("别处") { pasted = text }
+            XCTFail("iOS does not ask")
             tree(XCUIApplication(bundleIdentifier: "com.apple.springboard"), "access-system")
-            return XCTFail("iOS does not ask")
         }
         save("access-asked")
         checkWhole(app, "behind the question")
-        allow.tap()
+        (asks ?? question("Allow Paste", "允许粘贴"))?.tap()
         pause(4)
         save("access-answered")
         checkWhole(app, "after the answer")
         type("nihao", in: app)
         pause(1)
         save("access-typing")
+        // Only here it is the system that draws around our views: everything has to be sharp.
+        press("展开候选", in: app)
+        pause(1)
+        save("access-candidates")
+        press("收起候选", in: app)
+        pause(1)
         app.keys["空格"].firstMatch.tap()
-        expect(field, "你好", "the extension types")
+        expect(field, pasted + "你好", "the extension types")
 
         // Once more while the keyboard stands, and now the answer is no.
         UIPasteboard.general.string = "还有一句"
@@ -489,7 +502,7 @@ final class ScreensTests: XCTestCase {
         type("shijie", in: app)
         pause(1)
         app.keys["空格"].firstMatch.tap()
-        expect(field, "你好世界", "types after a no")
+        expect(field, pasted + "你好世界", "types after a no")
         press("关闭联想", in: app)
         pause(1)
         press("剪贴板", in: app)

@@ -141,6 +141,8 @@ enum ClipStore {
     /// says no so soon: it is no answer, and the next look tries again.
     private static let soonest: TimeInterval = 1
     private static var refused: (count: Int, times: Int, exact: Bool)?
+    /// This text was there and could not be read. Somebody who asks for it gets another try.
+    private static var unread: Int?
 
     /// Looks whether something was copied, and reads it. `exact`: it was just now, not at some time
     /// since the last look. `again`: somebody looks again soon, so a refusal may wait. `then` comes at
@@ -149,7 +151,7 @@ enum ClipStore {
         let count = UIPasteboard.general.changeCount
         let log = load()
         let isNew = count != log.boardCount
-        guard !isReading, isNew || count != log.readCount else { return then(.nothing) }
+        guard !isReading, isNew || count != log.readCount || !again && count == unread else { return then(.nothing) }
         let before = refused?.count == count ? refused : nil
         let exact = exact && before?.exact != false
         let seen = now, started = Self.started, asked = ProcessInfo.processInfo.systemUptime
@@ -169,6 +171,7 @@ enum ClipStore {
                 return then(.nothing)
             }
             refused = nil
+            unread = isRefusal ? count : nil
             @MainActor func keep(_ change: (inout ClipLog) -> Void) {
                 update {
                     change(&$0)

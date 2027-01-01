@@ -193,6 +193,7 @@ final class TranslateChoices: UIView, UICollectionViewDataSource, UICollectionVi
         flow.minimumLineSpacing = 6
         collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
         super.init(frame: .zero)
+        collection.keepEdgesSharp()
         collection.backgroundColor = .clear
         collection.alwaysBounceVertical = true
         collection.dataSource = self

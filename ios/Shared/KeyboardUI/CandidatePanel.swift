@@ -42,6 +42,7 @@ final class CandidatePanel: UIView, UICollectionViewDataSource, UICollectionView
         flow = layout
         collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
+        collection.keepEdgesSharp()
 
         preeditLabel.lineBreakMode = .byTruncatingHead
         header.addSubview(preeditLabel)

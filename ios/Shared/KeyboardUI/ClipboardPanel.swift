@@ -79,6 +79,7 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         header.addSubview(headerLine)
         addSubview(header)
 
+        table.keepEdgesSharp()
         table.backgroundColor = .clear
         table.separatorInset = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
         table.dataSource = self

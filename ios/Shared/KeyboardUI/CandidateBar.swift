@@ -77,6 +77,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         flow = layout
         collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
+        collection.keepEdgesSharp()
 
         preeditLabel.lineBreakMode = .byTruncatingHead
         addSubview(preeditLabel)

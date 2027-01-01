@@ -1,6 +1,15 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
+extension UIScrollView {
+    /// iOS 27 blurs whatever lies near an edge of a scrolling view, as if a bar were above it. In a
+    /// keyboard that is the upper half of the candidates.
+    func keepEdgesSharp() {
+        guard #available(iOS 26, *) else { return }
+        for edge in [topEdgeEffect, leftEdgeEffect, bottomEdgeEffect, rightEdgeEffect] { edge.isHidden = true }
+    }
+}
+
 /// Taps on the items of a list that can scroll: candidates, the syllables of the nine keys.
 ///
 /// The selection of a collection view gives a tap up when the finger slips ten points, when the list

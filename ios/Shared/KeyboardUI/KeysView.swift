@@ -679,6 +679,7 @@ final class T9SideList: UIView, UIScrollViewDelegate {
         super.init(frame: frame)
         layer.cornerCurve = .continuous
         clipsToBounds = true
+        scroll.keepEdgesSharp()
         scroll.showsVerticalScrollIndicator = false
         scroll.alwaysBounceVertical = true
         addSubview(scroll)

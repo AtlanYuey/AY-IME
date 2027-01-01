@@ -45,12 +45,25 @@ object DataInstaller {
     fun wordsVersion(context: Context): String =
         runCatching { com.atlanyuey.ayime.sync.json.decodeFromString<WordsManifest>(text(context, "ay_words.json")).version }.getOrDefault("")
 
+    /**
+     * The large language model (150 MB) stays in the package: its place in there goes into a small file, which our
+     * librime follows (android/patches). The package has another path after every update, so this runs at every start.
+     */
+    fun linkGrammar(context: Context) {
+        if (!Folders.rimeShared.isDirectory) return
+        val place = context.assets.openFd("rime/$GRAMMAR").use { "AYIME-PART\n${it.startOffset} ${it.length}\n${context.applicationInfo.sourceDir}\n" }
+        val file = File(Folders.rimeShared, GRAMMAR)
+        if (file.length() < 4096 && runCatching { file.readText() }.getOrNull() == place) return
+        file.writeWhole(place.encodeToByteArray())
+    }
+    private const val GRAMMAR = "wanxiang-lts-zh-hans.gram"
+
     /** Everything below `assets/[from]` of the package. */
     private fun extract(context: Context, from: String, to: File) {
         ZipFile(context.applicationInfo.sourceDir).use { zip ->
             val prefix = "assets/$from/"
             for (entry in zip.entries()) {
-                if (entry.isDirectory || !entry.name.startsWith(prefix)) continue
+                if (entry.isDirectory || !entry.name.startsWith(prefix) || entry.name.endsWith("/$GRAMMAR")) continue
                 val target = File(to, entry.name.removePrefix(prefix))
                 check(target.canonicalPath.startsWith(to.canonicalPath + File.separator))
                 target.parentFile!!.mkdirs()
@@ -70,6 +83,7 @@ object DataInstaller {
         extract(context, "rime", incoming)
         Folders.rimeShared.deleteRecursively()
         check(incoming.renameTo(Folders.rimeShared)) { "词库没有复制成功" }
+        linkGrammar(context)
         // Newer words in the package replace older downloaded ones.
         val words = wordsVersion(context)
         val newer = state.wordsVersion.isEmpty() || compareVersions(words, state.wordsVersion) > 0

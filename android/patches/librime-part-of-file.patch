@@ -1,0 +1,48 @@
+diff --git a/src/rime/dict/mapped_file.cc b/src/rime/dict/mapped_file.cc
+index 584af76..e6e4b88 100644
+--- a/src/rime/dict/mapped_file.cc
++++ b/src/rime/dict/mapped_file.cc
+@@ -28,10 +28,15 @@ class MappedFileImpl {
+     boost::interprocess::mode_t file_mapping_mode =
+         (mode == kOpenReadOnly) ? boost::interprocess::read_only
+                                 : boost::interprocess::read_write;
++    path source = file_path;
++    boost::interprocess::offset_t offset = 0;
++    size_t length = 0;  // up to the end
++    if (mode == kOpenReadOnly)
++      FindPart(source, offset, length);
+     file_ = std::make_unique<boost::interprocess::file_mapping>(
+-        file_path.c_str(), file_mapping_mode);
++        source.c_str(), file_mapping_mode);
+     region_ = std::make_unique<boost::interprocess::mapped_region>(
+-        *file_, file_mapping_mode);
++        *file_, file_mapping_mode, offset, length);
+   }
+   ~MappedFileImpl() {
+     region_.reset();
+@@ -42,6 +47,25 @@ class MappedFileImpl {
+   size_t get_size() const { return region_->get_size(); }
+ 
+  private:
++  // A file with the lines "AYIME-PART", "<offset> <length>" and "<path>" stands
++  // for a part of another file, such as the package of an Android app.
++  static void FindPart(path& source,
++                       boost::interprocess::offset_t& offset,
++                       size_t& length) {
++    const string kMagic = "AYIME-PART\n";
++    std::ifstream in(source.c_str(), std::ios::binary);
++    string magic(kMagic.size(), '\0');
++    long long start = 0, size = 0;
++    string where;
++    if (in.read(&magic[0], magic.size()) && magic == kMagic &&
++        in >> start >> size && in.ignore(1) && std::getline(in, where) &&
++        size > 0) {
++      source = path(where);
++      offset = start;
++      length = static_cast<size_t>(size);
++    }
++  }
++
+   the<boost::interprocess::file_mapping> file_;
+   the<boost::interprocess::mapped_region> region_;
+ };

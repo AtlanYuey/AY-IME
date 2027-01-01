@@ -57,7 +57,7 @@ jobs:
           path: |
             android/vendor/${{ matrix.abi }}
             android/vendor/version.txt
-          key: android-${{ matrix.abi }}-${{ hashFiles('versions.env', 'android/scripts/build-native.sh', 'shared/sense/**', 'data/sense/model.json') }}
+          key: android-${{ matrix.abi }}-${{ hashFiles('versions.env', 'android/scripts/build-native.sh', 'android/patches/**', 'shared/sense/**', 'data/sense/model.json') }}
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -80,14 +80,14 @@ jobs:
           path: |
             android/vendor/arm64-v8a
             android/vendor/version.txt
-          key: android-arm64-v8a-${{ hashFiles('versions.env', 'android/scripts/build-native.sh', 'shared/sense/**', 'data/sense/model.json') }}
+          key: android-arm64-v8a-${{ hashFiles('versions.env', 'android/scripts/build-native.sh', 'android/patches/**', 'shared/sense/**', 'data/sense/model.json') }}
           fail-on-cache-miss: true
       - uses: actions/cache/restore@v6
         with:
           path: |
             android/vendor/x86_64
             android/vendor/version.txt
-          key: android-x86_64-${{ hashFiles('versions.env', 'android/scripts/build-native.sh', 'shared/sense/**', 'data/sense/model.json') }}
+          key: android-x86_64-${{ hashFiles('versions.env', 'android/scripts/build-native.sh', 'android/patches/**', 'shared/sense/**', 'data/sense/model.json') }}
           fail-on-cache-miss: true
       - name: Java and the Android SDK
         run: |

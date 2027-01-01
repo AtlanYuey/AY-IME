@@ -45,7 +45,7 @@ android {
 
     androidResources {
         // Mapped right from the package.
-        noCompress += listOf("ttf", "gguf")
+        noCompress += listOf("ttf", "gguf", "gram")
         localeFilters += listOf("zh-rCN", "en")
     }
 

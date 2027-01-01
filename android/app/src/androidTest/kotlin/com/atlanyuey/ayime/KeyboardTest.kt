@@ -5,7 +5,9 @@ import com.atlanyuey.ayime.engine.AYSettings
 import com.atlanyuey.ayime.engine.Deployer
 import com.atlanyuey.ayime.engine.Engine
 import com.atlanyuey.ayime.engine.EngineState
+import com.atlanyuey.ayime.engine.Folders
 import com.atlanyuey.ayime.engine.Sense
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -181,5 +183,16 @@ class KeyboardTest {
         Thread.sleep(800)
         hand.log("next: ${hand.candidates()}")
         hand.picture("next")
+    }
+
+    /** librime reads the large model where it lies in the package. */
+    @Test
+    fun h_grammar() {
+        hand.open()
+        hand.type("womendou")
+        val place = File(Folders.rimeShared, "wanxiang-lts-zh-hans.gram")
+        assertTrue("only its place is a file", place.length() in 20..4095)
+        val told = Folders.logs.listFiles().orEmpty().filter(File::isFile).flatMap { it.readLines() }.filter { "gram" in it || "metadata" in it }
+        assertEquals("what librime says about it", emptyList<String>(), told)
     }
 }

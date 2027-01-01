@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import com.atlanyuey.ayime.ai.AiStore
 import com.atlanyuey.ayime.cloud.Cloud
+import com.atlanyuey.ayime.engine.DataInstaller
 import com.atlanyuey.ayime.engine.Deployer
 import com.atlanyuey.ayime.engine.Folders
 import com.atlanyuey.ayime.engine.WordsUpdater
@@ -30,6 +31,7 @@ class App : Application() {
         Sync.init(this, scope)
         KeyboardSync.init(scope)
         Cloud.init(this, scope)
+        DataInstaller.linkGrammar(this)
         Deployer.init(this, scope)
         scope.launch(Dispatchers.IO) {
             WordsUpdater.schedule(this@App)

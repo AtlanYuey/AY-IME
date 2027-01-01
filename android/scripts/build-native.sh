@@ -3,7 +3,8 @@
 # and shared/sense with llama.cpp (the version named in data/sense/model.json).
 #   build-native.sh [abi ...]      default: arm64-v8a x86_64
 # Output: android/vendor/<abi>/{lib,include}, linked into one library by android/app/src/main/cpp.
-# Everything comes from pinned upstream sources; nothing in them is modified.
+# Everything comes from pinned upstream sources; android/patches lets librime read the language model right
+# out of the package.
 # Needs: ANDROID_HOME with the NDK named in versions.env, cmake, ninja, git, curl.
 set -euo pipefail
 
@@ -27,6 +28,9 @@ if [[ ! -d "$SRC/.git" ]]; then
     https://github.com/rime/librime.git "$SRC"
 fi
 cd "$SRC"
+for patch in "$ANDROID_DIR"/patches/librime-*.patch; do
+  git apply --reverse --check "$patch" 2> /dev/null || git apply "$patch"
+done
 [[ -e deps/boost/boost/version.hpp ]] || { log "Fetching Boost headers"; ./install-boost.sh; }
 plugin() {   # <name> <repository> <commit>
   [[ -d "plugins/$1" ]] && return

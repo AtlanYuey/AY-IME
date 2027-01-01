@@ -213,7 +213,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
         applySense()
         sync.keyboardAppeared(settings: settings, hasAccess: hasAccess)
         cloud.appeared(hasAccess: hasAccess)
-        if page == .numbers { showCandidates() }
+        showCandidates()   // the field before may have left something in the bar
         deliverTouchesAtOnce()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
     }
@@ -335,13 +335,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
                 refreshSnapshot()
             }
         }
+        let pageBefore = page
         applyFieldTraits(force: false)
         hearText()
         if let root, root.isTranslating != isTranslating { translatorChanged() }
         updateAutoShift()
         refreshLayout()
         checkReturnKey(now: false)
-        if page == .numbers { showCandidates() }   // the punctuation follows the text
+        // The punctuation follows the text, and goes when another field brings the letters back.
+        if page == .numbers || page != pageBefore { showCandidates() }
     }
 
     // MARK: wiring

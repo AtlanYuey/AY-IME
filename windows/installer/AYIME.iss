@@ -1,4 +1,4 @@
-; 月影输入法 (AY-IME) for Windows — Inno Setup 6 script.
+; 月影输入法 (AY-IME) for Windows — Inno Setup 7 script.
 ;
 ; Build: ISCC /DAppVersion=0.1.0 /DStage=<path to staged files> AYIME.iss
 ; The stage folder is produced by .github/workflows/windows.yml.

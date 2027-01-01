@@ -14,7 +14,7 @@ STAGE="${1:-$WIN_DIR/build/stage}"
 WORK="${WORK:-$WIN_DIR/build/data-work}"
 REPO="${GITHUB_REPOSITORY:-AtlanYuey/AY-IME}"
 PY="$(command -v python || command -v python3)"
-FONT_VERSION="1.0"
+source "$ROOT/versions.env"
 FONT_BASE="https://github.com/AtlanYuey/AY-Fonts/releases/download/v$FONT_VERSION"
 
 unzip_to() { "$PY" -m zipfile -e "$1" "$2"; }

@@ -9,15 +9,16 @@ on:
       - 'tools/grammar/**'
       - 'tools/sense/**'
       - 'shared/**'
+      - 'versions.env'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS image (macos-26-intel when the ARM ones are out of capacity)
-        default: macos-26
+        description: macOS image (macos-26 when the new ones are out of capacity)
+        default: xcode-27
       screens:
-        description: macOS image for the pictures (an ARM one, for example macos-15)
-        default: macos-26
+        description: macOS image for the pictures (macos-26 for iOS 26, macos-15 for iOS 18)
+        default: xcode-27
       only_screens:
         description: Only the pictures, no IPA
         type: boolean
@@ -36,23 +37,27 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}-${{ inputs.only_screens && inputs.screens || 'app' }}
+  group: ios-${{ github.ref }}-${{ inputs.runner || 'xcode-27' }}-${{ inputs.only_screens && inputs.screens || 'app' }}
   cancel-in-progress: true
-
-env:
-  LIBRIME_VERSION: '1.18.0'
 
 jobs:
   # One job on purpose: macOS machines are scarce, so queue for one only once.
   app:
     name: App (unsigned IPA)
     if: ${{ !inputs.only_screens }}
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Versions
+        shell: bash
+        run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+
+      - name: Newest Xcode
+        run: ios/scripts/newest-xcode.sh
 
       - name: Restore librime for iOS
         id: cache
@@ -61,7 +66,7 @@ jobs:
           path: |
             ios/Vendor/CRime.xcframework
             ios/Vendor/CRime.version.txt
-          key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
+          key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ env.LIBRIME_LUA }}-${{ env.LIBRIME_OCTAGRAM }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
 
       - name: Build librime for iOS
         if: steps.cache.outputs.cache-hit != 'true'
@@ -153,8 +158,8 @@ jobs:
     name: Screens (simulator)
     needs: app
     if: ${{ !cancelled() && (needs.app.result == 'success' || inputs.only_screens) }}
-    runs-on: ${{ inputs.screens || 'macos-26' }}
-    timeout-minutes: 90
+    runs-on: ${{ inputs.screens || 'xcode-27' }}
+    timeout-minutes: 120
     continue-on-error: true
     env:
       GH_TOKEN: ${{ github.token }}
@@ -171,20 +176,29 @@ jobs:
           git checkout "$FROM" -- ios/Shared ios/Keyboard
           git status --short | head -20
 
+      - name: Versions
+        shell: bash
+        run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+
       - uses: actions/cache/restore@v6
         with:
           path: |
             ios/Vendor/CRime.xcframework
             ios/Vendor/CRime.version.txt
-          key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
+          key: librime-ios-${{ env.LIBRIME_VERSION }}-${{ env.LIBRIME_LUA }}-${{ env.LIBRIME_OCTAGRAM }}-${{ hashFiles('ios/scripts/build-librime.sh') }}
           fail-on-cache-miss: true
 
       - name: Newest Xcode
+        run: ios/scripts/newest-xcode.sh
+
+      # The image has Xcode before it has its simulator; that one takes minutes, so it comes in meanwhile.
+      - name: Start to fetch the simulator of this Xcode
         run: |
-          if [[ "$(xcodebuild -version | head -1)" != "Xcode 26"* ]]; then
-            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          xcrun simctl list runtimes
+          if ! xcrun simctl list runtimes -j | grep -q "\"version\" : \"$sdk"; then
+            (xcodebuild -downloadPlatform iOS > "$RUNNER_TEMP/platform.txt" 2>&1; echo "ended: $?" >> "$RUNNER_TEMP/platform.txt") &
           fi
-          xcodebuild -version
 
       - name: Restore the model library for iOS
         id: sense
@@ -218,6 +232,15 @@ jobs:
           fi
           cd ios && xcodegen generate
 
+      - name: Wait for the simulator
+        run: |
+          log="$RUNNER_TEMP/platform.txt"
+          if [ -f "$log" ]; then
+            until grep -q '^ended:' "$log"; do sleep 5; done
+            tr '\r' '\n' < "$log" | grep -v '^ *$' | tail -4
+          fi
+          xcrun simctl list runtimes
+
       - name: Build for the simulator
         env:
           BELOW: ${{ inputs.screens == 'macos-15' && 26 || 99 }}   # that image is there to try an earlier iOS
@@ -225,17 +248,7 @@ jobs:
         run: |
           set -o pipefail
           cd ios
-          udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, os, sys
-          runtimes = json.load(sys.stdin)["devices"]
-          version = lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")]
-          device = os.environ["DEVICE"]
-          newest = max((r for r in runtimes if ".iOS-" in r and any(d["name"].startswith(device) for d in runtimes[r])
-                        and version(r)[0] < int(os.environ["BELOW"])), key=version)
-          found = [d for d in runtimes[newest] if d["name"].startswith(device)]
-          chosen = next((d for d in found if "Pro" in d["name"]), found[0])
-          print("iOS", version(newest), chosen["name"], file=sys.stderr)
-          print(chosen["udid"])')
+          udid=$(python3 scripts/simulator.py "$DEVICE" "$BELOW")
           echo "UDID=$udid" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl boot "$udid"

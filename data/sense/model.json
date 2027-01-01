@@ -28,10 +28,9 @@
   "sha256": "6b9ab4f1a91fac8a0b8f92c27e366970fe38429e369364358f08dece110448ee",
   "chosen": "2026-12-29",
   "runtime": {
-    "about": "llama.cpp (MIT), as it comes inside this package",
-    "url": "https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/llama_cpp_python-0.3.38.tar.gz",
-    "folder": "llama_cpp_python-0.3.38/vendor/llama.cpp",
-    "size": 79441646,
-    "sha256": "0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f"
+    "about": "llama.cpp (MIT)",
+    "git": "https://github.com/ggml-org/llama.cpp.git",
+    "version": "v1.3.0",
+    "commit": "f1abd29bce8675f9c57a8d970e8a520b37f87b2a"
   }
 }

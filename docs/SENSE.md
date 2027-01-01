@@ -60,7 +60,7 @@
 bench <共享数据> <用户数据> wanxiang <模型.gguf 或 -> tools/sense/questions.tsv [线程数] [答案.tsv]
 ```
 
-`-` 表示不用模型。要用发布版的 `rime.dll`（1.18），Linux 发行版自带的旧 librime 取不到候选的分数。
+`-` 表示不用模型。要用发布版的 `rime.dll`（1.18 或更新），Linux 发行版自带的旧 librime 取不到候选的分数。
 
 2026-12-29 的结果（云端电脑）：
 

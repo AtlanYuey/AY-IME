@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Downloads what data/sense/model.json names and checks it.
 #   fetch.sh model <file.gguf>     the model; "from" and "convert" when it has to be converted first
-#   fetch.sh runtime <folder>      the source of llama.cpp, unpacked into the folder
+#   fetch.sh runtime <folder>      the source of llama.cpp at exactly that commit
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -48,12 +48,13 @@ case "${1:-}" in
     echo "$(value name): $2"
     ;;
   runtime)
-    mkdir -p "$2"
-    get runtime. "$2/runtime.tar.gz"
-    folder="$(value runtime.folder)"
-    tar -xzf "$2/runtime.tar.gz" -C "$2" --strip-components="$(tr -cd / <<<"$folder/" | wc -c | tr -d ' ')" "$folder"
-    rm "$2/runtime.tar.gz"
-    echo "llama.cpp: $2"
+    git init -q "$2"
+    for try in 1 2 3; do
+      git -C "$2" fetch -q --depth 1 "$(value runtime.git)" "$(value runtime.commit)" && break
+      [ "$try" -lt 3 ] && sleep 5
+    done
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$2" -c advice.detachedHead=false checkout -q "$(value runtime.commit)"
+    echo "llama.cpp $(value runtime.version): $2"
     ;;
   *) echo "fetch.sh model <file.gguf> | runtime <folder>" >&2; exit 2 ;;
 esac

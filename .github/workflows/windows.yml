@@ -7,6 +7,7 @@ on:
       - 'data/**'
       - 'shared/**'
       - 'tools/sense/**'
+      - 'versions.env'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
@@ -18,8 +19,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  LIBRIME_VERSION: '1.18.0'
-  WEBVIEW2_VERSION: '1.0.4370.26'
   # Every build gets its own version, so its text-service folder is new (see AYIME.iss).
   AYIME_VERSION: '0.1.${{ github.run_number }}'
 
@@ -30,6 +29,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+
+      - name: Versions
+        shell: bash
+        run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
 
       - name: Download librime (official Windows build, with lua/octagram/predict)
         shell: pwsh
@@ -168,16 +171,24 @@ jobs:
 
       - name: Installer
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress | Out-Null
-          }
-          if (-not (Test-Path $iscc)) { throw 'Inno Setup not available' }
-          $lang = Join-Path (Split-Path $iscc) 'Languages/ChineseSimplified.isl'
+          $tag = 'is-' + $env:INNO_VERSION.Replace('.', '_')
+          gh release download $tag -R jrsoftware/issrc -p "innosetup-$env:INNO_VERSION-x64.exe" -D deps
+          $exe = (Resolve-Path "deps/innosetup-$env:INNO_VERSION-x64.exe").Path
+          $signed = Get-AuthenticodeSignature $exe
+          Write-Host "Inno Setup $env:INNO_VERSION $($signed.Status) $($signed.SignerCertificate.Subject)"
+          if ($signed.Status -ne 'Valid') { throw 'Inno Setup is not signed' }
+          $inno = Join-Path $env:RUNNER_TEMP inno
+          $p = Start-Process $exe -Wait -PassThru `
+            -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/NOICONS', "/DIR=`"$inno`""
+          $iscc = Join-Path $inno ISCC.exe
+          if ($p.ExitCode -or -not (Test-Path $iscc)) { Get-ChildItem $inno; throw "Inno Setup cannot be used ($($p.ExitCode))" }
+          $lang = Join-Path $inno 'Languages/ChineseSimplified.isl'
           if (Test-Path $lang) { Copy-Item $lang windows/installer/ }
           else {
-            Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 5 https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl `
+            Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 5 "https://raw.githubusercontent.com/jrsoftware/issrc/$tag/Files/Languages/ChineseSimplified.isl" `
               -OutFile windows/installer/ChineseSimplified.isl
           }
           & $iscc /Qp "/DAppVersion=$env:AYIME_VERSION" "/DStage=$PWD/stage" windows/installer/AYIME.iss
@@ -218,7 +229,7 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: AYIME-windows-tests
           path: tests
@@ -265,11 +276,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: AYIME-windows-setup
           path: setup
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: AYIME-windows-tests
           path: tests

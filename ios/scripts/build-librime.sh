@@ -5,12 +5,10 @@
 # Everything is built from pinned upstream sources; nothing in librime is modified.
 set -euo pipefail
 
-LIBRIME_VERSION="${LIBRIME_VERSION:-1.18.0}"
 IOS_MIN="${IOS_MIN:-17.0}"
-PLUGINS="${PLUGINS:-hchunhui/librime-lua lotem/librime-octagram}"
-
 HERE="$(cd "$(dirname "$0")" && pwd)"
 IOS_DIR="$(cd "$HERE/.." && pwd)"
+source "$IOS_DIR/../versions.env"
 WORK="${WORK:-$IOS_DIR/Vendor/build}"
 OUT="${OUT:-$IOS_DIR/Vendor}"
 SRC="$WORK/librime"
@@ -33,10 +31,14 @@ if [[ ! -e deps/boost/boost/version.hpp ]]; then
   ./install-boost.sh
 fi
 
-for p in $PLUGINS; do
-  name="${p##*/}"; name="${name#librime-}"
-  [[ -d "plugins/$name" ]] || ./install-plugins.sh "$p"
-done
+plugin() {   # <name> <repository> <commit>
+  [[ -d "plugins/$1" ]] && return
+  git init -q "plugins/$1"
+  git -C "plugins/$1" fetch -q --depth 1 "https://github.com/$2.git" "$3"
+  git -C "plugins/$1" checkout -q FETCH_HEAD
+}
+plugin lua hchunhui/librime-lua "$LIBRIME_LUA"
+plugin octagram lotem/librime-octagram "$LIBRIME_OCTAGRAM"
 if [[ -d plugins/lua && ! -f plugins/lua/thirdparty/lua5.4/lua.h ]]; then
   log "Fetching in-tree Lua for librime-lua"
   (cd plugins/lua && bash ./action-install.sh)
@@ -111,13 +113,11 @@ build_platform() {
   cmake --build "$bdir/librime" --target rime-static
 
   log "[$sdk] merging static libraries"
-  local librime spdlog yamlcpp
+  local librime yamlcpp
   librime="$(find "$bdir/librime" -name 'librime.a' -print -quit)"
-  spdlog="$(find "$bdir/librime" -name 'libspdlog*.a' -print -quit)"
   yamlcpp="$(find "$prefix/lib" -name 'libyaml-cpp*.a' -print -quit)"
   local libs=("$librime" "$prefix/lib/libleveldb.a" "$prefix/lib/libmarisa.a"
               "$prefix/lib/libopencc.a" "$yamlcpp")
-  [[ -n "$spdlog" ]] && libs+=("$spdlog")
   rm -f "$outdir/libCRime.a"
   libtool -static -no_warning_for_no_symbols -o "$outdir/libCRime.a" "${libs[@]}"
 

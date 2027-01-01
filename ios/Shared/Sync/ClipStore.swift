@@ -137,24 +137,14 @@ enum ClipStore {
         }
     }
 
-    /// iOS 27 refuses at once, without asking anybody, while the keyboard is not quite there. Nobody
-    /// says no so soon: it is no answer, and the next look tries again.
-    private static let soonest: TimeInterval = 1
-    private static var refused: (count: Int, times: Int, exact: Bool)?
-    /// This text was there and could not be read. Somebody who asks for it gets another try.
-    private static var unread: Int?
-
     /// Looks whether something was copied, and reads it. `exact`: it was just now, not at some time
-    /// since the last look. `again`: somebody looks again soon, so a refusal may wait. `then` comes at
-    /// once if there is nothing to read.
-    static func look(share: Bool, exact: Bool, again: Bool = false, then: @escaping @MainActor (Look) -> Void) {
+    /// since the last look. `then` comes at once if there is nothing to read.
+    static func look(share: Bool, exact: Bool, then: @escaping @MainActor (Look) -> Void) {
         let count = UIPasteboard.general.changeCount
         let log = load()
         let isNew = count != log.boardCount
-        guard !isReading, isNew || count != log.readCount || !again && count == unread else { return then(.nothing) }
-        let before = refused?.count == count ? refused : nil
-        let exact = exact && before?.exact != false
-        let seen = now, started = Self.started, asked = ProcessInfo.processInfo.systemUptime
+        guard !isReading, isNew || count != log.readCount else { return then(.nothing) }
+        let seen = now, started = Self.started
         // The count starts over with every start of the device; what is on the clipboard may be old.
         let restarted = abs(started - (log.started ?? started)) > 120
 
@@ -165,13 +155,6 @@ enum ClipStore {
             note("done \(count), text \(content.text != nil)")
             // Copied again meanwhile: the next look finds that.
             guard UIPasteboard.general.changeCount == count else { return then(.nothing) }
-            let isRefusal = content.hasText && content.text == nil && !content.isPlaced && !content.isProtected
-            if again, isRefusal, ProcessInfo.processInfo.systemUptime - asked < soonest, (before?.times ?? 0) < 2 {
-                refused = (count, (before?.times ?? 0) + 1, exact)
-                return then(.nothing)
-            }
-            refused = nil
-            unread = isRefusal ? count : nil
             @MainActor func keep(_ change: (inout ClipLog) -> Void) {
                 update {
                     change(&$0)

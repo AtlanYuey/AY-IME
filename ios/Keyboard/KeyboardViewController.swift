@@ -251,7 +251,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        sync.keyboardStands()
         refreshStyle()
         refreshGlobe()
         deliverTouchesAtOnce()
@@ -514,10 +513,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
     private func makeStyle() -> KeyboardStyle {
         let style = KeyboardStyle.make(settings: settings, traits: traitCollection,
                                        keyboardAppearance: textDocumentProxy.keyboardAppearance)
+        #if DEBUG
         noteLook(style.isDark)
+        #endif
         return style
     }
 
+    #if DEBUG
     /// Who says that it is dark, each time the answers change.
     private func noteLook(_ dark: Bool) {
         let window = viewIfLoaded?.window
@@ -536,6 +538,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
 
     private var lastLook = ""
     private static let lookLog = Logger(subsystem: "com.atlanyuey.ayime", category: "look")
+    #endif
 
     private func layoutContext() -> LayoutContext {
         var c = LayoutContext()

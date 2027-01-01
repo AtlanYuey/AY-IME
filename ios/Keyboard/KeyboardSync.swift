@@ -15,7 +15,6 @@ final class KeyboardSync {
     private var hasAccess = false
     private var isVisible = false
     private var watch: Task<Void, Never>?
-    private var hasLooked = false
 
     /// Runs librime's merge once nothing is being composed. Provided by the controller.
     var mergeDictionary: (@MainActor () async -> Bool)? {
@@ -49,24 +48,16 @@ final class KeyboardSync {
             suggestion = nil
             return
         }
+        look(exact: false)
         node.start(settings.sync)
         changed()
-    }
-
-    /// The keyboard is on the screen. iOS 27 lets nobody read the clipboard before that.
-    func keyboardStands() {
-        guard isVisible, hasAccess else { return }
         watch?.cancel()
-        hasLooked = false
         // Copied while the keyboard stands: the others have it a moment later.
         watch = Task { [weak self] in
-            var wait = 400
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(wait))
+                try? await Task.sleep(for: .milliseconds(1500))
                 guard !Task.isCancelled, let self else { return }
-                self.look(exact: self.hasLooked)
-                self.hasLooked = true
-                wait = 1500
+                self.look(exact: true)
                 if self.suggestion != nil { self.changed() }   // it is not offered for ever
             }
         }
@@ -78,7 +69,7 @@ final class KeyboardSync {
         watch = nil
         node.stop()
         suggestion = nil
-        guard hasAccess, hasLooked else { return }
+        guard hasAccess else { return }
         let time = ClipStore.now
         ClipStore.update { $0.looked = time }
     }
@@ -87,7 +78,7 @@ final class KeyboardSync {
     private func look(exact: Bool) {
         guard hasAccess else { return }
         guard sendsCopies else { return ClipStore.glance() }
-        ClipStore.look(share: true, exact: exact, again: true) { [weak self] look in
+        ClipStore.look(share: true, exact: exact) { [weak self] look in
             guard let self, self.isVisible else { return }   // gone before the user answered
             switch look {
             case .copied:

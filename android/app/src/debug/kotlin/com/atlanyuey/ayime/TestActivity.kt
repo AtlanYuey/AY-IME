@@ -1,6 +1,7 @@
 package com.atlanyuey.ayime
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
@@ -50,7 +51,5 @@ class TestActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(column); setBackgroundColor(if (isNight()) Color.BLACK else Color.WHITE) })
     }
 
-    private fun isNight() = resources.configuration.isNightModeActive()
-    private fun android.content.res.Configuration.isNightModeActive() =
-        uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private fun isNight() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 }

@@ -254,6 +254,60 @@ final class ScreensTests: XCTestCase {
         XCTAssertFalse(isOurs(app), "a tap on the globe does not switch")
     }
 
+    /// Away to the Home Screen and back, sooner or later: iOS takes pictures of the app in light and dark
+    /// meanwhile. The keyboard has to type afterwards and has to have its own colours (see the pictures).
+    func testBack() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "testKeyboard does it on an iPhone")
+        continueAfterFailure = true
+        addKeyboard()
+        let app = XCUIApplication()
+        app.launch()
+        pause(2)
+        let limit = Date().addingTimeInterval(240)
+        while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
+        app.swipeUp()
+        let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+        for _ in 0..<3 where !field.isHittable { app.swipeUp() }
+        field.tap()
+        pause(3)
+        closeTip(app)
+        save("back-system")
+        func leave(_ seconds: TimeInterval) {
+            XCUIDevice.shared.press(.home)
+            pause(seconds)
+            app.activate()
+            pause(3)
+        }
+        leave(2)
+        save("back-system-2")   // the system's keyboard, to compare
+
+        guard chooseOurs(app, "back") else { return XCTFail("our keyboard does not come up") }
+        let key = shownKey("W", in: app)
+        guard key.exists else { return XCTFail("no key W") }
+        let place = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: key.frame.midX, dy: key.frame.midY))
+        func text() -> String { field.value as? String ?? "" }
+        func types(_ when: String) {   // by place: the test may not see the keys
+            let before = text(), keys = app.keys.count
+            place.tap()
+            pause(1.5)
+            let after = text()
+            print("VALUE: \(when): \(keys) keys, ours \(isOurs(app)), typed \(after != before): [\(before)] -> [\(after)]")
+            save("back-" + when)
+            XCTAssertNotEqual(before, after, "\(when): the key does nothing")
+        }
+        types("before")
+        for seconds in [2.0, 6.0, 15.0, 2.0] {
+            leave(seconds)
+            save("back-after-\(Int(seconds))")
+            types("after-\(Int(seconds))-typed")
+            pause(6)
+            types("after-\(Int(seconds))-later")
+        }
+        field.tap()
+        pause(2)
+        types("field-tapped")
+    }
+
     /// iOS gives its own key the same name in Chinese; the language key only we have.
     private static let globe = "下一个键盘"
     /// The first page of the app shows a picture of the keyboard with the same keys, further up.

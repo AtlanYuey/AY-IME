@@ -107,8 +107,11 @@ struct KeyboardStyle: Equatable {
         case .light: dark = false
         case .dark: dark = true
         case .system:
-            // What a field asks for reaches the traits too; the field's own answer can be old.
-            dark = traits.userInterfaceStyle == .dark || keyboardAppearance == .dark
+            // What a field asks for reaches the traits too; the field's own answer can be old. On iOS 27
+            // it always is when the user comes back to an app: still dark from the dark picture that
+            // iOS took of it, and dark keys on the light background can hardly be seen.
+            let fieldIsDark = if #available(iOS 27, *) { false } else { keyboardAppearance == .dark }
+            dark = traits.userInterfaceStyle == .dark || fieldIsDark
         }
         let resolvedTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
         let accent = UIColor(hex: settings.appearance.accent) ?? UIColor.systemBlue.resolvedColor(with: resolvedTraits)

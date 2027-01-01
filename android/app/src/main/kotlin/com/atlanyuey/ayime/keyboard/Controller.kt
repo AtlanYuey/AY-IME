@@ -207,7 +207,7 @@ class Controller(private val service: InputMethodService, scope: CoroutineScope)
         translator.onChange = ::translatorChanged
         translator.onCommit = ::insertIntoDocument
         sync.onChange = ::syncChanged
-            feedback.configure(settings.keyboard)
+        feedback.configure(settings.keyboard)
     }
 
     // ---- lifetime

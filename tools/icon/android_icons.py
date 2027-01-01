@@ -13,14 +13,14 @@ ICONS = {   # name in the app: name in Lucide; "+" fills it
     "expand": "chevrons-up-down", "nine_keys": "grid-3x3", "keyboard": "keyboard", "clipboard": "clipboard-list",
     "paste": "clipboard-paste", "cursor": "text-cursor-input", "close": "x", "line_start": "arrow-left-to-line",
     "line_end": "arrow-right-to-line", "text_start": "arrow-up-to-line", "text_end": "arrow-down-to-line", "copy": "copy",
-    "cut": "scissors", "trash": "trash-2", "send": "arrow-up", "retry": "rotate-cw", "hide": "keyboard-off",
-    "check": "check", "plus": "plus", "minus": "minus", "edit": "pencil", "palette": "palette", "devices": "monitor-smartphone",
-    "computer": "monitor", "laptop": "laptop", "phone": "smartphone", "tablet": "tablet", "cloud": "cloud", "cloud_off": "cloud-off",
-    "sync": "refresh-cw", "translate": "languages", "words": "book-a", "fire": "flame", "settings": "settings-2", "typing": "type",
-    "link": "link", "external": "external-link", "qr": "qr-code", "scan": "scan-line", "eye": "eye", "eye_off": "eye-off",
-    "info": "info", "warning": "triangle-alert", "key": "key-round", "sparkles": "sparkles", "font": "a-large-small",
-    "vibrate": "vibrate", "drive": "hard-drive", "test": "message-square-text", "more": "ellipsis-vertical", "license": "scale",
-    "done": "circle-check", "circle": "circle", "logout": "log-out", "search": "search", "wifi": "wifi", "star": "star",
+    "cut": "scissors", "trash": "trash-2", "send": "arrow-up", "retry": "rotate-cw",
+    "check": "check", "plus": "plus", "edit": "pencil", "palette": "palette", "devices": "monitor-smartphone",
+    "computer": "monitor", "phone": "smartphone", "tablet": "tablet", "cloud": "cloud", "cloud_off": "cloud-off",
+    "sync": "refresh-cw", "translate": "languages", "words": "book-a", "typing": "type",
+    "link": "link", "external": "external-link", "scan": "scan-line", "eye_off": "eye-off",
+    "info": "info", "warning": "triangle-alert", "key": "key-round",
+    "vibrate": "vibrate", "drive": "hard-drive",
+    "done": "circle-check", "logout": "log-out", "search": "search", "wifi": "wifi",
 }
 NS = "{http://www.w3.org/2000/svg}"
 

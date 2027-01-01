@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.atlanyuey.ayime.R
 import com.atlanyuey.ayime.sync.PairingLink
@@ -76,7 +77,7 @@ fun ScanPage(back: () -> Unit) {
     LaunchedEffect(owner) {
         val queue = Executors.newSingleThreadExecutor()
         val cameras = try { ProcessCameraProvider.awaitInstance(context) } catch (_: Exception) { said = "打不开相机"; return@LaunchedEffect }
-        val main = context.mainExecutor
+        val main = ContextCompat.getMainExecutor(context)
         var done = false
         val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
         analysis.setAnalyzer(queue, Reader { text ->

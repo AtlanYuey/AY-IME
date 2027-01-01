@@ -64,7 +64,10 @@ android {
     }
 
     packaging { resources.excludes += listOf("META-INF/*", "DebugProbesKt.bin", "kotlin/**") }
-    lint { disable += "MissingTranslation" }
+    lint {
+        // The views are made in code and live as long as the process; http is for devices at home (network.xml).
+        disable += setOf("MissingTranslation", "ViewConstructor", "StaticFieldLeak", "UseKtx", "AcceptsUserCertificates", "InsecureBaseConfiguration", "ChromeOsAbiSupport")
+    }
 }
 
 kotlin { jvmToolchain(21) }

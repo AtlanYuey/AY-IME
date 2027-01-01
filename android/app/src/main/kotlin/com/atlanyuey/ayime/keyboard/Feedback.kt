@@ -49,16 +49,16 @@ class Feedback(context: Context) {
 
     fun keyDown(key: KeyModel) {
         val effect = tick
-        val click = if (!sound) -1 else when (key.action) {
+        val click = when (key.action) {
             KeyAction.Backspace -> AudioManager.FX_KEYPRESS_DELETE
             KeyAction.Space -> AudioManager.FX_KEYPRESS_SPACEBAR
             KeyAction.Return -> AudioManager.FX_KEYPRESS_RETURN
             else -> AudioManager.FX_KEYPRESS_STANDARD
         }
-        if (effect == null && click < 0) return
+        if (effect == null && !sound) return
         handler.post {
             effect?.let(::vibrate)
-            if (click >= 0) audio.playSoundEffect(click, 0.4f)
+            if (sound) audio.playSoundEffect(click, 0.4f)
         }
     }
 

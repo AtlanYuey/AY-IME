@@ -3,7 +3,6 @@ package com.atlanyuey.ayime.keyboard
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.RectF
-import android.text.Layout as TextLayout
 import android.text.StaticLayout
 import android.text.TextUtils
 import kotlin.math.floor
@@ -88,7 +87,7 @@ class TranslateStrip(context: Context, style: Style) : Part(context, style) {
         val font = pen.font(15f, if (c.phase == TranslateContent.Phase.READY) 500 else 400)
         val most = if (empty || h < 56) 1 else 2
         lines = StaticLayout.Builder.obtain(text, 0, text.length, font, room.toInt()).setMaxLines(most).setEllipsize(TextUtils.TruncateAt.END)
-            .setIncludePad(false).setBreakStrategy(TextLayout.BREAK_STRATEGY_SIMPLE).build()
+            .setIncludePad(false).build()
         val height = lines!!.height.toFloat()
         if (empty) {
             result.frame.set(x, middle - height / 2, x + room, middle + height / 2)

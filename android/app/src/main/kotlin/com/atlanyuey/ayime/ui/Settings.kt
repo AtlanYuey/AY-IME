@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -106,10 +108,9 @@ private fun Dot(value: String, name: String, selected: Boolean, choose: () -> Un
 
 @Composable
 private fun wallpaper(dark: Boolean): List<Color> {
-    val context = LocalContext.current
     if (Build.VERSION.SDK_INT < 31) return listOf(Color.Gray)
     return (if (dark) listOf(android.R.color.system_accent1_300, android.R.color.system_accent2_300, android.R.color.system_accent3_300)
-    else listOf(android.R.color.system_accent1_600, android.R.color.system_accent2_600, android.R.color.system_accent3_600)).map { Color(context.getColor(it)) }
+    else listOf(android.R.color.system_accent1_600, android.R.color.system_accent2_600, android.R.color.system_accent3_600)).map { colorResource(it) }
 }
 
 @Composable
@@ -117,7 +118,7 @@ fun FontPage(back: () -> Unit) {
     val context = LocalContext.current
     val settings by Settings.flow.collectAsStateWithLifecycle()
     val now = settings.appearance.fontFamily
-    var version by remember { mutableStateOf(0) }
+    var version by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<Fonts.Imported?>(null) }
     var busy by remember { mutableStateOf(false) }

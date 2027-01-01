@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,7 +85,7 @@ fun openAppSettings(context: Context) {
 @Composable
 fun localNetwork(then: (Boolean) -> Unit): () -> Unit {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), then)
-    return { if (Sync.isAllowed || Build.VERSION.SDK_INT < 37) then(true) else ask.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }
+    return { if (Sync.isAllowed) then(true) else ask.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }
 }
 
 @Composable

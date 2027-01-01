@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.RectF
-import android.text.Layout as TextLayout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
@@ -85,7 +84,7 @@ class ClipboardPanel(context: Context, style: Style) : Part(context, style) {
             // Runs of blanks become one, so that texts of many lines stay readable in two.
             val s = item.clip.text.take(400).trim().replace(Regex("\\s+"), " ")
             val layout = StaticLayout.Builder.obtain(s, 0, s.length, body, width).setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END)
-                .setIncludePad(false).setBreakStrategy(TextLayout.BREAK_STRATEGY_SIMPLE).build()
+                .setIncludePad(false).build()
             rows += layout
             tops[i + 1] = tops[i] + layout.height + META + 22
         }

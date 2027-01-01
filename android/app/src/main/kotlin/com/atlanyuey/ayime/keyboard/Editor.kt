@@ -62,12 +62,13 @@ class Editor(private val service: InputMethodService) {
         anchor = -1
         text.reset()
         val from = min(info.initialSelStart, info.initialSelEnd)
-        hasSelection = info.initialSelStart != info.initialSelEnd
+        position = from
+        end = max(info.initialSelStart, info.initialSelEnd)
+        hasSelection = position != end
         if (Build.VERSION.SDK_INT >= 30) {
             val before = info.getInitialTextBeforeCursor(TextMirror.MEMORY, 0)
             if (before != null) return text.told(before, info.getInitialTextAfterCursor(TextMirror.MEMORY, 0), from)
         }
-        position = from
         ask()
     }
 
@@ -80,6 +81,7 @@ class Editor(private val service: InputMethodService) {
 
     /** What the app reported last. */
     private var position = -1
+    private var end = -1
     private val again = Runnable { ask() }
 
     /** Asks for the text around the caret. */
@@ -88,35 +90,46 @@ class Editor(private val service: InputMethodService) {
         val connection = connection ?: return
         if (hasMarked) return   // it would count as text; asked again after the word
         val edits = text.edits
-        val caret = position
         queue.execute {
-            val before = runCatching { connection.getTextBeforeCursor(TextMirror.MEMORY, 0) }.getOrNull()
-            val after = if (before == null) null else runCatching { connection.getTextAfterCursor(TextMirror.MEMORY, 0) }.getOrNull()
+            val answer = runCatching { read(connection) }.getOrNull()
             main.post {
-                if (connection !== this.connection || before == null) return@post
+                if (connection !== this.connection || answer == null) return@post
                 if (edits != text.edits || hasMarked) {
                     main.postDelayed(again, 200)   // typed on meanwhile
                 } else {
-                    text.told(before, after, caret)
+                    text.told(answer.before, answer.after, if (answer.caret >= 0) answer.caret else position)
                     onTold()
                 }
             }
         }
     }
 
+    private class Answer(val before: CharSequence, val after: CharSequence?, val caret: Int)
+
+    private fun read(connection: InputConnection): Answer? {
+        if (Build.VERSION.SDK_INT >= 31) connection.getSurroundingText(TextMirror.MEMORY, TextMirror.MEMORY, 0)?.let { s ->
+            val from = min(s.selectionStart, s.selectionEnd).coerceIn(0, s.text.length)
+            val to = max(s.selectionStart, s.selectionEnd).coerceIn(from, s.text.length)
+            return Answer(s.text.subSequence(0, from), s.text.subSequence(to, s.text.length), if (s.offset >= 0) s.offset + from else -1)
+        }
+        val before = connection.getTextBeforeCursor(TextMirror.MEMORY, 0) ?: return null
+        return Answer(before, connection.getTextAfterCursor(TextMirror.MEMORY, 0), -1)
+    }
+
     /** From the app, after every change, in order but a moment late. */
     fun reported(start: Int, end: Int, markedStart: Int, markedEnd: Int) {
+        if (start < 0) return
         val at = min(start, end)
         position = at
-        if (isChoosing) {
-            val caret = if (start == end) at else if (at == anchor) max(start, end) else at
-            if (!text.reported(caret) && !text.isKnown) ask()
+        this.end = max(start, end)
+        if (text.reported(if (isChoosing && at == anchor) this.end else at)) {
+            if (!isChoosing) hasSelection = start != end
             return
         }
-        hasSelection = start != end
-        if (text.reported(at)) return
         // The caret in the pinyin, or behind it.
         if (hasMarked && markedStart >= 0 && at in markedStart..markedEnd) return
+        anchor = -1
+        hasSelection = start != end
         onMoved()
         main.removeCallbacks(again)
         main.postDelayed(again, 30)
@@ -188,8 +201,23 @@ class Editor(private val service: InputMethodService) {
         text.deletedBefore(units)
     }
 
+    /** An empty pair, the caret in its middle. */
+    fun deleteAround() {
+        val connection = connection ?: return
+        connection.deleteSurroundingText(1, 1)
+        text.deletedAfter(1)
+        text.deletedBefore(1)
+    }
+
+    /** What [body] does is one change for the app. */
+    fun together(body: () -> Unit) {
+        val connection = connection ?: return body()
+        connection.beginBatchEdit()
+        body()
+        connection.endBatchEdit()
+    }
+
     fun enter() {
-        marked = ""
         if (takesKeys) {
             key(KeyEvent.KEYCODE_ENTER)
             return
@@ -234,9 +262,9 @@ class Editor(private val service: InputMethodService) {
     /** By characters, negative to the left. */
     fun step(count: Int) {
         if (count == 0) return
-        if (hasSelection && !isChoosing && canPlace) {   // to the end of the selection, as a caret does
+        if (hasSelection && !isChoosing && !takesKeys && position >= 0) {   // to its end, as a caret does
             hasSelection = false
-            val at = if (count < 0) text.caret else text.caret + max(0, selected - text.caret)
+            val at = if (count < 0) position else end
             connection?.setSelection(at, at)
             return forget()
         }
@@ -245,8 +273,6 @@ class Editor(private val service: InputMethodService) {
         val units = list.sumOf { it.length }
         if (units > 0) place(if (count < 0) -units else units)
     }
-
-    private val selected: Int get() = text.caret + 1
 
     /** By lines as they are seen. */
     fun line(down: Boolean) {
@@ -292,9 +318,10 @@ class Editor(private val service: InputMethodService) {
         connection?.setSelection(text.caret, text.caret)
     }
 
-    /** What the arrows have chosen, as far as it is known. */
+    /** What the arrows have chosen, as far as it is known, and its length. */
     val chosen: String
         get() = if (!isChoosing) "" else if (anchor < text.caret) text.before.takeLast(text.caret - anchor) else text.after.take(anchor - text.caret)
+    val chosenLength: Int get() = if (isChoosing) abs(text.caret - anchor) else 0
 
     /** The selected text, whoever selected it. */
     fun selected(then: (String) -> Unit) {
@@ -319,7 +346,11 @@ class Editor(private val service: InputMethodService) {
     fun clearBefore(then: (String) -> Unit) {
         val connection = connection ?: return
         letGo()
-        if (takesKeys) return
+        if (takesKeys) {
+            val line = text.before.substringAfterLast('\n')
+            if (line.isNotEmpty()) delete(characters(line).size)
+            return then(line)
+        }
         queue.execute {
             val s = runCatching { connection.getTextBeforeCursor(MOST, 0)?.toString() }.getOrNull().orEmpty()
             main.post {

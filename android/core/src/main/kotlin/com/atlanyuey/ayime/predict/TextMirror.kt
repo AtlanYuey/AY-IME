@@ -116,7 +116,7 @@ class TextMirror {
 
     /** The Chinese characters right in front of the caret, which the engine's language model looks at;
      *  none behind a comma, a number or a Latin word. */
-    val chinese: String get() = before.takeLast(CONTEXT).takeLastWhile { it in '\u4e00'..'\u9fff' || it in '\u3400'..'\u4dbf' || it == '〇' }
+    val chinese: String get() = chinese(before)
 
     /** What the small model reads. */
     val line: String get() = before.takeLast(SENSE)
@@ -129,5 +129,8 @@ class TextMirror {
         const val MEMORY = 1000
         private const val CONTEXT = 8
         private const val SENSE = 80
+
+        fun chinese(line: String): String =
+            line.takeLast(CONTEXT).takeLastWhile { it in '\u4e00'..'\u9fff' || it in '\u3400'..'\u4dbf' || it == '〇' }
     }
 }

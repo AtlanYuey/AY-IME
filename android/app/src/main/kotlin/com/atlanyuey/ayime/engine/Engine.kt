@@ -12,6 +12,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 interface EngineUser {
     fun engineChanged()
 
+    /** There is newly compiled data: [Engine.reload] as soon as no word is being typed. */
+    fun deployed()
+
     /** A word is being typed. */
     val isComposing: Boolean
 
@@ -117,11 +120,9 @@ object Engine {
         user?.engineChanged()
     }
 
-    /** New data was compiled: changes over as soon as no word is being typed ([reloadWhenIdle] of the
-     *  keyboard calls again). */
+    /** New data was compiled. Without a keyboard it is read when one appears. */
     fun deployed() {
-        if (user?.isComposing == true) return
-        reload()
+        if (status != Status.IDLE) user?.deployed()
     }
 
     val isStale: Boolean get() = status == Status.READY && EngineState.load().deployed != loaded

@@ -83,6 +83,8 @@ librime 从 1.19 起不再给出「最近使用」权重小于 1e-200 的词，�
 ## 网盘
 
 - **WebDAV**：`PROPFIND`、`MKCOL`、`GET`、`PUT`、`DELETE`，Basic 认证，只接受 https；家里的设备可以用 http。不跟随重定向。
-- **Google Drive**：权限只有 `drive.file`，看不到输入法以外的文件。登录用系统浏览器和 PKCE。配对过的电脑用手机的登录，不必再登录一次。
+- **Google Drive**：权限只有 `drive.file`，看不到输入法以外的文件。iOS 和 Windows 登录用系统浏览器和 PKCE，得到的登录由组里所有设备共用，不必再登录一次。Google 在 Android 上只允许用手机自己的 Google 服务登录：账号里写 `"client":"android"`，没有 `refresh`，iOS 和 Windows 会忽略它，同一个人的另一台 Android 设备可以直接用。组里已经有能用的登录时，Android 用那一个。
+
+  Google 按包名和签名认出 Android 版，安装包里没有编号。用自己的签名编译时，要在 [Google Cloud 控制台](https://console.cloud.google.com/auth/clients)新建一个「Android」客户端，填 `com.atlanyuey.ayime` 和签名证书的 SHA-1。
 - **iCloud 云盘**：容器 `iCloud.com.atlanyuey.ayime`。Windows 上用「iCloud」应用同步到本机的文件夹。苹果没有给 Android 提供接口，Android 只把这个账号原样转告组里的其他设备，自己用 WebDAV、Google Drive 或局域网。
 - **文件夹**（Windows）：OneDrive、Syncthing、NAS 等。这是每台电脑自己的事，不会传给其他设备。

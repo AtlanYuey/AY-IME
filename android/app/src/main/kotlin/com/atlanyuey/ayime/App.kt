@@ -29,7 +29,7 @@ class App : Application() {
         Clips.init(this)
         Sync.init(this, scope)
         KeyboardSync.init(scope)
-        Cloud.init(scope)
+        Cloud.init(this, scope)
         Deployer.init(this, scope)
         scope.launch(Dispatchers.IO) {
             WordsUpdater.schedule(this@App)

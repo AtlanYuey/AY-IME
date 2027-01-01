@@ -25,6 +25,7 @@ AY-IME 在构建时下载并打包以下组件。它们不存放在本仓库中�
 | [AndroidX 与 Jetpack Compose](https://developer.android.com/jetpack/androidx)（Material 3、Navigation 3、CameraX、WorkManager 等） | Android 版的界面、扫码与后台更新 | Apache-2.0 |
 | [Kotlin](https://github.com/JetBrains/kotlin)、[kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)、[kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) | Android 版的语言与标准库 | Apache-2.0 |
 | [OkHttp 与 Okio](https://github.com/square/okhttp) | Android 版的网络请求 | Apache-2.0 |
+| [Google Play services（登录）](https://developers.google.com/android/guides/setup) | Android 版登录 Google Drive | [Android SDK 许可协议](https://developer.android.com/studio/terms)（非开源，原样使用） |
 | [ZXing](https://github.com/zxing/zxing) | Android 版的二维码 | Apache-2.0 |
 | [Lucide](https://github.com/lucide-icons/lucide)（部分源自 [Feather](https://github.com/feathericons/feather)，Cole Bemis） | Android 版的图标（改成矢量资源存放在本仓库） | ISC；源自 Feather 的为 MIT |
 | [LobeHub Icons](https://github.com/lobehub/lobe-icons) | AI 服务图标（`data/ai/icons`，存放在本仓库） | MIT（各标志的商标权归原公司所有） |

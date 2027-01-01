@@ -35,7 +35,7 @@ data class CloudAccount(
     val isValid: Boolean
         get() = when (kind) {
             "webdav" -> deleted || (password.isNotEmpty() && AiUrl.problem(url) == null)
-            "gdrive" -> deleted || (password.isNotEmpty() && refresh.isNotEmpty() && client.isNotEmpty())
+            "gdrive" -> deleted || (password.isNotEmpty() && (client == GoogleDrive.PHONE || (refresh.isNotEmpty() && client.isNotEmpty())))
             "icloud" -> deleted || password.isNotEmpty()
             else -> false
         }

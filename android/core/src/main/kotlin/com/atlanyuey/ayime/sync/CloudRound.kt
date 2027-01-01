@@ -222,6 +222,14 @@ class CloudSetup(private val store: CloudStore, private val setup: Setup, privat
         if (typed.isNotEmpty() && password == null) throw CloudProblem("password-typo")
         // One password for everything is enough: a new storage gets that of the others.
         val before = store.now
+        // A sign-in that came from a computer or an iPhone serves the whole group, one of this phone only phones.
+        if (account.client == GoogleDrive.PHONE) before[account.slot]?.takeIf { !it.deleted && it.refresh.isNotEmpty() }?.let { shared ->
+            try {
+                shared.open(http)?.list()
+                account = shared
+            } catch (_: CloudProblem) {
+            }
+        }
         val known = (listOfNotNull(before[account.slot]) + before.live.sortedByDescending { it.modified }).map { it.password }.filter { it.isNotEmpty() }.distinct()
         val drive = account.open(http) ?: throw CloudProblem("server")
         val files = drive.list().ifEmpty { drive.list() }.filter { it.device != before.id }   // the folder may just have been made

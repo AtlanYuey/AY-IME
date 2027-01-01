@@ -3,11 +3,14 @@ package com.atlanyuey.ayime.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +54,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+private const val ELSEWHERE = "可以在 iPhone 或电脑上连接 Google Drive，再让这台设备进同一个组，就会自动接上"
+
 object CloudText {
     fun name(kind: String) = when (kind) { "icloud" -> "iCloud 云盘"; "gdrive" -> "Google Drive"; "webdav" -> "WebDAV"; else -> "网盘" }
     fun sign(kind: String) = when (kind) { "icloud" -> R.drawable.ic_cloud; "gdrive" -> R.drawable.ic_drive; else -> R.drawable.ic_cloud }
@@ -66,7 +71,9 @@ object CloudText {
         "auth" -> "账号或密码不对，或者登录已失效"
         "denied" -> "没有完成授权"
         "scope" -> "登录时没有勾选「查看、修改、创建和删除您用于此应用的 Google 云端硬盘文件」，请重新登录并勾选"
-        "client" -> "这个安装包里没有 Google 的应用编号，不能在这里登录。可以在 iPhone 或电脑上连接 Google Drive，再让这台设备进同一个组，就会自动接上"
+        "client" -> "Google 还不认识这个安装包：它的包名和签名没有在 Google 后台登记。$ELSEWHERE"
+        "play" -> "这台设备没有 Google 服务，不能在这里登录。$ELSEWHERE"
+        "google" -> "Google 服务没有完成登录，请稍后再试"
         "forbidden" -> "网盘拒绝了访问"
         "offline" -> "连不上网盘，请检查网络或代理"
         "timeout" -> "网盘没有回应"
@@ -119,7 +126,7 @@ private fun StorageRow(account: CloudAccount, isOn: Boolean, large: Boolean = fa
 
 @Composable
 fun CloudsPage(back: () -> Unit, go: (Place) -> Unit) {
-    val context = LocalContext.current
+    val google = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { Desk.signedIn(it.data) }
     val settings by Settings.flow.collectAsStateWithLifecycle()
     val data by Sync.clouds.flow.collectAsStateWithLifecycle()
     val now by Desk.cloud.collectAsStateWithLifecycle()
@@ -132,7 +139,9 @@ fun CloudsPage(back: () -> Unit, go: (Place) -> Unit) {
         }
         Group(if (data.live.isEmpty()) "选择网盘" else "再连一个", "可以同时连几个。只需在一台设备上设置，组里的其他设备会自动接上。", now.problem?.let(CloudText::problem)) {
             row {
-                Item("Google Drive", "登录一次，只能看到输入法自己的文件", lead = { Badge(R.drawable.ic_drive, Hue.blue) }, enabled = now.working == null, busy = now.working == "gdrive") { Desk.signInToGoogle(context) }
+                Item("Google Drive", "登录一次，只能看到输入法自己的文件", lead = { Badge(R.drawable.ic_drive, Hue.blue) }, enabled = now.working == null, busy = now.working == "gdrive") {
+                    Desk.signInToGoogle { runCatching { google.launch(IntentSenderRequest.Builder(it).build()) }.onFailure { Desk.signedIn(null) } }
+                }
             }
             row { Item("WebDAV", "坚果云、Nextcloud、群晖等", lead = { Badge(R.drawable.ic_cloud, Hue.blue) }, enabled = now.working == null) { go(Place.WebDav) } }
         }

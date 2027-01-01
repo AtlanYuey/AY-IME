@@ -27,11 +27,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += providers.gradleProperty("abis").orElse("arm64-v8a,x86_64").get().split(',') }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
-        // Signing in to Google Drive needs a client made for this package and its signature.
-        val client = providers.environmentVariable("AYIME_GOOGLE_CLIENT").orElse("").get()
-        buildConfigField("String", "GOOGLE_CLIENT", "\"$client\"")
-        // Its answer comes as a link that starts with the client, the other way round.
-        manifestPlaceholders["googleScheme"] = client.split('.').reversed().joinToString(".").ifEmpty { "com.atlanyuey.ayime.google" }
     }
 
     externalNativeBuild {
@@ -75,6 +70,8 @@ kotlin { jvmToolchain(21) }
 dependencies {
     implementation(project(":core"))
     implementation(libs.coroutines.android)
+    implementation(libs.coroutines.play)
+    implementation(libs.play.auth)
     implementation(libs.androidx.core)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

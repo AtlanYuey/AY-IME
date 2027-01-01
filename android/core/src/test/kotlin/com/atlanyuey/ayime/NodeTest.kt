@@ -4,6 +4,8 @@ import com.atlanyuey.ayime.ai.AiData
 import com.atlanyuey.ayime.ai.AiService
 import com.atlanyuey.ayime.engine.AYSettings
 import com.atlanyuey.ayime.sync.*
+import com.atlanyuey.ayime.sync.GoogleDrive
+import com.atlanyuey.ayime.sync.PhoneGoogle
 import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
@@ -14,10 +16,10 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -308,6 +310,56 @@ class NodeTest {
             assertTrue(b.clouds.now.live.isEmpty())
         } finally {
             dav.server.stop(0)
+        }
+    }
+
+    /** Signed in with the services of the phone: no client, no lasting token, and who else gets to know it. */
+    @Test fun google() {
+        val good = mutableSetOf("first", "second")
+        val asked = ArrayList<String>()
+        val drive = CloudHttp { method, url, headers, body ->
+            fun answer(status: Int, text: String) = CloudHttp.Answer(status, text.encodeToByteArray())
+            when {
+                url == "https://oauth2.googleapis.com/token" -> if ("refresh_token=lasting" in body!!.decodeToString()) answer(200, """{"access_token":"second","expires_in":3599}""") else answer(400, "{}")
+                headers["Authorization"]?.removePrefix("Bearer ") !in good -> answer(401, "{}")
+                "/about" in url -> answer(200, """{"user":{"emailAddress":"me@example.com"}}""")
+                method == "GET" -> answer(200, """{"files":[]}""")
+                else -> answer(500, "{}")
+            }
+        }
+        val a = Device("A")
+        val b = Device("B")
+        try {
+            assertEquals("play", (runCatching { runBlocking { CloudAccount("gdrive", client = GoogleDrive.PHONE, email = "me@example.com").open(drive)!!.list() } }.exceptionOrNull() as? CloudProblem)?.code)
+            GoogleDrive.phone = object : PhoneGoogle {
+                override suspend fun token(email: String, rejected: String): String {
+                    asked += "$email/$rejected"
+                    return if (rejected.isEmpty()) "old" else "second"
+                }
+                override suspend fun revoke(email: String) { asked += "revoke $email" }
+            }
+            fun Device.signIn() = runBlocking { CloudSetup(clouds, setup, store, drive).connect(GoogleDrive.signedIn(drive, "first")) }
+            assertEquals(CloudSetup.Answer.CONNECTED, a.signIn())
+            val account = a.clouds.now.active.single()
+            assertEquals("me@example.com", account.email)
+            assertEquals("a token that is no longer taken is traded once", listOf("me@example.com/", "me@example.com/old"), asked)
+            b.setup.heard(a.setup.told(AYSettings.Sync()), AYSettings.Sync())
+            assertEquals("another phone takes it over", account, b.clouds.now.active.single())
+
+            // The same account from a computer serves all devices, so a later sign-in here does not replace it.
+            val shared = CloudAccount("gdrive", account.modified + 5, client = "c", refresh = "lasting", email = account.email, password = account.password)
+            b.clouds.update { it.put(shared) }
+            b.signIn()
+            assertEquals("lasting", b.clouds.now.active.single().refresh)
+            b.clouds.update { it.put(shared.copy(modified = account.modified + 9, refresh = "taken back")) }
+            b.signIn()
+            assertEquals(GoogleDrive.PHONE, b.clouds.now.active.single().client)
+
+            asked.clear()
+            runBlocking { CloudSetup(a.clouds, a.setup, a.store, drive).disconnect(account.slot)!!() }
+            assertEquals(listOf("revoke me@example.com"), asked)
+        } finally {
+            GoogleDrive.phone = null
         }
     }
 

@@ -66,7 +66,7 @@ def page(url):
 def library(module):
     """Newest release of a library for Android or Java."""
     group, name = module.split(":")
-    ours = group.startswith(("androidx.", "com.android."))
+    ours = group.startswith(("androidx.", "com.android.", "com.google.android."))
     root = "https://dl.google.com/android/maven2" if ours else "https://repo1.maven.org/maven2"
     versions = ElementTree.fromstring(fetch(f"{root}/{group.replace('.', '/')}/{name}/maven-metadata.xml")).iter("version")
     return max((v.text for v in versions if re.fullmatch(r"\d+(\.\d+)+", v.text)), key=number)

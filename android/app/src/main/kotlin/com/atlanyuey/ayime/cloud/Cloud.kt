@@ -1,7 +1,7 @@
 package com.atlanyuey.ayime.cloud
 
+import android.content.Context
 import android.os.SystemClock
-import com.atlanyuey.ayime.BuildConfig
 import com.atlanyuey.ayime.Settings
 import com.atlanyuey.ayime.Web
 import com.atlanyuey.ayime.ai.AiStore
@@ -13,6 +13,7 @@ import com.atlanyuey.ayime.sync.CloudMemory
 import com.atlanyuey.ayime.sync.CloudProblem
 import com.atlanyuey.ayime.sync.CloudRound
 import com.atlanyuey.ayime.sync.CloudSetup
+import com.atlanyuey.ayime.sync.GoogleDrive
 import com.atlanyuey.ayime.sync.Sync
 import com.atlanyuey.ayime.sync.open
 import java.io.IOException
@@ -79,8 +80,10 @@ object Cloud {
     private val now get() = SystemClock.elapsedRealtime()
     private val pause get() = Engine.user?.pause ?: Long.MAX_VALUE
 
-    fun init(scope: CoroutineScope) {
+    fun init(context: Context, scope: CoroutineScope) {
         this.scope = scope
+        google = Google(context)
+        GoogleDrive.phone = google
         take()
         scope.launch { Sync.clouds.flow.drop(1).collect { take(); tellSetup() } }
         scope.launch { merge(Settings.flow.drop(1), AiStore.flow.drop(1)).collect { tellSetup() } }
@@ -189,6 +192,6 @@ object Cloud {
         Sync.clouds.looked.value++
     }
 
-    /** What Google knows this app by. */
-    val googleClient: String get() = BuildConfig.GOOGLE_CLIENT
+    lateinit var google: Google
+        private set
 }

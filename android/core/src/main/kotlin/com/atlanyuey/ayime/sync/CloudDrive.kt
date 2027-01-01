@@ -130,9 +130,16 @@ class WebDavDrive(account: CloudAccount, private val http: CloudHttp) : CloudDri
 // ---- Google Drive
 
 /** Sees only the files this app made itself. For one caller at a time. */
-class GoogleDrive(private val account: CloudAccount, private val http: CloudHttp) : CloudDrive {
-    private var access = ""
-    private var until = 0L
+/** What the Google services of an Android phone do; throws [CloudProblem]. */
+interface PhoneGoogle {
+    /** A token for the files of this app; [rejected] is one that Google no longer takes. */
+    suspend fun token(email: String, rejected: String): String
+    suspend fun revoke(email: String)
+}
+
+class GoogleDrive(private val account: CloudAccount, private val http: CloudHttp, private var access: String = "") : CloudDrive {
+    private var until = if (access.isEmpty()) 0L else Long.MAX_VALUE
+    private var rejected = ""
     private var folder = ""
     private var known = emptyList<CloudEntry>()
 
@@ -187,6 +194,7 @@ class GoogleDrive(private val account: CloudAccount, private val http: CloudHttp
             val headers = mapOf("Authorization" to "Bearer $access") + if (type == null) emptyMap() else mapOf("Content-Type" to type)
             val answer = http.send(method, API + path, headers, body)
             if (answer.status == 401 && !isSecond) {
+                rejected = access
                 access = ""
                 isSecond = true
                 continue
@@ -206,6 +214,11 @@ class GoogleDrive(private val account: CloudAccount, private val http: CloudHttp
     }
 
     private suspend fun renew() {
+        if (account.client == PHONE) {
+            access = (phone ?: throw CloudProblem("play")).token(account.email, rejected)
+            until = System.currentTimeMillis() + 600_000   // it keeps them itself, asking is cheap
+            return
+        }
         // A computer that signed in by itself also passes on what Google asks of its client.
         val answer = http.form(TOKENS, "client_id" to account.client, "client_secret" to account.secret, "refresh_token" to account.refresh, "grant_type" to "refresh_token")
         if (answer.status == 400 || answer.status == 401) throw CloudProblem("auth")   // signed out, or taken back
@@ -226,24 +239,21 @@ class GoogleDrive(private val account: CloudAccount, private val http: CloudHttp
             fields.filter { it.second.isNotEmpty() }.joinToString("&") { "${it.first}=${encoded(it.second)}" }.encodeToByteArray(),
         )
 
-        /** Where the browser begins; [challenge]: BASE64URL(SHA-256(verifier)). */
-        fun signIn(client: String, redirect: String, challenge: String, state: String): String = "https://accounts.google.com/o/oauth2/v2/auth?" + listOf(
-            "client_id" to client, "redirect_uri" to redirect, "response_type" to "code", "scope" to SCOPE,
-            "code_challenge" to challenge, "code_challenge_method" to "S256", "state" to state,
-        ).joinToString("&") { "${it.first}=${encoded(it.second)}" }
+        /** Instead of a client: the Google services of the phone know who is signed in. Other kinds of devices cannot
+         *  do anything with such an account and leave it out; another Android phone with the same person can. */
+        const val PHONE = "android"
 
-        /** Trades the code of a finished sign-in for the lasting token. */
-        suspend fun signedIn(http: CloudHttp, client: String, redirect: String, code: String, verifier: String): CloudAccount {
-            val answer = http.form(TOKENS, "client_id" to client, "code" to code, "code_verifier" to verifier, "redirect_uri" to redirect, "grant_type" to "authorization_code")
-            val token = if (answer.status == 200) parseObject(answer.data) else null
-            val refresh = token?.text("refresh_token") ?: throw CloudProblem("auth")
-            if ("drive.file" !in token.text("scope").orEmpty()) throw CloudProblem("scope")
-            val account = CloudAccount("gdrive", client = client, refresh = refresh)
-            return account.copy(email = GoogleDrive(account, http).email())
+        @Volatile var phone: PhoneGoogle? = null
+
+        /** Whose [token] it is that the phone just got. */
+        suspend fun signedIn(http: CloudHttp, token: String): CloudAccount {
+            val account = CloudAccount("gdrive", client = PHONE)
+            return account.copy(email = GoogleDrive(account, http, token).email().ifEmpty { throw CloudProblem("server") })
         }
 
         suspend fun revoke(http: CloudHttp, account: CloudAccount) {
-            http.form("https://oauth2.googleapis.com/revoke", "token" to account.refresh)
+            if (account.client == PHONE) phone?.revoke(account.email)
+            else http.form("https://oauth2.googleapis.com/revoke", "token" to account.refresh)
         }
     }
 }

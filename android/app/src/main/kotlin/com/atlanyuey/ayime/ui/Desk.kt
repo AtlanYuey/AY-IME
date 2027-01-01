@@ -1,9 +1,8 @@
 package com.atlanyuey.ayime.ui
 
-import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
-import android.util.Base64
 import com.atlanyuey.ayime.Settings
 import com.atlanyuey.ayime.cloud.Cloud
 import com.atlanyuey.ayime.sync.ClipLog
@@ -141,40 +140,28 @@ object Desk {
 
     // ---- Google
 
-    private class SignIn(val verifier: String, val state: String)
-    private var signIn: SignIn? = null
-    private fun random() = Base64.encodeToString(SyncCrypto.random(32), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-
-    private val scheme get() = Cloud.googleClient.split('.').reversed().joinToString(".")
-    private val redirect get() = "$scheme:/oauth"
-
-    /** Google's own page in the browser; the answer comes back as a link that opens the app. */
-    fun signInToGoogle(context: Context) {
-        if (Cloud.googleClient.isEmpty()) {
-            clouds.value = clouds.value.copy(problem = "client")
-            return
-        }
-        val new = SignIn(random(), random())
-        signIn = new
-        val challenge = Base64.encodeToString(SyncCrypto.sha256(new.verifier.encodeToByteArray()), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-        forgetProblem()
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GoogleDrive.signIn(Cloud.googleClient, redirect, challenge, new.state)))) }
-            .onFailure { clouds.value = clouds.value.copy(problem = "listen") }
+    /** Google asks for the account in a window of its own, which [open] shows; [signedIn] gets its answer. */
+    fun signInToGoogle(open: (IntentSender) -> Unit) = google {
+        val result = Cloud.google.choose()
+        val window = result.pendingIntent
+        if (window == null) return@google Cloud.google.token(result)
+        open(window.intentSender)
+        null
     }
 
-    private fun signedIn(answer: Uri) {
-        val asked = signIn ?: return
-        signIn = null
-        val code = answer.getQueryParameter("code")
-        if (answer.getQueryParameter("state") != asked.state || code == null) {
-            clouds.value = clouds.value.copy(problem = if (answer.getQueryParameter("error") == "access_denied") "denied" else "auth")
-            return
-        }
+    fun signedIn(answer: Intent?) {
+        clouds.value = clouds.value.copy(working = null)
+        google { Cloud.google.chosen(answer) }
+    }
+
+    /** [work] brings a token, or null while the window is open. */
+    private fun google(work: suspend () -> String?) {
         if (clouds.value.working != null) return
         clouds.value = clouds.value.copy(working = "gdrive", problem = null)
         scope.launch {
             try {
-                val account = withContext(Dispatchers.IO) { GoogleDrive.signedIn(Cloud.http, Cloud.googleClient, redirect, code, asked.verifier) }
+                val token = work() ?: return@launch
+                val account = withContext(Dispatchers.IO) { GoogleDrive.signedIn(Cloud.http, token) }
                 clouds.value = clouds.value.copy(working = null)
                 connect(account)
             } catch (e: CloudProblem) {
@@ -186,10 +173,9 @@ object Desk {
     /** A page that a link asks for. */
     val place = MutableStateFlow<Place?>(null)
 
-    /** A link opened the app: a pairing, a page, or the answer of Google. */
+    /** A link opened the app: a pairing or a page. */
     fun open(uri: Uri) {
         if (uri.scheme == "ayime" && uri.host in places) place.value = places[uri.host]
-        else if (Cloud.googleClient.isNotEmpty() && uri.scheme.equals(scheme, true)) signedIn(uri)
         else PairingLink.parse(uri.toString())?.let(::offer)
     }
 }

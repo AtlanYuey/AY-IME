@@ -306,6 +306,7 @@ final class ScreensTests: XCTestCase {
             return
         }
         for _ in 0..<6 where !(isOurs(app) && oursIsShown(app)) {   // the system's pinyin has a 空格 too
+            closeTip(app)
             let globe = app.buttons["Next keyboard"].firstMatch
             // Newer versions draw the globe below the keyboard, where it cannot be asked for by name.
             if globe.exists { globe.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap() }

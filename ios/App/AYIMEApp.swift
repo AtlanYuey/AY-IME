@@ -7,34 +7,24 @@ struct AYIMEApp: App {
 
     @ViewBuilder private var page: some View {
         #if DEBUG
-        if KeyboardTestView.isOn { KeyboardTestView() } else { HomeView().preferredColorScheme(Self.testedLook) }
+        if KeyboardTestView.isOn {
+            KeyboardTestView()
+        } else if DarkField.isOn {
+            VStack {
+                DarkField().frame(height: 44).padding()
+                Spacer()
+            }
+        } else {
+            HomeView().preferredColorScheme(Self.testedLook)
+        }
         #else
         HomeView()
         #endif
     }
 
     #if DEBUG
-    /// For testBack: an app that is dark by itself, or a field that wants a dark keyboard.
-    private static let testedLook: ColorScheme? = {
-        let wanted = ProcessInfo.processInfo.arguments
-        if wanted.contains("-fieldDark") {
-            for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
-                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
-                    nonisolated(unsafe) let object = note.object
-                    MainActor.assumeIsolated {
-                        if let field = object as? UITextField, field.keyboardAppearance != .dark {
-                            field.keyboardAppearance = .dark
-                            field.reloadInputViews()
-                        } else if let field = object as? UITextView, field.keyboardAppearance != .dark {
-                            field.keyboardAppearance = .dark
-                            field.reloadInputViews()
-                        }
-                    }
-                }
-            }
-        }
-        return wanted.contains("-lookDark") ? .dark : nil
-    }()
+    /// For testBack: an app that is dark by itself.
+    private static let testedLook: ColorScheme? = ProcessInfo.processInfo.arguments.contains("-lookDark") ? .dark : nil
     #endif
 
     var body: some Scene {
@@ -59,3 +49,19 @@ struct AYIMEApp: App {
         }
     }
 }
+
+#if DEBUG
+/// For testBack: a field that wants a dark keyboard, as some apps have them.
+private struct DarkField: UIViewRepresentable {
+    static var isOn: Bool { ProcessInfo.processInfo.arguments.contains("-fieldDark") }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.borderStyle = .roundedRect
+        field.keyboardAppearance = .dark
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {}
+}
+#endif

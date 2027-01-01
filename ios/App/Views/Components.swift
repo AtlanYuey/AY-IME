@@ -118,3 +118,31 @@ private struct PreviewRepresentable: UIViewRepresentable {
         var feedback: KeyFeedback?
     }
 }
+
+extension PasteAccess {
+    /// 设置 → 月影输入法, where 从其他 App 粘贴 is.
+    @MainActor
+    static func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        Task {
+            // Called from the keyboard, the app may still be on its way to the front, and iOS refuses.
+            for _ in 0..<30 where UIApplication.shared.applicationState != .active {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            await UIApplication.shared.open(url)
+        }
+    }
+}
+
+struct PasteAccessRow: View {
+    var body: some View {
+        Button { PasteAccess.openSettings() } label: {
+            HStack {
+                SettingsRow(title: "粘贴权限", symbol: "doc.on.clipboard.fill", color: .purple)
+                Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .foregroundStyle(.primary)
+    }
+}

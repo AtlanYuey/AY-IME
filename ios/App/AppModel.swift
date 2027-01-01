@@ -255,8 +255,13 @@ final class AppModel {
 
     // MARK: sync
 
-    /// ayime://pair… from the QR code of another device; ayime://settings, from the keyboard, only opens the app.
+    /// ayime://pair… from the QR code of another device; from the keyboard ayime://paste, and
+    /// ayime://settings, which only opens the app.
     func handleOpenURL(_ url: URL) {
+        if url.host() == PasteAccess.page {
+            PasteAccess.openSettings()
+            return
+        }
         guard pairingPhase != .working, let link = PairingLink(url: url) else { return }
         pairingPhase = .ready
         pendingPairing = link

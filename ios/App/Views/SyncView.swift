@@ -113,8 +113,8 @@ struct SyncView: View {
                 .labelStyle(.titleAndIcon)
             }
             .animation(.smooth, value: model.clipboardMessage)
-            if sync.sendCopies, let url = URL(string: UIApplication.openSettingsURLString) {
-                Link("设置粘贴权限", destination: url)
+            if sync.sendCopies {
+                Button("设置粘贴权限") { PasteAccess.openSettings() }
             }
         } header: {
             Text("剪贴板")

@@ -396,7 +396,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
             guard let self else { return }
             self.feedback.keyDown(KeyModel(action: .none))
             switch item {
-            case .settings: self.openSettings()
+            case .settings: self.openApp()
             case .toggleLayout: self.toggleLayout()
             case .traditional: self.toggleTraditional()
             case .translate: self.toggleTranslate()
@@ -446,6 +446,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
                 self.root?.clipboard.flash(message)
             }
             self.sync.reconnect()
+        }
+        root.clipboard.onAccess = { [weak self] in
+            self?.feedback.keyDown(KeyModel(action: .none))
+            self?.openApp(PasteAccess.page)
         }
         root.clipboard.onClear = { [weak self] in
             self?.sync.clear()
@@ -1299,8 +1303,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardEngineUser {
 
     /// Opens the app. A keyboard has no call of its own for that; its application object, at the end
     /// of the responder chain, has one.
-    private func openSettings() {
-        guard let url = URL(string: "ayime://settings") else { return }
+    private func openApp(_ page: String = "settings") {
+        guard let url = URL(string: "ayime://\(page)") else { return }
         var responder: UIResponder? = self
         while let next = responder {
             if let application = next as? UIApplication {

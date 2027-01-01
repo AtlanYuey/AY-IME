@@ -332,6 +332,64 @@ final class ScreensTests: XCTestCase {
         return keys.allElementsBoundByIndex.contains { $0.exists && $0.frame.minY > app.frame.midY }
     }
 
+    /// From the app and from the keyboard to the page of Settings where 从其他 App 粘贴 is.
+    func testPasteAccess() throws {
+        continueAfterFailure = true
+        guard allowFullAccess() else { return XCTFail("no Full Access") }
+        UIPasteboard.general.string = "别处复制的一句话"
+        let app = XCUIApplication(), settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.terminate()
+        app.launch()
+        pause(2)
+        let limit = Date().addingTimeInterval(240)
+        while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
+        func showKeyboard() {
+            let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+            for _ in 0..<4 where !field.exists || !field.isHittable { app.swipeUp() }
+            field.tap()
+            pause(4)
+            for _ in 0..<6 where !isOurs(app) {
+                if let allow = question("Allow Paste", "允许粘贴") { allow.tap() } else {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap()
+                    pause(3)
+                    if question("Allow Paste", "允许粘贴") == nil { closeTip(app) }
+                }
+            }
+            for _ in 0..<10 where question("Allow Paste", "允许粘贴") == nil { pause(1) }
+            question("Allow Paste", "允许粘贴")?.tap()   // Settings has the entry only after the first question
+            pause(2)
+        }
+        func check(_ name: String) {
+            XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15), "\(name): Settings does not open")
+            pause(3)
+            save(name)
+            tree(settings, name)
+            print("VALUE: \(name): the entry: \(element("Paste from Other Apps", in: settings).exists)")
+        }
+
+        showKeyboard()
+        press("剪贴板", in: app)
+        pause(2)
+        save("paste-panel")
+        press("设置粘贴权限", in: app)
+        check("paste-from-keyboard")
+        settings.terminate()
+
+        // Once more with the app not running: it starts and goes on to Settings.
+        app.terminate()
+        XCUIDevice.shared.system.open(URL(string: "ayime://paste")!)
+        check("paste-cold")
+        settings.terminate()
+
+        app.launch()
+        pause(3)
+        let row = element("粘贴权限", in: app)
+        for _ in 0..<4 where !row.exists || !row.isHittable { app.swipeUp() }
+        save("paste-home")
+        row.tap()
+        check("paste-from-app")
+    }
+
     /// The user wants a dark keyboard in a light system (and in the dark pass of the workflow a light one
     /// in a dark system): iOS draws the ground in the system's colour, ours has to cover it.
     func testOwnLook() throws {

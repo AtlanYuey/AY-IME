@@ -13,6 +13,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     var onRead: (() -> Void)?
     var onRemove: ((Clip) -> Void)?
     var onClear: (() -> Void)?
+    /// The user does not want to be asked about pasting any more.
+    var onAccess: (() -> Void)?
 
     var headerHeight: CGFloat = 52 { didSet { setNeedsLayout() } }
 
@@ -31,6 +33,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     private let headerLine = UIView()
     private let table = UITableView(frame: .zero, style: .plain)
     private let statusLabel = UILabel()
+    /// Below the last text, or below the status while there is none.
+    private let accessButton = UIButton(type: .system)
     private let toast = UILabel()
     private var toastToken = 0
 
@@ -93,6 +97,17 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         statusLabel.numberOfLines = 0
         statusLabel.textAlignment = .center
         addSubview(statusLabel)
+
+        var accessCfg = UIButton.Configuration.plain()
+        accessCfg.title = "不想每次都询问？设置粘贴权限"
+        accessCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+            var a = attrs
+            a.font = .systemFont(ofSize: 12.5, weight: .medium)
+            return a
+        }
+        accessButton.configuration = accessCfg
+        accessButton.accessibilityLabel = "设置粘贴权限"
+        accessButton.addTarget(self, action: #selector(accessTapped), for: .touchUpInside)
 
         toast.font = .systemFont(ofSize: 13, weight: .medium)
         toast.textAlignment = .center
@@ -164,7 +179,21 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
             : !items.isEmpty ? nil
             : summary == nil ? "点击右上角「读取」可记录当前剪贴板文字" : "在任何一台设备上复制的文字都会出现在这里"
         table.isHidden = items.isEmpty
+        placeAccessButton()
         setNeedsLayout()
+    }
+
+    private func placeAccessButton() {
+        accessButton.isHidden = !fullAccess
+        if items.isEmpty || !fullAccess {
+            guard accessButton.superview !== self else { return }
+            table.tableFooterView = nil
+            addSubview(accessButton)
+        } else if table.tableFooterView !== accessButton {
+            accessButton.removeFromSuperview()
+            accessButton.frame = CGRect(x: 0, y: 0, width: table.bounds.width, height: 46)
+            table.tableFooterView = accessButton
+        }
     }
 
     private func applyStyle() {
@@ -179,6 +208,7 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         summaryLabel.textColor = style.secondaryText
         table.separatorColor = style.separator
         statusLabel.textColor = style.secondaryText
+        accessButton.configuration?.baseForegroundColor = style.accentText
         overrideUserInterfaceStyle = style.isDark ? .dark : .light
     }
 
@@ -214,6 +244,11 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
         let body = CGRect(x: 0, y: headerHeight, width: b.width, height: max(0, b.height - headerHeight))
         table.frame = body
         statusLabel.frame = body.insetBy(dx: 28, dy: 12)
+        if accessButton.superview === self {
+            let text = statusLabel.sizeThatFits(CGSize(width: statusLabel.bounds.width, height: .greatestFiniteMagnitude)).height
+            let size = accessButton.sizeThatFits(CGSize(width: b.width, height: 32))
+            accessButton.frame = CGRect(x: (b.width - size.width) / 2, y: body.midY + text / 2 + 4, width: size.width, height: 32)
+        }
         if toast.alpha > 0 { positionToast() }
     }
 
@@ -250,6 +285,11 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     @objc private func readTapped() {
         disarmClear()
         onRead?()
+    }
+
+    @objc private func accessTapped() {
+        disarmClear()
+        onAccess?()
     }
 
     @objc private func clearTapped() {

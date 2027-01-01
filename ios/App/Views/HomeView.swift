@@ -49,6 +49,14 @@ struct HomeView: View {
                     DeployStatusRow()
                 }
 
+                if model.keyboardSeen {
+                    Section {
+                        PasteAccessRow()
+                    } footer: {
+                        Text("iOS 总在询问「允许粘贴」？点这里，再点「从其他 App 粘贴」，选「允许」。")
+                    }
+                }
+
                 Section("设置") {
                     NavigationLink { AppearanceView() } label: {
                         SettingsRow(title: "外观与字体", symbol: "paintpalette.fill", color: .cyan)

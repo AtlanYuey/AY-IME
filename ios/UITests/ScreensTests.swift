@@ -344,8 +344,10 @@ final class ScreensTests: XCTestCase {
         let limit = Date().addingTimeInterval(240)
         while app.staticTexts["正在准备词库…"].exists, Date() < limit { pause(2) }
         func showKeyboard() {
-            let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
-            for _ in 0..<4 where !field.exists || !field.isHittable { app.swipeUp() }
+            var field: XCUIElement { app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch }
+            for _ in 0..<5 where !field.exists || !field.isHittable { app.swipeUp() }   // not in the list before that
+            save("paste-field")
+            guard field.exists else { return XCTFail("no text field") }
             field.tap()
             pause(4)
             for _ in 0..<6 where !isOurs(app) {

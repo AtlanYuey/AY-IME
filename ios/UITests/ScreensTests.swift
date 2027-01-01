@@ -443,7 +443,17 @@ final class ScreensTests: XCTestCase {
             save("access-switched")
             if question("Allow Paste", "允许粘贴") == nil { closeTip(app) }
         }
-        waitForQuestion(40, orOurs: false)
+        waitForQuestion(20, orOurs: false)
+        if question("Allow Paste", "允许粘贴") == nil {   // maybe somebody has to touch the keyboard first
+            type("n", in: app)
+            waitForQuestion(10, orOurs: false)
+            save("access-typed-first")
+        }
+        if question("Allow Paste", "允许粘贴") == nil {
+            press("剪贴板", in: app)
+            waitForQuestion(10, orOurs: false)
+            save("access-panel-first")
+        }
         guard let allow = question("Allow Paste", "允许粘贴") else {
             save("access-no-question")
             tree(app, "access")

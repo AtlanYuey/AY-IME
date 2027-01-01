@@ -148,6 +148,11 @@ jobs:
         with:
           name: emulator-packages
           path: android/app/build/outputs/apk
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.only_tests }}
+        with:
+          name: AYIME-unsigned-apk
+          path: android/release
       - name: Free space, and the fast way to emulate
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift "$ANDROID_HOME"/ndk
@@ -159,6 +164,7 @@ jobs:
           IMAGE: ${{ inputs.image || 'android-37.2;google_apis' }}
           DEVICE: ${{ inputs.device || 'medium_phone' }}
           TESTS: ${{ inputs.tests }}
+          RELEASE: ${{ !inputs.only_tests && 'android/release/app-release-unsigned.apk' || '' }}
         run: android/scripts/emulator.sh "$IMAGE" "$DEVICE" "$TESTS"
       - uses: actions/upload-artifact@v7
         if: always()

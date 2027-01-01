@@ -6,11 +6,12 @@
 set -uo pipefail
 IMAGE="system-images;$1;x86_64" DEVICE="$2" CLASS="${3:-}"
 cd "$(dirname "$0")/.."
+source ../versions.env
 PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 OUT="$PWD/pictures"
 mkdir -p "$OUT"
 
-(yes || true) 2> /dev/null | sdkmanager --install emulator platform-tools "$IMAGE" > "$OUT/sdk.txt" 2>&1
+(yes || true) 2> /dev/null | sdkmanager --install emulator platform-tools "build-tools;$ANDROID_BUILD_TOOLS" "$IMAGE" > "$OUT/sdk.txt" 2>&1
 [ -x "$ANDROID_HOME/emulator/emulator" ] && [ -d "$ANDROID_HOME/${IMAGE//;//}" ] || { tr '\r' '\n' < "$OUT/sdk.txt" | tail -5; exit 1; }
 # Else the two tools look in different places when XDG_CONFIG_HOME is set.
 export ANDROID_AVD_HOME="$HOME/.android/avd"
@@ -59,5 +60,11 @@ echo '==== what the tests say'
 grep -E ' I/TEST ' "$OUT/logcat.txt" | sed -E 's/^.*I\/TEST *\([ 0-9]+\): //' | cut -c1-900
 echo '==== crashes'
 grep -E 'FATAL EXCEPTION|F/libc|F/DEBUG|ANR in com.atlan' -A 25 "$OUT/logcat.txt" | head -150
+PASSED=0
+grep -qE '^OK \(' "$OUT/log.txt" || PASSED=1
+if [ -n "${RELEASE:-}" ]; then
+  echo '==== the package as it is released'
+  python3 scripts/release-look.py "$(find ../"$(dirname "$RELEASE")" -name "$(basename "$RELEASE")" | head -1)" "$OUT" || PASSED=1
+fi
 adb emu kill > /dev/null 2>&1
-grep -qE '^OK \(' "$OUT/log.txt"
+exit $PASSED

@@ -71,6 +71,7 @@ class LogicTest {
     @Test
     fun b_edit() {
         hand.open()
+        hand.chinese()
         hand.type("nihao")
         hand.tap("空格")
         expect("你好", "typed")
@@ -94,6 +95,7 @@ class LogicTest {
     @Test
     fun c_signs() {
         hand.open()
+        hand.chinese()
         hand.type("qiwen")
         choose("气温")
         hand.flick("E", -34)
@@ -114,6 +116,7 @@ class LogicTest {
     @Test
     fun d_typesetting() {
         hand.open()
+        hand.chinese()
         hand.type("wo"); hand.tap("空格")
         hand.type("you"); choose("有")
         digit("E")
@@ -140,6 +143,7 @@ class LogicTest {
     @Test
     fun e_pairs() {
         hand.open()
+        hand.chinese()
         hand.tap("123"); hand.tap("符号")
         hand.log("symbols: ${hand.places().map { it.first }}")
         hand.tap("《", 200)
@@ -159,6 +163,7 @@ class LogicTest {
     @Test
     fun f_capitals() {
         hand.open()
+        hand.chinese()
         hand.tap("Shift")
         hand.type("a")
         expect("A", "a capital is in the text at once")
@@ -174,6 +179,7 @@ class LogicTest {
     @Test
     fun g_traditional() {
         hand.open()
+        hand.chinese()
         hand.tap("繁体输出")
         hand.type("yueying")
         hand.log("traditional: ${hand.candidates()}")
@@ -187,6 +193,7 @@ class LogicTest {
     @Test
     fun h_nine() {
         hand.open()
+        hand.chinese()
         hand.tap("切换到九键")
         Thread.sleep(300)
         for (key in listOf("MNO", "GHI", "GHI", "ABC", "MNO")) hand.tap(hand.places().first { it.first.uppercase() == key || key in it.first.uppercase() }.second).also { Thread.sleep(90) }
@@ -200,6 +207,7 @@ class LogicTest {
     @Test
     fun i_delete() {
         hand.open(with = "月影输入法真好用")
+        hand.chinese()
         hand.hold("删除", 1200)
         Thread.sleep(200)
         val left = hand.text()
@@ -217,6 +225,7 @@ class LogicTest {
     @Test
     fun j_translate() {
         hand.open()
+        hand.chinese()
         hand.tap("AI 翻译")
         Thread.sleep(500)
         hand.picture("translate")

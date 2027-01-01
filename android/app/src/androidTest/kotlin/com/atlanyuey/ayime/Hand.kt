@@ -10,6 +10,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.test.platform.app.InstrumentationRegistry
+import com.atlanyuey.ayime.keyboard.Language
 import com.atlanyuey.ayime.engine.Deployer
 import com.atlanyuey.ayime.engine.Engine
 import com.atlanyuey.ayime.keyboard.KeyboardService
@@ -68,6 +69,9 @@ object Hand {
     /** Puts the caret into an empty field and waits for the keyboard. */
     fun open(name: String = "text", with: String = "") {
         field = name
+        // From another field: a keyboard keeps the word that is being typed when the same one only starts again.
+        main { activity.fields.values.first { it !== activity.fields[name] }.requestFocus() }
+        Thread.sleep(120)
         main {
             val f = activity.fields.getValue(name)
             f.setText(with)
@@ -82,6 +86,12 @@ object Hand {
         Thread.sleep(350)
     }
 
+    /** The language that was used last stays. */
+    fun chinese() {
+        if (main { language() } != Language.CHINESE) tap("切换语言，上滑选择", 200)
+        waitFor("Chinese", 3) { language() == Language.CHINESE }
+    }
+
     fun text(): String = activity.fields.getValue(field).text.toString()
     fun caret(): Int = activity.fields.getValue(field).selectionStart
     fun moveCaret(to: Int) { main { activity.fields.getValue(field).setSelection(to) }; Thread.sleep(250) }
@@ -94,6 +104,9 @@ object Hand {
     fun places(): List<Pair<String, Rect>> = main { view!!.places() }
 
     fun find(name: String): Rect? = places().firstOrNull { it.first == name }?.second
+
+    /** The key of a letter, which is small in English and Spanish. */
+    private fun letter(c: Char): Rect = find(c.uppercase()) ?: find(c.lowercase()) ?: key(c.uppercase())
 
     fun key(name: String): Rect {
         var found: Rect? = null
@@ -153,7 +166,8 @@ object Hand {
 
     /** Up ([by] negative) or down on a key, in dp. */
     fun flick(name: String, by: Int) {
-        val r = key(name)
+        Thread.sleep(400)   // right after another key a finger has to go farther
+        val r = if (name.length == 1 && name[0] in 'A'..'Z') letter(name[0]) else key(name)
         val d = by * context.resources.displayMetrics.density
         finger(r.exactCenterX() to r.exactCenterY(), r.exactCenterX() to r.exactCenterY() + d / 2, r.exactCenterX() to r.exactCenterY() + d, step = 16)
         Thread.sleep(80)
@@ -161,7 +175,7 @@ object Hand {
 
     /** Letters one after the other, at the pace of a quick typist. */
     fun type(letters: String, pause: Long = 70) {
-        for (c in letters) tap(key(c.uppercase()).takeIf { true }!!).also { Thread.sleep(pause) }
+        for (c in letters) tap(letter(c)).also { Thread.sleep(pause) }
     }
 
     /** Two thumbs: every finger lands [apart] ms after the one before and lifts [length] ms after landing. */
@@ -196,6 +210,7 @@ object Hand {
     private var number = 0
 
     fun picture(name: String) {
+        Thread.sleep(250)   // until it is on the screen
         val shot = automation.takeScreenshot() ?: return log("no picture of $name")
         File(pictures, "%02d-%s.png".format(++number, name)).outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 90, it) }
     }

@@ -253,7 +253,7 @@ class Controller(private val service: InputMethodService, scope: CoroutineScope)
         applySense()
         sync.appeared()
         Cloud.appeared()
-        if (page == Page.NUMBERS) showCandidates()
+        showCandidates()   // the field before may have left something in the bar
     }
 
     fun disappeared() {

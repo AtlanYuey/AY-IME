@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -37,6 +38,7 @@ object Sense {
                 DataInstaller.installSense(context)
                 Folders.senseModel.exists() && Native.senseOpen(Folders.senseModel.utf8(), answers.utf8())
             }.getOrDefault(false)
+            if (!opened) Log.w("AYIME", "The small model is not used: this processor is too old, or the file is broken")
             main.post {
                 opening = false
                 isOpen = opened

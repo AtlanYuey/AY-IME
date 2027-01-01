@@ -21,7 +21,7 @@ CONFIG="$ANDROID_AVD_HOME/test.avd/config.ini"
 [ -f "$CONFIG" ] || { cat "$OUT/avd.txt"; exit 1; }
 sed -i -E '/^(hw.ramSize|disk.dataPartition.size|hw.keyboard) *=/d' "$CONFIG"
 printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=no\n' >> "$CONFIG"
-emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores "$(nproc)" > "$OUT/emulator.txt" 2>&1 &
+emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores "$(nproc)" -qemu -cpu host > "$OUT/emulator.txt" 2>&1 &
 EMULATOR=$!
 for _ in $(seq 120); do
   adb get-state > /dev/null 2>&1 && break
@@ -50,6 +50,7 @@ if python3 -m venv "$OUT/../build/venv" && "$OUT/../build/venv/bin/pip" -q insta
   done
   for port in 47998 47999 48000; do adb reverse "tcp:$port" "tcp:$port" > /dev/null; done
 fi
+echo "the processor: $(adb shell grep -m1 flags /proc/cpuinfo | tr ' ' '\n' | grep -xE 'avx2|fma|bmi2|sse4_2' | tr '\n' ' ')"
 adb logcat -c
 adb logcat -v time > "$OUT/logcat.txt" &
 LOG=$!

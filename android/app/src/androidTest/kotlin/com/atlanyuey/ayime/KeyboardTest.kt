@@ -150,9 +150,13 @@ class KeyboardTest {
         hand.type("v")
         hand.flick("Q", -34); hand.flick("W", -34)
         hand.picture("v")
+        val calculated = hand.candidates()
         hand.open()
         hand.type("ushuishuishui")
         hand.picture("u")
+        hand.log("v: $calculated, u: ${hand.candidates()}")
+        assertTrue("v writes numbers", calculated.any { "十二" in it })
+        assertTrue("u puts characters together", hand.candidates().any { "淼" in it })
         hand.open()
         hand.type("irq")
         hand.picture("i")
@@ -165,7 +169,7 @@ class KeyboardTest {
         hand.flick("E", -34)
         hand.type("liang")
         hand.tap("空格")
-        hand.log("typeset: '${hand.text()}'")
+        assertTrue("spaces around a number: '${hand.text()}'", hand.text().startsWith("我有 3 ") && hand.text().length == 6)
         hand.picture("typeset")
     }
 

@@ -69,3 +69,16 @@ stage/
 deps/
 windows/installer/output/
 windows/installer/ChineseSimplified.isl
+
+# Android: libraries made by build-native.sh, data made by prepare-data.sh, build output, signing
+android/vendor/
+android/data/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/.cxx/
+*.jks
+*.keystore
+*.apk
+*.aab
+!android/gradle/wrapper/gradle-wrapper.jar

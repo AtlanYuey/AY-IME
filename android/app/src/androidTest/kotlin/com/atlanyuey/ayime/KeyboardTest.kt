@@ -199,4 +199,36 @@ class KeyboardTest {
         val told = Folders.logs.listFiles().orEmpty().filter(File::isFile).flatMap { it.readLines() }.filter { "gram" in it || "metadata" in it }
         assertEquals("what librime says about it", emptyList<String>(), told)
     }
+
+    @Test
+    fun i_side() {
+        hand.open()
+        hand.type("yue")
+        hand.turn(true)
+        try {
+            hand.picture("side-turned")
+            hand.open()
+            hand.type("yueying")
+            expectCandidate("月影")
+            hand.picture("side-candidates")
+            hand.tap("展开候选", 400)
+            hand.picture("side-panel")
+            hand.tap("收起候选", 300)
+            hand.tap("空格")
+            expect("typed on the side", "月影")
+            hand.tap("123")
+            hand.picture("side-numbers")
+            hand.tap("返回")
+            if (hand.has("关闭联想")) hand.tap("关闭联想")
+            hand.tap("文字编辑", 400)
+            hand.picture("side-edit")
+            hand.tap("返回键盘")
+        } finally {
+            hand.turn(false)
+        }
+        hand.open()
+        hand.type("yueying")
+        expectCandidate("月影")
+        hand.picture("upright-again")
+    }
 }

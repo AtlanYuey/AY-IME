@@ -1,5 +1,6 @@
 package com.atlanyuey.ayime
 
+import android.app.UiAutomation
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -119,6 +120,12 @@ object Hand {
             picture("missing")
             throw AssertionError("there is no '$name' among ${places().map { it.first }.take(60)}")
         }
+    }
+
+    /** Turns the phone on its side and back. */
+    fun turn(side: Boolean) {
+        automation.setRotation(if (side) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_UNFREEZE)
+        Thread.sleep(1500)
     }
 
     fun has(name: String) = find(name) != null

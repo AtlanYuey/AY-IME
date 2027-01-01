@@ -4,6 +4,7 @@
         <!-- Text fields of every kind, for the tests. -->
         <activity
             android:name=".TestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:windowSoftInputMode="adjustResize|stateHidden" />
     </application>

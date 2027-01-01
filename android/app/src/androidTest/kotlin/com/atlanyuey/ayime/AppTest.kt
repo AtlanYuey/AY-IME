@@ -303,4 +303,17 @@ class AppTest {
         device.findObjects(By.text("断开")).last().click()
         hand.waitFor("one storage is left", 5) { Sync.clouds.now.live.size == 1 }
     }
+
+    /** There is no account on this phone and its signature is unknown to Google; but it must say so. */
+    @Test
+    fun g_google() {
+        open("ayime://clouds")
+        tap("Google Drive")
+        Thread.sleep(6000)
+        hand.picture("google")
+        if (device.currentPackageName != hand.context.packageName) device.pressBack()
+        hand.waitFor("it is told how it ended", 20) { com.atlanyuey.ayime.ui.Desk.cloud.value.let { it.working == null && it.problem != null } }
+        hand.log("google: ${com.atlanyuey.ayime.ui.Desk.cloud.value.problem}")
+        hand.picture("google-answer")
+    }
 }

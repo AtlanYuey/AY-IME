@@ -380,6 +380,9 @@ final class ScreensTests: XCTestCase {
         press("剪贴板", in: app)
         pause(2)
         save("paste-panel")
+        let way = element("设置粘贴权限", in: app).frame
+        print("VALUE: the way to Settings: \(way) of \(app.frame)")
+        XCTAssertTrue(app.frame.contains(way), "the way to Settings is not on the screen")
         press("设置粘贴权限", in: app)
         check("paste-from-keyboard")
         settings.terminate()
@@ -397,6 +400,15 @@ final class ScreensTests: XCTestCase {
         save("paste-home")
         row.tap()
         check("paste-from-app")
+        settings.terminate()
+
+        // After that the way is below the last text, no longer above the first.
+        app.launch()
+        pause(2)
+        showKeyboard()
+        press("剪贴板", in: app)
+        pause(2)
+        save("paste-panel-later")
     }
 
     /// The user wants a dark keyboard in a light system (and in the dark pass of the workflow a light one
@@ -527,7 +539,8 @@ final class ScreensTests: XCTestCase {
         for _ in 0..<5 {
             let all = rows.allElementsBoundByIndex
             let end = app.frame.maxY * 0.92   // below it lies the search field of iOS 27, over the rows
-            if let row = all.last(where: { $0.isHittable && $0.frame.midY < end && $0.elementType != .navigationBar && $0.elementType != .other }) {
+            if let row = all.last(where: { $0.elementType != .navigationBar && $0.elementType != .other && !$0.frame.isEmpty
+                && $0.frame.minY > 0 && $0.frame.midY < end && $0.isHittable }) {
                 print("VALUE: settings: \(name): \(row.elementType.rawValue) \(row.frame)")
                 row.tap()
                 pause(1.5)

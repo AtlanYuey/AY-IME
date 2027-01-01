@@ -125,6 +125,7 @@ extension PasteAccess {
     @MainActor
     static func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        visited = true
         Task {
             // Called from the keyboard, the app may still be on its way to the front, and iOS refuses.
             for _ in 0..<30 where UIApplication.shared.applicationState != .active {

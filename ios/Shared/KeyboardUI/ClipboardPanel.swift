@@ -33,7 +33,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     private let headerLine = UIView()
     private let table = UITableView(frame: .zero, style: .plain)
     private let statusLabel = UILabel()
-    /// Below the last text, or below the status while there is none.
+    /// Above the first text until the user has been there, then below the last one; below the status while
+    /// there are no texts.
     private let accessButton = UIButton(type: .system)
     private let toast = UILabel()
     private var toastToken = 0
@@ -185,15 +186,18 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
 
     private func placeAccessButton() {
         accessButton.isHidden = !fullAccess
-        if items.isEmpty || !fullAccess {
+        let inList = !items.isEmpty && fullAccess, first = !PasteAccess.visited
+        if inList {
+            guard (first ? table.tableHeaderView : table.tableFooterView) !== accessButton else { return }
+        } else {
             guard accessButton.superview !== self else { return }
-            table.tableFooterView = nil
-            addSubview(accessButton)
-        } else if table.tableFooterView !== accessButton {
-            accessButton.removeFromSuperview()
-            accessButton.frame = CGRect(x: 0, y: 0, width: table.bounds.width, height: 46)
-            table.tableFooterView = accessButton
         }
+        table.tableHeaderView = nil
+        table.tableFooterView = nil
+        accessButton.removeFromSuperview()
+        guard inList else { return addSubview(accessButton) }
+        accessButton.frame = CGRect(x: 0, y: 0, width: table.bounds.width, height: first ? 38 : 46)
+        if first { table.tableHeaderView = accessButton } else { table.tableFooterView = accessButton }
     }
 
     private func applyStyle() {

@@ -1,5 +1,13 @@
-<!-- Nothing leaves the phone by itself: words, keys and settings go through the user's own devices and clouds. -->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nothing leaves the phone by itself: words, keys and settings go through the user's own devices and clouds.
+     A new phone takes over words and settings, but it is another device: with keys and a name of its own. -->
 <data-extraction-rules>
     <cloud-backup><exclude domain="root" /></cloud-backup>
-    <device-transfer />
+    <device-transfer>
+        <exclude domain="file" path="device.secret" />
+        <exclude domain="file" path="cloud.secret" />
+        <exclude domain="file" path="ai.secret" />
+        <exclude domain="file" path="sync.json" />
+        <exclude domain="file" path="Cloud" />
+    </device-transfer>
 </data-extraction-rules>

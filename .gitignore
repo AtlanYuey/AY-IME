@@ -82,3 +82,4 @@ android/app/.cxx/
 *.apk
 *.aab
 !android/gradle/wrapper/gradle-wrapper.jar
+android/pictures/

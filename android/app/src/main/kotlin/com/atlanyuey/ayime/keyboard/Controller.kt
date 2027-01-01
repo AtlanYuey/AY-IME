@@ -108,7 +108,8 @@ class Field(val info: EditorInfo) {
 class Controller(private val service: InputMethodService, scope: CoroutineScope) : EngineUser {
     val editor = Editor(service)
     private var settings = Settings.now
-    private var view: KeyboardView? = null
+    internal var view: KeyboardView? = null
+        private set
     private var field = Field(EditorInfo())
     private val feedback = Feedback(service)
     private val sync = KeyboardSync

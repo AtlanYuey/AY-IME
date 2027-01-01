@@ -272,6 +272,13 @@ class KeyboardView(context: Context, style: Style) : ViewGroup(context) {
         (s.left * density).toInt(), part.top + (s.top * density).toInt(), (s.right * density).toInt(), part.top + (s.bottom * density).toInt(),
     )
 
+    /** What can be touched now, in pixels of the screen; for the tests. */
+    internal fun places(): List<Pair<String, Rect>> {
+        val at = IntArray(2)
+        getLocationOnScreen(at)
+        return parts.filter { it.visibility == VISIBLE }.flatMap { part -> part.spots().map { it.name to frame(part, it.frame).apply { offset(at[0], at[1]) } } }
+    }
+
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = nodes
 
     private val nodes = object : AccessibilityNodeProvider() {

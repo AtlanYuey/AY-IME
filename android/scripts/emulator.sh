@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Runs the tests of the Android edition in an emulator (needs /dev/kvm) and fetches their pictures.
+#   emulator.sh <system image> <device> <class, class#test or ''>
+#   emulator.sh 'android-37.2;google_apis' medium_phone com.atlanyuey.ayime.KeyboardTest
+# Output: android/pictures/*.png, android/pictures/log.txt
+set -uo pipefail
+IMAGE="system-images;$1;x86_64" DEVICE="$2" CLASS="${3:-}"
+cd "$(dirname "$0")/.."
+PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+OUT="$PWD/pictures"
+mkdir -p "$OUT"
+
+yes | sdkmanager --install emulator platform-tools "$IMAGE" > "$OUT/sdk.txt" 2>&1 || { tail -20 "$OUT/sdk.txt"; exit 1; }
+echo no | avdmanager create avd -n test -k "$IMAGE" -d "$DEVICE" --force > /dev/null
+CONFIG="$HOME/.android/avd/test.avd/config.ini"
+[ -f "$CONFIG" ] || CONFIG="${ANDROID_AVD_HOME:-$HOME/.config/.android/avd}/test.avd/config.ini"
+printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=no\n' >> "$CONFIG"
+emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores "$(nproc)" > "$OUT/emulator.txt" 2>&1 &
+timeout 240 adb wait-for-device
+for _ in $(seq 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+adb shell getprop ro.build.version.release_or_codename
+adb shell settings put global window_animation_scale 1
+# Nothing may cover the keyboard: no hints for the stylus or the gesture bar, no other keyboard's questions.
+adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell settings put secure stylus_handwriting_enabled 0
+adb install -r -g "$PWD"/app/build/outputs/apk/debug/app-debug.apk || exit 1
+adb install -r "$PWD"/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
+adb logcat -c
+adb logcat -v time > "$OUT/logcat.txt" &
+LOG=$!
+adb shell am instrument -w ${CLASS:+-e class "$CLASS"} com.atlanyuey.ayime.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/log.txt"
+adb pull /sdcard/Android/data/com.atlanyuey.ayime/files/pictures "$OUT/shots" > /dev/null
+kill $LOG
+echo '==== what the tests say'
+grep -E ' I/TEST ' "$OUT/logcat.txt" | sed -E 's/^.*I\/TEST *\([ 0-9]+\): //' | cut -c1-900
+echo '==== crashes'
+grep -E 'FATAL EXCEPTION|F/libc|F/DEBUG|ANR in com.atlan' -A 25 "$OUT/logcat.txt" | head -150
+adb emu kill > /dev/null 2>&1
+grep -qE '^OK \(' "$OUT/log.txt"

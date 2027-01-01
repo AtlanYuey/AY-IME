@@ -74,7 +74,7 @@
 | Windows | 使用中每 30 秒，闲置时每 5 分钟，离开后回来时立刻 | 停止打字 15 秒后；一直在打字时最多每 10 分钟一次 |
 | iOS | 键盘弹出时，之后每 30 秒 | 停止打字 10 秒后；键盘收起时 |
 
-librime 合并时要暂时关闭词库，所以只在没有输入、停顿了几秒之后进行。iOS 上由键盘来做，因为词库由它打开；App 只负责设置。如果系统不让键盘访问 iCloud，文件由 App 转交，打开 App 时才会上传和下载。
+librime 合并时要暂时关闭词库，所以只在没有输入、停顿了几秒之后进行。iOS 上由键盘来做，因为词库由它打开；App 只负责设置。Android 上键盘和 App 是同一个进程，谁在用都可以。如果系统不让键盘访问 iCloud，文件由 App 转交，打开 App 时才会上传和下载。
 
 librime 从 1.19 起不再给出「最近使用」权重小于 1e-200 的词，用过多少次都一样。网盘文件里省略很小的权重，读出来就是 0，所以交给 librime 时至少写 1e-9；每次合并前再看一遍本机导出的词，权重已经衰减到看不见的一起交回去（`CloudWords.woken` / `Woken`）。否则别的设备上很久没用的词会从候选里消失。
 
@@ -84,5 +84,5 @@ librime 从 1.19 起不再给出「最近使用」权重小于 1e-200 的词，�
 
 - **WebDAV**：`PROPFIND`、`MKCOL`、`GET`、`PUT`、`DELETE`，Basic 认证，只接受 https；家里的设备可以用 http。不跟随重定向。
 - **Google Drive**：权限只有 `drive.file`，看不到输入法以外的文件。登录用系统浏览器和 PKCE。配对过的电脑用手机的登录，不必再登录一次。
-- **iCloud 云盘**：容器 `iCloud.com.atlanyuey.ayime`。Windows 上用「iCloud」应用同步到本机的文件夹。
+- **iCloud 云盘**：容器 `iCloud.com.atlanyuey.ayime`。Windows 上用「iCloud」应用同步到本机的文件夹。苹果没有给 Android 提供接口，Android 只把这个账号原样转告组里的其他设备，自己用 WebDAV、Google Drive 或局域网。
 - **文件夹**（Windows）：OneDrive、Syncthing、NAS 等。这是每台电脑自己的事，不会传给其他设备。

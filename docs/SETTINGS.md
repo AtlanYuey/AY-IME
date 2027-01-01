@@ -1,24 +1,25 @@
 # 设置文件格式（settings.json）
 
-iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步设置。
+各平台使用同一份 JSON 结构，在设备之间同步的也是它。
 未知字段会被忽略，缺失字段使用默认值，所以新旧版本可以互相读取。
 
 | 平台 | 位置 |
 | --- | --- |
 | iOS | App Group 容器 `group.com.atlanyuey.ayime/settings.json` |
 | Windows | `%APPDATA%\AY-IME\settings.json` |
+| Android | App 的私有目录 `files/settings.json` |
 
 ```jsonc
 {
   "version": 1,
   "appearance": {
     "theme": "system",          // system | light | dark
-    "fontFamily": "system",     // system（默认，AtlanYuey Sans）| rounded（圆体 AtlanYuey Sans R）| os（iOS 系统字体 / 微软雅黑），或其他字体的家族名
-    "fontSize": 20,             // iOS：14…30（pt）。Windows 用 windows.fontSize
-    "fontWeight": 400,          // 100…900。Windows 可取任意值（可变字体），iOS 按 100 取整
-    "candidateCount": 6,        // 3…9（保留兼容字段；iOS 为连续滚动候选栏，Windows 使用 windows.candidateCount）
-    "showPinyin": true,         // iOS：正在输入的拼音显示在哪里。true 候选栏，false 输入框。Windows 用 windows.showPinyin
-    "accent": "system"          // system 或 #RRGGBB
+    "fontFamily": "system",     // system（默认，AtlanYuey Sans）| rounded（圆体 AtlanYuey Sans R）| os（手机的系统字体 / 微软雅黑），或其他字体的家族名
+    "fontSize": 20,             // 手机：14…30。Windows 用 windows.fontSize
+    "fontWeight": 400,          // 100…900。Windows 和 Android 可取任意值（可变字体），iOS 按 100 取整
+    "candidateCount": 6,        // 3…9（保留兼容字段；手机为连续滚动候选栏，Windows 使用 windows.candidateCount）
+    "showPinyin": true,         // 手机：正在输入的拼音显示在哪里。true 候选栏，false 输入框。Windows 用 windows.showPinyin
+    "accent": "system"          // system、#RRGGBB，或 wallpaper（Android 12 起跟随壁纸，其他平台当作 system）
   },
   "input": {
     "fuzzy": {                  // 模糊音（只作用于全拼方案）
@@ -26,18 +27,18 @@ iOS 与 Windows 使用同一份 JSON 结构，方便以后在设备之间同步�
       "n_l": false, "f_h": false, "r_l": false,
       "an_ang": false, "en_eng": false, "in_ing": false
     },
-    "defaultLayout": "qwerty",  // iOS：qwerty（26 键）| t9（九键）
+    "defaultLayout": "qwerty",  // 手机：qwerty（26 键）| t9（九键）
     "spaceSelectsFirst": true,
     "directCapitals": true,     // Windows：中文状态下按住 Shift 打的大写字母直接上屏，不出候选；关闭后可以查英文单词、用 V 计算等
-    "typeset": true,            // 自动排版：中文与英文、数字之间加空格，补全省略号和破折号（两端通用，规则见 docs/TYPESETTING.md）
-    "faces": true,              // 打「哈哈」这类词时，候选里带上表情和颜表情（两端通用）
-    "sense": true,              // 理解前文的小模型（docs/SENSE.md），两端通用
-    "fixTypos": true,           // 拼音纠错：nijao → 你好（两端通用，26 键）
-    "traditional": false,       // 繁体输出（iOS 与 Windows 通用）
-    "nextWords": true,          // iOS：上屏后联想下一个词（学到的搭配在 next-words.json，只存在本机）
-    "pairSymbols": true         // iOS：括号、引号成对输入，光标放在中间。Windows 用 windows.pairSymbols
+    "typeset": true,            // 自动排版：中文与英文、数字之间加空格，补全省略号和破折号（各平台通用，规则见 docs/TYPESETTING.md）
+    "faces": true,              // 打「哈哈」这类词时，候选里带上表情和颜表情（各平台通用）
+    "sense": true,              // 理解前文的小模型（docs/SENSE.md），各平台通用
+    "fixTypos": true,           // 拼音纠错：nijao → 你好（各平台通用，26 键）
+    "traditional": false,       // 繁体输出（各平台通用）
+    "nextWords": true,          // 手机：上屏后联想下一个词（学到的搭配在 next-words.json，只存在本机）
+    "pairSymbols": true         // 手机：括号、引号成对输入，光标放在中间。Windows 用 windows.pairSymbols
   },
-  "keyboard": {                 // 仅 iOS
+  "keyboard": {                 // 手机和平板
     "heightScale": 1.0,         // 0.85…1.25
     "haptics": true,
     "hapticStrength": "light",  // light | medium | rigid

@@ -116,6 +116,8 @@ object Hand {
     /** The same, on the main thread. */
     fun candidatesNow(): List<String> = view!!.bar.spots().map { it.name }
 
+    fun language() = KeyboardService.current?.language
+
     // ---- fingers
 
     private fun send(down: Long, action: Int, points: List<Triple<Int, Float, Float>>) {

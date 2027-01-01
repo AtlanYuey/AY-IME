@@ -116,7 +116,8 @@ class Controller(private val service: InputMethodService, scope: CoroutineScope)
     private val translator = Translator(scope, Ai::translate)
     private val tap = KeyModel(KeyAction.None)
 
-    private var language = Language.CHINESE
+    internal var language = Language.CHINESE
+        private set
     private val chinese get() = language == Language.CHINESE
     private var preferred = Language.CHINESE
     private var page = Page.LETTERS

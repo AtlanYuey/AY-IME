@@ -386,7 +386,8 @@ final class ScreensTests: XCTestCase {
         }
         func check(_ name: String) {
             XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15), "\(name): Settings does not open")
-            pause(3)
+            print("VALUE: \(name): a page: \(settings.cells.firstMatch.waitForExistence(timeout: 30))")
+            pause(2)
             save(name)
             tree(settings, name)
             print("VALUE: \(name): the entry: \(element("Paste from Other Apps", in: settings).exists)")

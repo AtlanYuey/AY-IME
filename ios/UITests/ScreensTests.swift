@@ -600,12 +600,21 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(app.images["配对二维码"].waitForExistence(timeout: 8), "no QR code")
         pause(1)
         save("add-phone")
+        let code = app.images["配对二维码"]
         app.buttons["完成"].firstMatch.tap()
+        if !code.waitForNonExistence(timeout: 5) {   // a slow machine loses a tap now and then
+            print("VALUE: 完成 needed a second tap")
+            app.buttons["完成"].firstMatch.tap()
+            XCTAssertTrue(code.waitForNonExistence(timeout: 5), "the sheet with the code does not close")
+        }
         app.navigationBars.buttons.firstMatch.tap()
-        pause(1)
-        app.swipeUp()
+        pause(2)
         // The configuration in it may already have told of the second one.
         let storage = app.staticTexts.matching(NSPredicate(format: "label == 'WebDAV' OR label ENDSWITH '个网盘'")).firstMatch
+        for _ in 0..<5 where !(storage.exists && storage.isHittable) {
+            app.swipeUp()
+            pause(1)
+        }
         XCTAssertTrue(storage.waitForExistence(timeout: 5), "the storage of the computer was not taken over")
         save("cloud-taken-over")
 

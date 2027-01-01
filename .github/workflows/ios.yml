@@ -243,7 +243,7 @@ jobs:
 
       - name: Build for the simulator
         env:
-          BELOW: ${{ inputs.screens == 'macos-15' && 26 || 99 }}   # that image is there to try an earlier iOS
+          BELOW: ${{ inputs.screens == 'macos-15' && 26 || inputs.screens == 'macos-26' && 27 || 99 }}   # these images are there to try an earlier iOS
           DEVICE: ${{ inputs.device || 'iPhone' }}
         run: |
           set -o pipefail

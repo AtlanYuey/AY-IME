@@ -341,12 +341,11 @@ final class ScreensTests: XCTestCase {
             "App-prefs:\(id)&path=PASTE_BETWEEN_APPS", "App-prefs:root=\(id)&path=PASTE_BETWEEN_APPS",
             "App-prefs:\(id)&path=PASTEBOARD", "App-prefs:\(id)&path=Paste%20from%20Other%20Apps",
             "App-prefs:APPS&path=\(id)/PASTE_BETWEEN_APPS", "App-prefs:com.apple.Settings.Apps&path=\(id)/PASTE_BETWEEN_APPS",
-            "settings-navigation://com.apple.Settings.Apps/\(id)/PASTE_BETWEEN_APPS",
-            "settings-navigation://com.apple.Settings.Apps/\(id)",
         ].enumerated() {
             settings.terminate()
             XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
             let came = settings.wait(for: .runningForeground, timeout: 8)
+            _ = came && settings.cells.firstMatch.waitForExistence(timeout: 20)   // slow after a cold start
             pause(2.5)
             save("link-\(n)")
             tree(settings, "link-\(n)")

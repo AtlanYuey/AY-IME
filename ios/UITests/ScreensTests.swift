@@ -341,50 +341,6 @@ final class ScreensTests: XCTestCase {
         pause(2)
     }
 
-    /// Which link leads to 从其他 App 粘贴 itself.
-    func testPasteLinks() throws {
-        continueAfterFailure = true
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences"), id = "com.atlanyuey.ayime"
-        func bars() -> [String] { settings.navigationBars.allElementsBoundByIndex.map(\.identifier) }
-        // By hand first: what is there, and what it is called.
-        settings.launch()
-        pause(3)
-        if openRow("Apps", in: settings) {
-            pause(3)
-            let row = settings.buttons.matching(NSPredicate(format: "label == '月影输入法'")).firstMatch
-            for _ in 0..<8 where !row.exists || !row.isHittable { settings.swipeUp() }
-            save("page-apps")
-            print("VALUE: in the list of apps: \(row.exists)")
-            if row.exists {
-                row.tap()
-                pause(4)
-                save("page-app")
-                tree(settings, "page-app")
-                print("VALUE: the page of the app: \(bars()), \(settings.buttons.allElementsBoundByIndex.map { "\($0.identifier)|\($0.label)" })")
-                if openRow("Paste from Other Apps", in: settings) {
-                    pause(2)
-                    save("page-paste")
-                    tree(settings, "page-paste")
-                    print("VALUE: the page of pasting: \(bars())")
-                }
-            }
-        }
-        let links = ["app-settings:", "app-settings:/\(id)", "app-settings://\(id)", "App-prefs:com.apple.mobilesafari", "App-prefs:com.apple.Maps",
-                     "App-prefs:APPS&path=\(id)", "App-prefs:\(id)&path=Paste%20from%20Other%20Apps", "app-settings:"]
-        settings.terminate()
-        settings.launch()
-        pause(5)
-        for (n, link) in links.enumerated() {   // the same one again at the end: the second time may be different
-            XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
-            let came = settings.wait(for: .runningForeground, timeout: 8)
-            let start = Date()
-            while Date().timeIntervalSince(start) < 8, !bars().contains(where: { !["Settings", "Apps", ""].contains($0) }) { pause(1) }
-            pause(1)
-            save("link-\(n)")
-            print("VALUE: <\(link)>: opened \(came), \(bars())")
-        }
-    }
-
     /// From the app and from the keyboard to the page of Settings where 从其他 App 粘贴 is.
     func testPasteAccess() throws {
         continueAfterFailure = true

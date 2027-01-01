@@ -267,11 +267,6 @@ jobs:
           tcc="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
           sqlite3 "$tcc" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
             VALUES ('kTCCServiceKeyboardNetwork', 'com.atlanyuey.ayime.keyboard', 0, 2, 2, 1, 0);" || true
-          # Settings has 从其他 App 粘贴 only after iOS asked once; the simulator of iOS 27.3 cannot ask.
-          if [[ " ${{ inputs.only_test }} " == *" testPasteLinks "* ]]; then
-            sqlite3 "$tcc" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
-              VALUES ('kTCCServicePasteboard', 'com.atlanyuey.ayime', 0, 0, 2, 1, 0);" || true
-          fi
 
       - name: Walk through the app
         env:
@@ -312,7 +307,7 @@ jobs:
             test-without-building 2>&1 | grep --line-buffered -E 'error:|VALUE:|Test Case|\*\* ' || true
           xcrun simctl ui "$UDID" appearance light
           xcrun simctl spawn "$UDID" log show --last 20m --style compact \
-            --predicate 'process == "AYIMEKeyboard" OR process == "AYIME" OR process == "pasted" OR (process IN {"tccd", "SpringBoard", "druid"} AND eventMessage CONTAINS[c] "paste") OR (process == "Preferences" AND (eventMessage CONTAINS[c] "url" OR eventMessage CONTAINS "ayime"))' > ../shots/log.txt 2>&1 || true
+            --predicate 'process == "AYIMEKeyboard" OR process == "AYIME" OR process == "pasted" OR (process IN {"tccd", "SpringBoard", "druid"} AND eventMessage CONTAINS[c] "paste")' > ../shots/log.txt 2>&1 || true
           # Why the app or the keyboard went away, if it did.
           sleep 5
           find "$HOME/Library/Logs/DiagnosticReports" -name 'AYIME*.ips' -exec cp {} ../shots/ \; || true

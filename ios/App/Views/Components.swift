@@ -120,7 +120,8 @@ private struct PreviewRepresentable: UIViewRepresentable {
 }
 
 extension PasteAccess {
-    /// 设置 → 月影输入法, where 从其他 App 粘贴 is.
+    /// 设置 → 月影输入法, where 从其他 App 粘贴 is. The simulator stays at the first page of Settings with every link,
+    /// also with Apple's own, so links to the page below could not be tried and are not used.
     @MainActor
     static func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }

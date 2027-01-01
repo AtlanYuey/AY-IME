@@ -253,6 +253,8 @@ class AppTest {
         hand.main { Settings.change { it.copy(sync = it.sync.copy(enabled = false)) } }
         Thread.sleep(1000)
         for (slot in Sync.clouds.now.live.map { it.slot }) hand.main { com.atlanyuey.ayime.ui.Desk.disconnect(slot) }
+        Thread.sleep(1000)
+        hand.main { Sync.clouds.update { it.copy(accounts = emptyList()) } }   // what was disconnected does not come back by itself
         open("ayime://clouds")
         tap("坚果云")
         fill("地址", url)

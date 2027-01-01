@@ -397,7 +397,8 @@ final class ScreensTests: XCTestCase {
                                                                        name, name + ",", name + "…"))
         for _ in 0..<5 {
             let all = rows.allElementsBoundByIndex
-            if let row = all.last(where: { $0.isHittable && $0.elementType != .navigationBar && $0.elementType != .other }) {
+            let end = app.frame.maxY * 0.92   // below it lies the search field of iOS 27, over the rows
+            if let row = all.last(where: { $0.isHittable && $0.frame.midY < end && $0.elementType != .navigationBar && $0.elementType != .other }) {
                 print("VALUE: settings: \(name): \(row.elementType.rawValue) \(row.frame)")
                 row.tap()
                 pause(1.5)

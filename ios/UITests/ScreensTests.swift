@@ -178,6 +178,25 @@ final class ScreensTests: XCTestCase {
         app.keys["空格"].firstMatch.tap()
         pause(1)
         print("VALUE:", String(describing: field.value))
+
+        // iOS 27 may put an empty strip above a keyboard that was open while its app was away.
+        let space = app.keys["空格"].firstMatch.frame, board = app.keyboards.firstMatch.frame
+        XCUIDevice.shared.press(.home)
+        pause(2)
+        app.activate()
+        pause(3)
+        if !app.keys["空格"].exists {
+            field.tap()
+            pause(3)
+        }
+        save("keyboard-back")
+        print("VALUE: back again: keyboard \(board) -> \(app.keyboards.firstMatch.frame), space \(space) -> \(app.keys["空格"].firstMatch.frame)")
+        type("women", in: app)
+        pause(1)
+        save("typed-back")
+        app.keys["空格"].firstMatch.tap()
+        pause(1)
+        XCTAssertTrue((field.value as? String ?? "").hasSuffix("我们"), "typing after coming back: \(String(describing: field.value))")
     }
 
     // MARK: switching to another keyboard

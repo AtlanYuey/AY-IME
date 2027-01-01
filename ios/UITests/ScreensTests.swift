@@ -403,12 +403,10 @@ final class ScreensTests: XCTestCase {
             guard field.exists else { return XCTFail("no text field") }
             field.tap()
             pause(4)
-            for _ in 0..<6 where !isOurs(app) {
-                if let allow = question("Allow Paste", "允许粘贴") { allow.tap() } else {
-                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.105, dy: 0.954)).tap()
-                    pause(3)
-                    if question("Allow Paste", "允许粘贴") == nil { closeTip(app) }
-                }
+            for _ in 0..<2 {   // the question for the clipboard lies over everything until it is answered
+                bringOurs(app, "paste")
+                question("Allow Paste", "允许粘贴")?.tap()
+                pause(1)
             }
             for _ in 0..<10 where question("Allow Paste", "允许粘贴") == nil { pause(1) }
             question("Allow Paste", "允许粘贴")?.tap()   // Settings has the entry only after the first question

@@ -42,7 +42,7 @@
 
 现在是 [Chime](https://huggingface.co/mlpupil/chime-models) 的 `ios/micro_8l_q4_v2`（1900 万参数，转成 8 位后 20 MB，Apache-2.0），
 专门为拼音输入法训练，由 [`tools/sense/chime.py`](../tools/sense/chime.py) 转换，
-由 [llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT）运行。
+由 [llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT）运行。从 1.3.0 起，它把 `llama_batch` 和 `llama_decode` 标成了旧接口（换成 `llama_batch_ext` 和 `llama_process`），`shared/sense/sense.cpp` 还在用，目前照常工作；升级时如果编译不过，就是它们被去掉了，要换成新的。
 
 能放进这个位置的模型：
 

@@ -3,7 +3,8 @@
 
 iOS: light, dark and tinted, 1024 px, opaque. Windows: ayime.ico (dark; the programs, the installer
 and the list of input methods, where it cannot change) and the notification icon for dark and
-light taskbars, without a background.
+light taskbars, without a background. Android: the same shapes as vector drawables; the launcher cuts
+the icon out, and colours it itself where the user wants that.
 Needs Pillow and shapely."""
 import io
 import struct
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mark import DARK, LARGE, LIGHT, SMALL, TINTED, TINY, mark, tile
+from mark import DARK, LARGE, LIGHT, SMALL, TINTED, TINY, mark, outline, tile
 
 ROOT = Path(__file__).resolve().parents[2]
 SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
@@ -73,6 +74,22 @@ def windows(px: int) -> Image.Image:
     return tile(px, LARGE, DARK, inset=0.05, radius=0.2)
 
 
+def android(name: str, shape, colours, size: int, dp: int) -> None:
+    """`size`: of the square that the 1024 of the mark lie in the middle of."""
+    paths = "".join(f'''
+    <path
+        android:fillColor="{colour}"
+        android:fillType="evenOdd"
+        android:pathData="{data}" />''' for data, colour in zip(outline(shape, (size - 1024) / 2), colours))
+    (ROOT / f"android/app/src/main/res/drawable/{name}.xml").write_text(f'''<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="{dp}dp"
+    android:height="{dp}dp"
+    android:viewportWidth="{size}"
+    android:viewportHeight="{size}">{paths}
+</vector>
+''')
+
+
 def main() -> None:
     ios = ROOT / "ios/App/Assets.xcassets/AppIcon.appiconset"
     for name, colours in (("AppIcon", LIGHT), ("AppIcon-Dark", DARK), ("AppIcon-Tinted", TINTED)):
@@ -81,6 +98,10 @@ def main() -> None:
     write_ico(res / "ayime.ico", [windows(s) for s in SIZES])
     for name, colours in (("dark", DARK), ("light", LIGHT)):
         write_ico(res / f"tray-{name}.ico", [mark(s, TINY if s <= 20 else SMALL, colours, 1.06) for s in TRAY])
+    # A launcher shows the inner 72 of 108 dp.
+    android("icon_mark", LARGE, ("@color/icon_a", "@color/icon_ring"), 1536, 108)
+    android("icon_mono", LARGE, ("#FFFFFFFF", "#FFFFFFFF"), 1536, 108)
+    android("ic_mark", SMALL, ("#FFFFFFFF", "#FFFFFFFF"), 1024, 24)
 
 
 if __name__ == "__main__":

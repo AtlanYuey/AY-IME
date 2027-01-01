@@ -1,0 +1,14 @@
+<!-- One keyboard for all its languages: they change inside it. -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.atlanyuey.ayime.ui.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true"
+    android:isDefault="false">
+    <subtype
+        android:label="@string/subtype"
+        android:languageTag="zh-Hans"
+        android:imeSubtypeLocale="zh_CN"
+        android:imeSubtypeMode="keyboard"
+        android:isAsciiCapable="true"
+        android:overridesImplicitlyEnabledSubtype="true"
+        android:subtypeId="1" />
+</input-method>

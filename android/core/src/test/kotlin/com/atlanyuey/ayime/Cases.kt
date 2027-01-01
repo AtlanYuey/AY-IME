@@ -6,7 +6,7 @@ import org.junit.Assert.fail
 /** The repository, whose cases all editions share, and the tables made by prepare-data.sh. */
 object Cases {
     val repo = File(System.getProperty("repo")!!)
-    private val tables = File(repo, "android/data/keyboard/Predict")
+    private val tables = File(repo, "android/data/assets/predict")
     fun table(name: String): File = File(tables, name)
     fun lines(path: String): List<String> = File(repo, path).readLines()
 }

@@ -1,0 +1,6 @@
+<resources>
+    <color name="icon_background">#101B2E</color>
+    <color name="icon_a">#3B9BFF</color>
+    <color name="icon_ring">#E8F2FF</color>
+    <color name="window">#000000</color>
+</resources>

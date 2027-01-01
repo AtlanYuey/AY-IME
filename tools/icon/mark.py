@@ -47,6 +47,14 @@ def _mark(s: Shape):
     return a.difference(front.buffer(s.gap, **q)), unary_union([front, back])
 
 
+def outline(s: Shape, offset: float = 0):
+    """The A and the ring as the paths of a vector graphic."""
+    def data(shape) -> str:
+        rings = [r for p in getattr(shape, "geoms", [shape]) for r in (p.exterior, *p.interiors)]
+        return "".join("M" + "L".join(f"{x + offset:.1f},{y + offset:.1f}" for x, y in r.simplify(0.25).coords[:-1]) + "z" for r in rings)
+    return [data(part) for part in _mark(s)]
+
+
 def _fill(shape, px: int, scale: float) -> Image.Image:
     k = 8 if px <= 256 else 4
     z = px * k / 1024

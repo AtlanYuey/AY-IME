@@ -369,25 +369,19 @@ final class ScreensTests: XCTestCase {
                 }
             }
         }
-        for warm in [true, false] {
-            for (n, link) in ["app-settings:", "App-prefs:\(id)", "App-prefs:\(id)&path=PASTE_BETWEEN_APPS", "App-prefs:\(id)&path=PASTEBOARD"].enumerated() {
-                if warm {
-                    settings.terminate()
-                    settings.launch()
-                    pause(4)
-                    XCUIDevice.shared.press(.home)
-                    pause(1)
-                } else { settings.terminate() }
-                XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
-                let came = settings.wait(for: .runningForeground, timeout: 8)
-                let start = Date()
-                while Date().timeIntervalSince(start) < 9, !bars().contains(where: { !["Settings", "Apps", ""].contains($0) }) { pause(1) }
-                pause(1)
-                save("link-\(warm ? "warm" : "cold")-\(n)")
-                tree(settings, "link-\(warm ? "warm" : "cold")-\(n)")
-                let words = ["Paste from Other Apps", "Ask", "Deny", "Allow"].filter { came && element($0, in: settings).exists }
-                print("VALUE: \(warm ? "warm" : "cold") \(link): opened \(came), \(bars()), \(words)")
-            }
+        let links = ["app-settings:", "app-settings:/\(id)", "app-settings://\(id)", "App-prefs:com.apple.mobilesafari", "App-prefs:com.apple.Maps",
+                     "App-prefs:APPS&path=\(id)", "App-prefs:\(id)&path=Paste%20from%20Other%20Apps", "app-settings:"]
+        settings.terminate()
+        settings.launch()
+        pause(5)
+        for (n, link) in links.enumerated() {   // the same one again at the end: the second time may be different
+            XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
+            let came = settings.wait(for: .runningForeground, timeout: 8)
+            let start = Date()
+            while Date().timeIntervalSince(start) < 8, !bars().contains(where: { !["Settings", "Apps", ""].contains($0) }) { pause(1) }
+            pause(1)
+            save("link-\(n)")
+            print("VALUE: <\(link)>: opened \(came), \(bars())")
         }
     }
 

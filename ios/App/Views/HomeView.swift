@@ -53,7 +53,7 @@ struct HomeView: View {
                     Section {
                         PasteAccessRow()
                     } footer: {
-                        Text("iOS 总在询问「允许粘贴」？点这里，再点「从其他 App 粘贴」，选「允许」。")
+                        Text("iOS 总在询问「允许粘贴」？点这里打开系统设置，在「月影输入法」→「从其他 App 粘贴」中选「允许」。")
                     }
                 }
 

@@ -332,6 +332,15 @@ final class ScreensTests: XCTestCase {
         return keys.allElementsBoundByIndex.contains { $0.exists && $0.frame.minY > app.frame.midY }
     }
 
+    /// Settings starts at its first page and goes on from there, in the simulator after many seconds.
+    private func waitForPage(of settings: XCUIApplication) {
+        let start = Date()
+        func bars() -> [String] { settings.navigationBars.allElementsBoundByIndex.map(\.identifier) }
+        while Date().timeIntervalSince(start) < 25, !bars().contains(where: { !["Settings", "Apps", ""].contains($0) }) { pause(1) }
+        print("VALUE: Settings after \(Int(Date().timeIntervalSince(start))) s: \(bars())")
+        pause(2)
+    }
+
     /// Which link leads to 从其他 App 粘贴 itself.
     func testPasteLinks() throws {
         continueAfterFailure = true
@@ -345,8 +354,7 @@ final class ScreensTests: XCTestCase {
             settings.terminate()
             XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
             let came = settings.wait(for: .runningForeground, timeout: 8)
-            _ = came && settings.cells.firstMatch.waitForExistence(timeout: 20)   // slow after a cold start
-            pause(2.5)
+            waitForPage(of: settings)
             save("link-\(n)")
             tree(settings, "link-\(n)")
             let bars = came ? settings.navigationBars.allElementsBoundByIndex.map(\.identifier) : []
@@ -386,8 +394,7 @@ final class ScreensTests: XCTestCase {
         }
         func check(_ name: String) {
             XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15), "\(name): Settings does not open")
-            print("VALUE: \(name): a page: \(settings.cells.firstMatch.waitForExistence(timeout: 30))")
-            pause(2)
+            waitForPage(of: settings)
             save(name)
             tree(settings, name)
             print("VALUE: \(name): the entry: \(element("Paste from Other Apps", in: settings).exists)")

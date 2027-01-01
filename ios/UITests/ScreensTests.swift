@@ -345,21 +345,49 @@ final class ScreensTests: XCTestCase {
     func testPasteLinks() throws {
         continueAfterFailure = true
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences"), id = "com.atlanyuey.ayime"
-        for (n, link) in [
-            "app-settings:",
-            "App-prefs:\(id)&path=PASTE_BETWEEN_APPS", "App-prefs:root=\(id)&path=PASTE_BETWEEN_APPS",
-            "App-prefs:\(id)&path=PASTEBOARD", "App-prefs:\(id)&path=Paste%20from%20Other%20Apps",
-            "App-prefs:APPS&path=\(id)/PASTE_BETWEEN_APPS", "App-prefs:com.apple.Settings.Apps&path=\(id)/PASTE_BETWEEN_APPS",
-        ].enumerated() {
-            settings.terminate()
-            XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
-            let came = settings.wait(for: .runningForeground, timeout: 8)
-            waitForPage(of: settings)
-            save("link-\(n)")
-            tree(settings, "link-\(n)")
-            let bars = came ? settings.navigationBars.allElementsBoundByIndex.map(\.identifier) : []
-            let words = ["Paste from Other Apps", "Ask", "Deny", "Allow"].filter { came && element($0, in: settings).exists }
-            print("VALUE: \(link): opened \(came), \(bars), \(words)")
+        func bars() -> [String] { settings.navigationBars.allElementsBoundByIndex.map(\.identifier) }
+        // By hand first: what is there, and what it is called.
+        settings.launch()
+        pause(3)
+        if openRow("Apps", in: settings) {
+            pause(3)
+            let row = settings.buttons.matching(NSPredicate(format: "label == '月影输入法'")).firstMatch
+            for _ in 0..<8 where !row.exists || !row.isHittable { settings.swipeUp() }
+            save("page-apps")
+            print("VALUE: in the list of apps: \(row.exists)")
+            if row.exists {
+                row.tap()
+                pause(4)
+                save("page-app")
+                tree(settings, "page-app")
+                print("VALUE: the page of the app: \(bars()), \(settings.buttons.allElementsBoundByIndex.map { "\($0.identifier)|\($0.label)" })")
+                if openRow("Paste from Other Apps", in: settings) {
+                    pause(2)
+                    save("page-paste")
+                    tree(settings, "page-paste")
+                    print("VALUE: the page of pasting: \(bars())")
+                }
+            }
+        }
+        for warm in [true, false] {
+            for (n, link) in ["app-settings:", "App-prefs:\(id)", "App-prefs:\(id)&path=PASTE_BETWEEN_APPS", "App-prefs:\(id)&path=PASTEBOARD"].enumerated() {
+                if warm {
+                    settings.terminate()
+                    settings.launch()
+                    pause(4)
+                    XCUIDevice.shared.press(.home)
+                    pause(1)
+                } else { settings.terminate() }
+                XCUIDevice.shared.system.open(URL(string: "ayime://try?" + link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
+                let came = settings.wait(for: .runningForeground, timeout: 8)
+                let start = Date()
+                while Date().timeIntervalSince(start) < 9, !bars().contains(where: { !["Settings", "Apps", ""].contains($0) }) { pause(1) }
+                pause(1)
+                save("link-\(warm ? "warm" : "cold")-\(n)")
+                tree(settings, "link-\(warm ? "warm" : "cold")-\(n)")
+                let words = ["Paste from Other Apps", "Ask", "Deny", "Allow"].filter { came && element($0, in: settings).exists }
+                print("VALUE: \(warm ? "warm" : "cold") \(link): opened \(came), \(bars()), \(words)")
+            }
         }
     }
 

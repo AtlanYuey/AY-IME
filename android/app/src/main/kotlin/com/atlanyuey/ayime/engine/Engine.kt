@@ -186,9 +186,10 @@ object Engine {
         if (isReady) applyOptions(session, on)
     }
 
-    /** 万象 groups s2s, s2t, s2hk and s2tw. */
+    /** 万象 groups s2s, s2t, s2hk and s2tw; its `super_tips` put notes behind the pinyin of the nine keys, and a
+     *  comma then types them. */
     private fun applyOptions(session: Long, traditional: Boolean) {
-        for ((name, on) in listOf("ascii_mode" to false, "s2s" to !traditional, "s2t" to traditional, "s2hk" to false, "s2tw" to false)) {
+        for ((name, on) in listOf("ascii_mode" to false, "s2s" to !traditional, "s2t" to traditional, "s2hk" to false, "s2tw" to false, "super_tips" to false)) {
             Native.setOption(session, name.encodeToByteArray(), on)
         }
     }

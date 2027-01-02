@@ -232,6 +232,7 @@ final class KeyboardEngine {
         rime.setOption(s, "s2t", traditional)
         rime.setOption(s, "s2hk", false)
         rime.setOption(s, "s2tw", false)
+        rime.setOption(s, "super_tips", false)   // nine keys: notes behind the pinyin, and a comma that types them
     }
 
     /// The text that the next word follows on: `text` for the language model (data/rime/lua/ay_context.lua),

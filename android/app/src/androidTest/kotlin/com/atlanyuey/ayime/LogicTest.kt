@@ -199,8 +199,10 @@ class LogicTest {
         for (key in listOf("MNO", "GHI", "GHI", "ABC", "MNO")) hand.tap(hand.places().first { it.first.uppercase() == key || key in it.first.uppercase() }.second).also { Thread.sleep(90) }
         offers("你好")
         hand.picture("nine-nihao")
+        assertEquals("only the pinyin above the candidates", "ni hao", hand.main { com.atlanyuey.ayime.engine.Engine.snapshot().preedit })
         hand.tap("你好")
         expect("你好", "with nine keys")
+        hand.tap("关闭联想")
         hand.tap("切换到全键盘")
     }
 
@@ -217,6 +219,8 @@ class LogicTest {
         hand.type("nihaoshijie")
         hand.tap("删除")
         hand.log("one letter less: ${hand.main { com.atlanyuey.ayime.engine.Engine.snapshot().input }}")
+        hand.tap("展开候选", 300)
+        hand.picture("panel")
         hand.tap("重输")
         hand.waitFor("nothing is being typed", 3) { !com.atlanyuey.ayime.engine.Engine.snapshot().isComposing }
         expect("", "all gone")

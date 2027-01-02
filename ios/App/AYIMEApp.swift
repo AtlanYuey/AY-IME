@@ -5,6 +5,8 @@ struct AYIMEApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() { AppModel.registerWordsTask() }   // has to happen before the app has finished launching
+
     @ViewBuilder private var page: some View {
         #if DEBUG
         if KeyboardTestView.isOn {
@@ -44,10 +46,6 @@ struct AYIMEApp: App {
             }
         }
         .backgroundTask(.appRefresh(AppModel.hotwordsTaskID)) {
-            AppModel.scheduleHotwordRefresh()
-            await AppModel.backgroundRefresh()
-        }
-        .backgroundTask(.processing(AppModel.wordsTaskID)) {
             AppModel.scheduleHotwordRefresh()
             await AppModel.backgroundRefresh()
         }

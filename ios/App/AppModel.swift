@@ -251,6 +251,22 @@ final class AppModel {
         }.value
     }
 
+    /// SwiftUI's `backgroundTask` knows the short refresh only.
+    nonisolated static func registerWordsTask() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: wordsTaskID, using: nil) { task in
+            nonisolated(unsafe) let task = task   // finished once: here or when the time is up
+            scheduleHotwordRefresh()
+            let work = Task {
+                await backgroundRefresh()
+                if !Task.isCancelled { task.setTaskCompleted(success: true) }
+            }
+            task.expirationHandler = {
+                work.cancel()
+                task.setTaskCompleted(success: false)
+            }
+        }
+    }
+
     nonisolated static func scheduleHotwordRefresh() {
         let request = BGAppRefreshTaskRequest(identifier: hotwordsTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 2 * 3600)

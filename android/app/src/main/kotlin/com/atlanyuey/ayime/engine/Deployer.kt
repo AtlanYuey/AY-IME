@@ -2,6 +2,7 @@ package com.atlanyuey.ayime.engine
 
 import android.content.Context
 import com.atlanyuey.ayime.Settings
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -60,8 +61,12 @@ object Deployer {
 
     private suspend fun compile(fromScratch: Boolean) {
         now.value = State.Working(EngineState.load().deployed == 0L)
-        val outcome = Builder.run(context, Settings.now, fromScratch)
-        now.value = if (outcome.ok) State.Idle else State.Failed(outcome.problem ?: "没有编译成功")
+        now.value = try {
+            val outcome = Builder.run(context, Settings.now, fromScratch)
+            if (outcome.ok) State.Idle else State.Failed(outcome.problem ?: "没有编译成功")
+        } catch (e: IOException) {
+            State.Failed("没有编译成功：${e.message}")
+        }
     }
 
     /** What was asked for meanwhile, and settings that were changed meanwhile. */

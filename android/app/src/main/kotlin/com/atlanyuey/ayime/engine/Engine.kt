@@ -3,6 +3,7 @@ package com.atlanyuey.ayime.engine
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
@@ -160,9 +161,10 @@ object Engine {
         val (ok, new) = suspendCancellableCoroutine { waiting ->
             queue.execute {
                 if (old != 0L) Native.destroySession(old)
-                before()
-                val ok = Native.mergeWords()
-                after()
+                val ok = runCatching {
+                    before()
+                    Native.mergeWords().also { after() }
+                }.onFailure { Log.w("AYIME", "The words were not merged", it) }.getOrDefault(false)   // the storage is full, ...
                 val new = newSession(schema, traditional)
                 main.post { waiting.resume(ok to new) }
             }

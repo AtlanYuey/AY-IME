@@ -345,12 +345,14 @@ jobs:
           $state = Join-Path $env:APPDATA 'AY-IME\state.json'
           [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
           $was = if (Test-Path $changes) { [IO.File]::ReadAllText($changes) } else { $null }
-          foreach ($round in @{ text = "AYW1 test`n=jichu`n-图书馆`ttú shū guǎn`n+图蔬管`ttú shū guǎn`t900000`n"; word = '图蔬管' }, @{ text = $was; word = '图书馆' }) {
+          foreach ($round in @{ text = "AYW1 test`n=jichu`n-图书馆`ttú shū guǎn`n+图蔬管`ttú shū guǎn`t900000`n"; version = '2999.01.01'; word = '图蔬管' },
+                             @{ text = $was; version = (Get-Content $state -Raw | ConvertFrom-Json).wordsVersion; word = '图书馆' }) {
             Get-Process AYIMEServer | Stop-Process -Force
             Start-Sleep -Seconds 2
-            if ($null -eq $round.text) { Remove-Item $changes } else { [IO.File]::WriteAllText($changes, $round.text) }
+            if ($null -eq $round.text) { Remove-Item $changes -ErrorAction Ignore } else { [IO.File]::WriteAllText($changes, $round.text) }
             $s = Get-Content $state -Raw | ConvertFrom-Json
             $s.deployedWords = 'older'
+            $s.wordsVersion = $round.version   # files older than the package's own are thrown away
             [IO.File]::WriteAllText($state, ($s | ConvertTo-Json))
             $server = Start-Process (Join-Path $app AYIMEServer.exe) -WorkingDirectory $app -PassThru
             $deadline = (Get-Date).AddMinutes(4)

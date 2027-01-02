@@ -1,6 +1,8 @@
 # ---- secrets: never commit signing material or keys ----
 *.p12
 *.pfx
+*.jks
+*.keystore
 *.mobileprovision
 *.provisionprofile
 *.p8
@@ -18,6 +20,8 @@ artifacts/
 DerivedData/
 *.xcarchive
 *.ipa
+*.apk
+*.aab
 *.exe
 *.dll
 *.lib

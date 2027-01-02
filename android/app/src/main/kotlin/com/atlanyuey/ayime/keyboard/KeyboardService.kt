@@ -71,12 +71,15 @@ class KeyboardService : InputMethodService() {
     }
 
     /**
-     * Leaves room for the navigation bar and the camera, as far as the window itself has not. Android tells of them
-     * when they change, which on Android 14 can be before there is a keyboard, and its lowest row then lay under the
-     * bar. So this looks for itself before every picture.
+     * Leaves room for the navigation bar and the camera, as far as the window itself has not.
+     *
+     * On Android 14 the first word about them comes when the window has its size already, in the middle of the same
+     * pass, and that pass swallows what is asked for meanwhile: the lowest row of keys then stayed under the bar. So
+     * this looks before every picture whether everything is right, and asks once more when the pass is over.
      */
     private inner class Frame(private val view: KeyboardView) : FrameLayout(this), ViewTreeObserver.OnPreDrawListener {
         private val at = IntArray(2)
+        private var asked = 0
 
         init {
             addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -95,6 +98,9 @@ class KeyboardService : InputMethodService() {
 
         override fun onPreDraw(): Boolean {
             ViewCompat.getRootWindowInsets(this)?.let(::fit)
+            val missing = maxOf(view.measuredHeight - height, at[1] + view.measuredHeight - rootView.height)
+            if (missing > 0 && missing != asked) post(::requestLayout)   // once: a tiny window may have no more room
+            asked = missing
             return true
         }
 
@@ -106,8 +112,8 @@ class KeyboardService : InputMethodService() {
             if (isLaidOut) {
                 getLocationInWindow(at)
                 left -= at[0]
-                right -= rootView.width - at[0] - width
-                bottom -= rootView.height - at[1] - height
+                right -= maxOf(rootView.width - at[0] - width, 0)
+                bottom -= maxOf(rootView.height - at[1] - height, 0)
             }
             setPadding(maxOf(left, 0), 0, maxOf(right, 0), 0)
             view.bottomSpace = maxOf(bottom, 0)

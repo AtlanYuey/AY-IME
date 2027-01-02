@@ -140,17 +140,16 @@ object Sync : SyncHome {
 
     /** In a pause, see [Engine.mergeWhenIdle]. */
     override suspend fun mergeWords(): Boolean {
-        var merged = emptyList<File>()
+        var merged = emptyMap<File, Long>()
         withContext(Dispatchers.IO) { files.wake() }
         val ok = Engine.mergeWhenIdle(
             before = {
                 files.beforeMerge()
-                merged = files.others()
+                merged = files.waiting()
             },
             after = files::afterMerge,
         )
-        // They are in the dictionary now; merging them every time again would only take time.
-        if (ok) withContext(Dispatchers.IO) { merged.forEach { it.deleteRecursively() } }
+        if (ok) withContext(Dispatchers.IO) { files.merged(merged) }
         return ok
     }
 

@@ -107,7 +107,7 @@ object RimeConfigWriter {
 }
 
 /** The whole file or nothing: another thread, or the next start, never sees half of it. */
-fun File.writeWhole(data: ByteArray) {
+fun File.writeWhole(data: ByteArray) = synchronized(path.intern()) {   // two that write the same file would take it from each other
     val temp = File(parentFile, ".$name.tmp")
     temp.writeBytes(data)
     if (!temp.renameTo(this)) {

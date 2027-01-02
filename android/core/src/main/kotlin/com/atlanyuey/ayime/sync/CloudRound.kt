@@ -131,12 +131,9 @@ class CloudRound(private val store: CloudStore, private val setup: Setup, privat
             try {
                 for (one in incoming) {
                     if (one.news.isEmpty()) continue
-                    val folder = files.incoming("cloud-" + one.entry.name.take(20))
-                    waiting += folder
-                    folder.mkdirs()
                     try {
-                        File(folder, SnapshotFiles.WORDS).writeBytes(CloudWords(one.news, one.words.tick).snapshot(one.entry.device))
-                    } catch (_: java.io.IOException) {
+                        waiting += files.bring("cloud-" + one.entry.name.take(20), CloudWords(one.news, one.words.tick).snapshot(one.entry.device))
+                    } catch (_: Exception) {
                         throw CloudProblem("disk")
                     }
                 }

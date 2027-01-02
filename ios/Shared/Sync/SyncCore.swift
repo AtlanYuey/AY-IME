@@ -554,7 +554,10 @@ enum SyncKeychain {
 /// The files that librime's dictionary merge reads and writes, as in windows/server/Snapshots.h.
 /// It merges everything that lies in `sync`, its own export included, and no key works until it is
 /// done. So only what is new gets there, and only until it was merged; the own words go to `export`.
+/// Several devices send at the same time, and while librime merges: one thread at a time.
 enum RimeSyncFiles {
+    private static let lock = NSLock()
+
     static let maxSnapshotCount = 64
     static let maxSnapshotTotalBytes = 44 * 1024 * 1024
 
@@ -600,6 +603,30 @@ enum RimeSyncFiles {
     static func others() -> [URL] {
         guard let own = installationID() else { return [] }
         return ((try? FileManager.default.contentsOfDirectory(at: syncDir, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != own }
+    }
+
+    /// The same file by file, with the sizes, for `merged`.
+    static func waiting() -> [URL: Int] {
+        lock.withLock {
+            var out: [URL: Int] = [:]
+            for folder in others() {
+                for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] { out[file] = size(file) }
+            }
+            return out
+        }
+    }
+
+    /// They are in the dictionary now; merging them every time again would only take time. What came
+    /// meanwhile, behind the same words or in a new file, stays for the next merge.
+    static func merged(_ files: [URL: Int]) {
+        lock.withLock {
+            for (file, before) in files where size(file) == before { try? FileManager.default.removeItem(at: file) }
+            for folder in others() { _ = rmdir(folder.path) }   // only the empty ones
+        }
+    }
+
+    private static func size(_ file: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
     }
 
     /// Own words that librime stopped offering go into the next merge (`CloudWords.woken`).
@@ -656,6 +683,8 @@ enum RimeSyncFiles {
     static func store(_ files: [DictFile], installation: String) throws {
         guard Member.isValidID(installation), installation != installationID() else { throw SyncError.protocolError }
         guard files.count <= maxSnapshotCount else { throw SyncError.protocolError }
+        lock.lock()
+        defer { lock.unlock() }
         let dir = syncDir.appendingPathComponent(installation, isDirectory: true)
         let last = receivedDir.appendingPathComponent(installation, isDirectory: true)
         var total = 0

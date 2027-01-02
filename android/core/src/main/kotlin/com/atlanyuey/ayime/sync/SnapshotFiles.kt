@@ -26,7 +26,8 @@ class DictFile(val name: String, val data: ByteArray) {
 /**
  * The files that librime's dictionary merge reads and writes, as in windows/server/Snapshots.h. It merges
  * everything that lies in `sync`, its own export included, and no key works until it is done. So only what
- * is new gets there, and only until it was merged; the own words go to `export`.
+ * is new gets there, and only until it was merged; the own words go to `export`. Several devices send at
+ * the same time, and while librime merges: one thread at a time.
  */
 class SnapshotFiles(private val user: File) {
     private val sync get() = File(user, "sync")
@@ -50,26 +51,44 @@ class SnapshotFiles(private val user: File) {
     private fun snapshots(dir: File) = dir.listFiles { f: File -> DictFile.isValidName(f.name) }.orEmpty().sortedBy { it.name }
 
     /** Our own exported snapshots, no more than fit into one message. */
+    @Synchronized
     fun own(): List<DictFile> {
         var total = 0L
         return snapshots(export).take(MAX_COUNT).takeWhile { total += it.length(); total <= MAX_BYTES }.map { DictFile(it.name, it.readBytes()) }
     }
 
-    /** What librime will merge next; to be deleted when that is done. */
+    /** What librime will merge next. */
     fun others(): List<File> = installationId().let { own -> sync.listFiles { f: File -> f.isDirectory && f.name != own }.orEmpty().toList() }
 
-    /** Where somebody puts words for the next merge. */
-    fun incoming(name: String): File = File(sync, name)
+    /** The same file by file, with the sizes, for [merged]. */
+    @Synchronized
+    fun waiting(): Map<File, Long> = others().flatMap { it.listFiles().orEmpty().toList() }.associateWith(File::length)
+
+    /** They are in the dictionary now; merging them every time again would only take time. What came meanwhile,
+     *  behind the same words or in a new file, stays for the next merge. */
+    @Synchronized
+    fun merged(files: Map<File, Long>) {
+        for ((file, size) in files) if (file.length() == size) file.delete()
+        for (dir in others()) dir.delete()   // only the empty ones
+    }
+
+    /** Words from elsewhere for the next merge. Returns the folder that they are in. */
+    @Synchronized
+    fun bring(name: String, words: ByteArray): File = File(sync, name).also {
+        it.mkdirs()
+        File(it, WORDS).writeWhole(words)
+    }
 
     /** Own words that librime stopped offering go into the next merge ([CloudWords.woken]). */
+    @Synchronized
     fun wake() {
         val own = runCatching { File(export, WORDS).readBytes() }.getOrNull() ?: return
         val woken = CloudWords.woken(own) ?: return
-        val dir = File(sync, "woken").apply { mkdirs() }
-        File(dir, WORDS).writeWhole(woken)
+        bring("woken", woken)
     }
 
     /** Merging our own export into the dictionary that it came from takes long and changes nothing. */
+    @Synchronized
     fun beforeMerge() {
         val own = installationId() ?: return
         // librime notes the whole path of `sync`.
@@ -82,6 +101,7 @@ class SnapshotFiles(private val user: File) {
         if (!File(user, "wanxiang.userdb").exists()) received.deleteRecursively()
     }
 
+    @Synchronized
     fun afterMerge() {
         val own = installationId() ?: return
         export.mkdirs()
@@ -89,6 +109,7 @@ class SnapshotFiles(private val user: File) {
     }
 
     /** Stores what is new in the snapshots of another device where librime merges it from. */
+    @Synchronized
     fun store(files: List<DictFile>, installation: String) {
         if (!Member.isValidId(installation) || installation == installationId() || files.size > MAX_COUNT) throw SyncError.Protocol()
         if (files.sumOf { it.data.size.toLong() } > MAX_BYTES) throw SyncError.Protocol()

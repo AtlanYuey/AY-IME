@@ -86,12 +86,11 @@ class NodeTest {
 
         override suspend fun mergeWords(): Boolean {
             files.beforeMerge()
-            for (dir in files.others()) {
-                for (f in dir.listFiles().orEmpty()) for (row in CloudWords.fromSnapshot(f.readBytes())!!.rows) {
-                    if (kotlin.math.abs(row.commits) > kotlin.math.abs(words[row.key] ?: 0)) words[row.key] = row.commits
-                }
-                dir.deleteRecursively()
+            val waiting = files.waiting()
+            for (f in waiting.keys) for (row in CloudWords.fromSnapshot(f.readBytes())!!.rows) {
+                if (kotlin.math.abs(row.commits) > kotlin.math.abs(words[row.key] ?: 0)) words[row.key] = row.commits
             }
+            files.merged(waiting)
             val own = File(dir, "user/sync/${files.installationId()}").apply { mkdirs() }
             File(own, SnapshotFiles.WORDS).writeBytes(CloudWords(words.map { CloudRow(it.key, it.value, 1.0) }, 10.0).snapshot("x"))
             files.afterMerge()
@@ -178,6 +177,31 @@ class NodeTest {
         b.on { b.node.leave() }
         until("b is out") { a.store.group.isEmpty }
         assertTrue(b.store.me != before && b.store.group.isEmpty)
+    }
+
+    /** Several devices send words at the same time, one of them over two connections, and while librime merges. */
+    @Test fun wordFiles() {
+        val user = folder.newFolder("files")
+        File(user, "installation.yaml").writeText("installation_id: \"me\"\n")
+        val files = SnapshotFiles(user)
+        fun rows(from: Int, to: Int) = CloudWords((from until to).map { CloudRow("ci\t词$it", 1, 1.0) }, 10.0).snapshot("x")
+        val threads = (0 until 8).map { t ->
+            Thread { for (i in 0 until 40) files.store(listOf(DictFile(SnapshotFiles.WORDS, rows(t * 1000, t * 1000 + i + 1))), if (t < 2) "a" else "d$t") }
+        }
+        val errors = ConcurrentHashMap<String, Int>()
+        threads.forEach { it.setUncaughtExceptionHandler { _, e -> errors[e.toString()] = 1 }; it.start() }
+        val seen = HashSet<String>()
+        fun merge() {
+            val waiting = files.waiting()
+            for (f in waiting.keys) for (row in CloudWords.fromSnapshot(f.readBytes())!!.rows) seen += row.key
+            Thread.sleep(3)
+            files.merged(waiting)
+        }
+        while (threads.any { it.isAlive }) merge()
+        merge()
+        assertEquals("{}", errors.toString())
+        assertEquals(8 * 40, seen.size)
+        assertTrue(files.others().isEmpty())
     }
 
     /** a and c never met and b, who introduced them, is off. */

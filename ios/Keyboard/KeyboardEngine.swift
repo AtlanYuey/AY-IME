@@ -166,10 +166,9 @@ final class KeyboardEngine {
             guard CACurrentMediaTime() < end, !Task.isCancelled else { return false }
             try? await Task.sleep(for: .milliseconds(250))
         }
-        let merged = RimeSyncFiles.others()
+        let merged = RimeSyncFiles.waiting()
         let ok = await syncUserData()
-        // They are in the dictionary now; merging them every time again would only take time.
-        if ok { for folder in merged { try? FileManager.default.removeItem(at: folder) } }
+        if ok { RimeSyncFiles.merged(merged) }
         return ok
     }
 

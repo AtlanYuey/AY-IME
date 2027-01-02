@@ -159,9 +159,21 @@ class SyncNode(private val store: SyncStore, private val home: SyncHome, private
                     } finally {
                         conn.close()
                     }
-                } catch (_: SyncError) {
+                } catch (e: Exception) {
+                    told(e)
                 }
             }
+        }
+    }
+
+    /** What went wrong, as the user may read it. Anything unexpected (the storage is full, ...) ends one
+     *  connection, never the keyboard. */
+    private fun told(e: Exception): SyncError = when (e) {
+        is CancellationException -> throw e
+        is SyncError -> e
+        else -> {
+            e.printStackTrace()
+            SyncError.Words("同步失败（${e.message ?: e.javaClass.simpleName}）")
         }
     }
 
@@ -248,8 +260,9 @@ class SyncNode(private val store: SyncStore, private val home: SyncHome, private
                 } finally {
                     conn.close()
                 }
-            } catch (e: SyncError) {
+            } catch (any: Exception) {
                 currentCoroutineContext().ensureActive()
+                val e = told(any)
                 failures++
                 if (e is SyncError.Rejected && e.code == "unpaired" && peer.lastSeen == 0L && failures < 8) {
                     delay(1000)   // introduced by another device; this one has not heard of it yet
@@ -418,7 +431,8 @@ class SyncNode(private val store: SyncStore, private val home: SyncHome, private
             val count = withContext(Dispatchers.Default) { files.sumOf { it.wordCount } }
             store.update { s -> s.copy(wordsError = null, ownWords = count, group = s.group.change(id) { it.copy(lastDict = now, words = theirs) }) }
             onChange()
-        } catch (e: SyncError) {
+        } catch (any: Exception) {
+            val e = told(any)
             store.update { it.copy(wordsError = e.message) }
             if (e !is SyncError.Server && e !is SyncError.Words) throw e   // a clear answer: everything else goes on
         } finally {
@@ -479,7 +493,8 @@ class SyncNode(private val store: SyncStore, private val home: SyncHome, private
                 } finally {
                     conn.close()
                 }
-            } catch (_: SyncError) {
+            } catch (e: Exception) {
+                told(e)
             } finally {
                 runCatching { socket.close() }
             }
@@ -567,7 +582,11 @@ class SyncNode(private val store: SyncStore, private val home: SyncHome, private
                 store.group { g -> g.change(hello.id) { it.copy(words = count) } }
                 onChange()
                 if (home.canMerge && withContext(Dispatchers.IO) { home.files.others() }.isNotEmpty()) scope.launch {
-                    if (merge()) onChange()   // otherwise with the next exchange of our own
+                    try {
+                        if (merge()) onChange()   // otherwise with the next exchange of our own
+                    } catch (e: Exception) {
+                        told(e)
+                    }
                 }
                 buildJsonObject { put("ok", true) }
             }

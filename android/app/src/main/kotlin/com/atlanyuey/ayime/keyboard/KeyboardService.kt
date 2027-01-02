@@ -8,6 +8,7 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.PowerManager
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
@@ -62,22 +63,58 @@ class KeyboardService : InputMethodService() {
         val style = controller.makeStyle()
         val view = KeyboardView(this, style)
         keyboard = view
-        val frame = FrameLayout(this)
-        frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        val window = window?.window
-        if (window != null && Build.VERSION.SDK_INT >= 30) WindowCompat.setDecorFitsSystemWindows(window, false)
-        ViewCompat.setOnApplyWindowInsetsListener(frame) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            android.util.Log.i("TEST", "insets: $bars of ${ViewCompat.getRootWindowInsets(frame)?.getInsets(WindowInsetsCompat.Type.systemBars())}, in a window ${frame.rootView.height} high, decor ${window?.decorView?.isAttachedToWindow}")
-            frame.setPadding(bars.left, 0, bars.right, 0)
-            view.bottomSpace = bars.bottom
-            barHeight = bars.bottom
-            refreshGlobe()
-            insets
-        }
+        window?.window?.let { if (Build.VERSION.SDK_INT >= 30) WindowCompat.setDecorFitsSystemWindows(it, false) }
+        val frame = Frame(view)
         controller.attach(view)
         paintFrame(frame, style)
         return frame
+    }
+
+    /**
+     * Leaves room for the navigation bar and the camera, as far as the window itself has not. Android tells of them
+     * when they change, which on Android 14 can be before there is a keyboard, and its lowest row then lay under the
+     * bar. So this looks for itself before every picture.
+     */
+    private inner class Frame(private val view: KeyboardView) : FrameLayout(this), ViewTreeObserver.OnPreDrawListener {
+        private val at = IntArray(2)
+
+        init {
+            addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets -> insets.also(::fit) }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            viewTreeObserver.addOnPreDrawListener(this)
+        }
+
+        override fun onDetachedFromWindow() {
+            viewTreeObserver.removeOnPreDrawListener(this)
+            super.onDetachedFromWindow()
+        }
+
+        override fun onPreDraw(): Boolean {
+            ViewCompat.getRootWindowInsets(this)?.let(::fit)
+            return true
+        }
+
+        private fun fit(insets: WindowInsetsCompat) {
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            var left = bars.left
+            var right = bars.right
+            var bottom = bars.bottom
+            if (isLaidOut) {
+                getLocationInWindow(at)
+                left -= at[0]
+                right -= rootView.width - at[0] - width
+                bottom -= rootView.height - at[1] - height
+            }
+            setPadding(maxOf(left, 0), 0, maxOf(right, 0), 0)
+            view.bottomSpace = maxOf(bottom, 0)
+            if (barHeight == bars.bottom) return
+            barHeight = bars.bottom
+            refreshGlobe()
+        }
     }
 
     private fun paintFrame(frame: View, style: Style) {

@@ -68,6 +68,7 @@ class KeyboardService : InputMethodService() {
         if (window != null && Build.VERSION.SDK_INT >= 30) WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(frame) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            android.util.Log.i("TEST", "insets: $bars of ${ViewCompat.getRootWindowInsets(frame)?.getInsets(WindowInsetsCompat.Type.systemBars())}, in a window ${frame.rootView.height} high, decor ${window?.decorView?.isAttachedToWindow}")
             frame.setPadding(bars.left, 0, bars.right, 0)
             view.bottomSpace = bars.bottom
             barHeight = bars.bottom

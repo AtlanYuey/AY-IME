@@ -10,6 +10,8 @@ import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.atlanyuey.ayime.keyboard.Language
 import com.atlanyuey.ayime.engine.Deployer
@@ -78,13 +80,27 @@ object Hand {
             f.setText(with)
             f.requestFocus()
             f.setSelection(f.text.length)
-            val manager = context.getSystemService(InputMethodManager::class.java)
-            manager.restartInput(f)
-            manager.showSoftInput(f, 0)
+            context.getSystemService(InputMethodManager::class.java).restartInput(f)
         }
-        waitFor("the keyboard appears", 20) { view?.isShown == true && (view?.height ?: 0) > 0 }
+        var asked = 0L
+        waitFor("the keyboard appears", 40) {
+            // Android refuses as long as the window does not have the focus, which takes a while right after the start.
+            if (view?.isShown != true && SystemClock.elapsedRealtime() - asked > 1500) {
+                asked = SystemClock.elapsedRealtime()
+                context.getSystemService(InputMethodManager::class.java).showSoftInput(activity.fields.getValue(name), 0)
+            }
+            view?.isShown == true && (view?.height ?: 0) > 0
+        }
         waitFor("the engine is ready", 300) { Engine.isReady }
         Thread.sleep(350)
+        waitFor("every key is above the navigation bar", 2) { view!!.places().maxOf { it.second.bottom } <= free() }
+    }
+
+    /** Where the navigation bar begins, or the screen ends. */
+    private fun free(): Int {
+        val root = view!!.rootView
+        val at = IntArray(2).also(root::getLocationOnScreen)
+        return at[1] + root.height - ViewCompat.getRootWindowInsets(root)!!.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
     }
 
     /** The language that was used last stays. */

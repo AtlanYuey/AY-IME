@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Looks at the package as it is released: R8 has shrunk and renamed it, which the other tests do not see.
-  release-look.py <unsigned apk> <folder for the pictures>
-Signs it with a key for this one time, installs it, opens every page and types a word in the search of the settings."""
+  release-look.py <unsigned apk> <folder for the pictures> [abi]
+With an abi the emulator runs that part of the package, arm64-v8a as on a phone: it translates the instructions. Signs it with a key for this one time, installs it, opens every page and types a word in the search of the settings."""
 import os
 import pathlib
 import re
@@ -13,6 +13,7 @@ import time
 APP = "com.atlanyuey.ayime"
 PAGES = ["look", "fonts", "typing", "feel", "ai", "devices", "clouds", "words", "about", "guide"]
 apk, out = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
+abi = sys.argv[3] if len(sys.argv) > 3 else ""
 out.mkdir(parents=True, exist_ok=True)
 here = pathlib.Path(__file__).resolve().parent
 
@@ -26,7 +27,7 @@ def shell(command):
 
 
 def picture(name):
-    (out / f"release-{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
+    (out / f"release-{abi and abi + '-'}{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
 
 
 def nodes():
@@ -61,7 +62,8 @@ with tempfile.TemporaryDirectory() as temp:
     run("bash", str(here / "sign.sh"), str(apk), f"{temp}/signed.apk", key, word)
     for package in (f"{APP}.test", APP):
         subprocess.run(["adb", "uninstall", package], capture_output=True)
-    print(run("adb", "install", f"{temp}/signed.apk").strip())
+    print(run("adb", "install", *(["--abi", abi] if abi else []), f"{temp}/signed.apk").strip())
+print("runs as", shell(f"dumpsys package {APP} | grep -m1 primaryCpuAbi").strip())
 
 shell("logcat -c")
 shell("settings put secure show_ime_with_hard_keyboard 1")

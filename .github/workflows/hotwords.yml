@@ -1,15 +1,15 @@
 name: Hotwords
 
-# Polls the upstream sources every hour and rebuilds only when something changed:
-# the Sogou cell dictionaries (compared by hash) or the wanxiang release used for
-# de-duplication. The lists of games and other topics change rarely and are looked at once a day.
+# Polls the upstream sources and rebuilds only when something changed: the Sogou cell
+# dictionaries (compared by hash) or the wanxiang release, whose new words are published too. The lists of games and other topics change rarely and are looked at once a day.
 # Clients pick up a new version within a few hours.
 #
 # ay_hotwords.dict.yaml and manifest.json are for versions up to 0.1.70 (Windows) and b20 (iOS);
 # newer ones read words.json and the files in it.
 on:
   schedule:
-    - cron: '23 * * * *'
+    # GitHub leaves out most of the runs when it is busy: with one an hour, four a day were left.
+    - cron: '8,23,38,53 * * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -90,6 +90,11 @@ jobs:
           mkdir -p wanxiang
           gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang -- "$TAG"
           unzip -q wanxiang/rime-wanxiang-base.zip -d wanxiang/base
+          since=$(cat tools/hotwords/since.txt)   # what the oldest package in use has
+          if [[ "$since" != "$TAG" ]]; then
+            gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang/old -- "$since"
+            unzip -q wanxiang/old/rime-wanxiang-base.zip -d wanxiang/since
+          fi
 
       - name: Build dictionary
         if: steps.check.outputs.changed == 'true'
@@ -109,6 +114,7 @@ jobs:
           [[ -f out/state.json ]] && state=out/state.json
           args=(--lists prev/lists.json.gz --state "$state" --main-dir wanxiang/base --out-dir words)
           [[ -f prev/words.json ]] && args+=(--previous prev/words.json)
+          [[ -d wanxiang/since ]] && args+=(--since-dir wanxiang/since)
           python3 tools/hotwords/build_words.py "${args[@]}"
 
       - name: Publish the words of the main dictionary
@@ -139,7 +145,7 @@ jobs:
           if ! gh release view hotwords -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create hotwords -R "$GITHUB_REPOSITORY" --latest=false \
               --title "每日热词 Daily hotwords" \
-              --notes "AY-IME 热词数据，由 GitHub Actions 每小时检查上游，有变化时自动更新。客户端读取 manifest.json 判断是否需要更新。"
+              --notes "AY-IME 热词数据，由 GitHub Actions 全天检查上游，有变化时自动更新。客户端读取 manifest.json 判断是否需要更新。"
           fi
           if [[ "$new" != "$old" ]]; then
             # Dictionary first, manifest last: clients verify sha256 from the manifest.

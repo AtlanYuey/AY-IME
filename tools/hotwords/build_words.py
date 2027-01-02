@@ -3,7 +3,8 @@
 
 Files
   ay_hot.dict.yaml      hot words, from the state of build_hotwords.py
-  ay_topics.dict.yaml   words of games and the like: common.txt and the Sogou lists in sources.json
+  ay_topics.dict.yaml   words of games and the like: common.txt and the Sogou lists in sources.json;
+                        and what the main dictionary has got since the version in since.txt
   ay_topics.bin         which topic a word belongs to, read by data/rime/lua/ay_topics.lua
   words.json            the manifest: version, size and sha256 of each file
   lists.json.gz         the parsed lists, so that a list that cannot be loaded today is not lost
@@ -299,6 +300,15 @@ def build(args: argparse.Namespace) -> int:
         code = main.code(word, item["pinyin"].split())
         if code:
             hot_rows.append((word, code, HOT if len(word) > 2 else HOT // 2))
+    # What 万象 has added since the oldest package in use. Without it only a new package would bring these words.
+    added = 0
+    if args.since_dir:
+        before = Main(Path(args.since_dir))
+        for word, (weight, code) in main.words.items():
+            if word not in before.words and word not in weights and all(before.syllables[s] >= SURE for s in code.split()):
+                weights[word] = (weight, code)
+                added += 1
+        print(f"{added} words that the main dictionary did not have in {args.since_dir}")
     topic_rows = [(word, code, weight) for word, (weight, code) in weights.items()]
 
     previous = hot.load_json(args.previous)
@@ -331,7 +341,7 @@ def build(args: argparse.Namespace) -> int:
         "count": len(hot_rows) + len(topic_rows), "files": files,
     }
     (out / "words.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"{version}: {len(hot_rows)} hot words, {len(topic_rows)} words of {len(topics)} topics, "
+    print(f"{version}: {len(hot_rows)} hot words, {len(topic_rows)} words of {len(topics)} topics and the main dictionary, "
           f"{len(member)} tagged, left out {dict(left)}; " + ", ".join(f"{f['file']} {f['size']}" for f in files))
     return 0
 
@@ -344,6 +354,7 @@ def main() -> int:
     p.add_argument("--refresh", action="store_true", help="download the lists (GitHub output 'lists')")
     p.add_argument("--state", help="state.json of build_hotwords.py")
     p.add_argument("--main-dir", help="directory with the main dictionary (*.dict.yaml)")
+    p.add_argument("--since-dir", help="the same, as the oldest package in use has it")
     p.add_argument("--previous", help="words.json of the previous run")
     p.add_argument("--out-dir", default="out")
     args = p.parse_args()

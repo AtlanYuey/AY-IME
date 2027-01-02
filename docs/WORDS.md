@@ -6,12 +6,16 @@
 
 | 部分 | 内容 | 更新 |
 |---|---|---|
-| 万象拼音 | 日常词汇 | 随安装包 |
-| `ay_hot.dict.yaml` | 搜狗「网络流行新词」 | 云端每小时检查 |
-| `ay_topics.dict.yaml` | 二次元游戏、剑网三等 29 个主题，约 11 万词 | 云端每天检查 |
+| 万象拼音 | 日常词汇 | 随安装包；之后新增的词在 `ay_topics.dict.yaml` 里 |
+| `ay_hot.dict.yaml` | 搜狗「网络流行新词」 | 云端全天检查 |
+| `ay_topics.dict.yaml` | 二次元游戏、剑网三等 29 个主题，约 11 万词；万象的新词 | 主题每天检查，万象全天检查 |
 | `ay_topics.bin` | 哪个词属于哪个主题 | 同上 |
 
 后三个由 [`tools/hotwords/build_words.py`](../tools/hotwords/build_words.py) 生成，发布在 Release `hotwords`，清单是 `words.json`（版本，每个文件的大小与 SHA-256）。设备每 2 小时看一次清单，只下载变了的文件。
+
+万象几乎每周出新版，两周能多出近两万个词。[`since.txt`](../tools/hotwords/since.txt) 写着还在使用的最老的安装包带的是哪一版，比它新的词都随 `ay_topics.dict.yaml` 发下去，不用等新安装包。老安装包没人用了，再把它往后移。
+
+云端的检查定在每小时四次。GitHub 忙的时候会跳过大部分：定每小时一次时，一天只剩三到五次。
 
 - 主题和它们的词表在 [`sources.json`](../tools/hotwords/sources.json)，人工整理的常用词在 [`common.txt`](../tools/hotwords/common.txt)。搜狗词表里的数字只是排列顺序，不是词频，所以「大家真正常打哪些」由 `common.txt` 说明，其余的词按几份词表都有它来估计。
 - 搜狗词表的拼音没有声调，而万象的音节带声调。声调取自万象的单字表，多音字按词表给的拼音选读音。

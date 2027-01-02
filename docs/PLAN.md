@@ -40,7 +40,7 @@
 
 新版客户端用的词库见 [WORDS.md](WORDS.md)；下面的 `ay_hotwords` 与 `manifest.json` 继续为 0.1.70（Windows）、b20（iOS）及更早的版本发布。
 
-1. GitHub Actions 每小时运行 `tools/hotwords/build_hotwords.py --check`：比较搜狗细胞词库的哈希和万象的版本号，有变化（或距上次生成超过 7 天）才继续。搜狗「网络流行新词」约每周更新一次。
+1. GitHub Actions 全天多次运行 `tools/hotwords/build_hotwords.py --check`：比较搜狗细胞词库的哈希和万象的版本号，有变化（或距上次生成超过 7 天）才继续。搜狗「网络流行新词」约每周更新一次。
 2. 下载搜狗细胞词库 → 解析 `.scel` → 去掉万象已有的词 → 生成 `ay_hotwords.dict.yaml` 与 `manifest.json`。
 3. 发布到 Release `hotwords`（覆盖旧文件）。
 4. 设备每 2 小时读取 `manifest.json`，版本更新时下载、校验 SHA-256、替换词典并在后台重新部署（只重编译热词这一部典）。

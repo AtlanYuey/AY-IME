@@ -34,7 +34,7 @@ object WordsUpdater {
     private val now = MutableStateFlow(State())
     val state: StateFlow<State> get() = now
 
-    val isDue: Boolean get() = Settings.now.hotwords.autoUpdate && System.currentTimeMillis() - EngineState.load().wordsCheckedAt > 2 * 3_600_000L
+    val isDue: Boolean get() = Settings.now.hotwords.autoUpdate && System.currentTimeMillis() - EngineState.load().wordsCheckedAt > 90 * 60_000L   // Android calls a little early or late
 
     private suspend fun fetch(name: String, most: Int): ByteArray = Web.send(Request.Builder().url(BASE + name).build(), seconds = 90, redirects = true) { answer ->
         if (answer.code != 200) throw IOException("服务器暂时无法访问")
@@ -96,8 +96,8 @@ object WordsUpdater {
 
     /** New words and the cloud storages, several times a day without anybody asking. */
     fun schedule(context: Context) {
-        val request = PeriodicWorkRequestBuilder<Work>(6, TimeUnit.HOURS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork("words", ExistingPeriodicWorkPolicy.KEEP, request)
+        val request = PeriodicWorkRequestBuilder<Work>(2, TimeUnit.HOURS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork("words", ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
     class Work(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {

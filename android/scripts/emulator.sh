@@ -69,7 +69,16 @@ PASSED=0
 grep -qE '^OK \(' "$OUT/log.txt" || PASSED=1
 if [ -n "${RELEASE:-}" ]; then
   echo '==== the package as it is released'
-  python3 scripts/release-look.py "$(find ../"$(dirname "$RELEASE")" -name "$(basename "$RELEASE")" | head -1)" "$OUT" || PASSED=1
+  APK=$(find ../"$(dirname "$RELEASE")" -name "$(basename "$RELEASE")" | head -1)
+  python3 scripts/release-look.py "$APK" "$OUT" || PASSED=1
+  # Phones run the other half of the package, which nothing above has touched.
+  if adb shell getprop ro.product.cpu.abilist | grep -q arm64-v8a; then
+    echo '==== the same as on a phone'
+    python3 scripts/release-look.py "$APK" "$OUT" arm64-v8a || PASSED=1
+  else
+    echo 'this image cannot run arm64'
+    PASSED=1
+  fi
 fi
 adb emu kill > /dev/null 2>&1
 exit $PASSED

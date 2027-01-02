@@ -18,7 +18,7 @@ class LogicTest {
     private fun expect(text: String, what: String) = hand.waitFor("$what: '$text'", 5) { hand.text() == text }
     private fun offers(word: String) = hand.waitFor("$word is offered", 6) { word in hand.candidatesNow() }
     private fun choose(word: String) { offers(word); hand.tap(word) }
-    private fun digit(key: String) = hand.flick(key, -34)
+    private fun digit(key: String) = hand.flick(key, -44)
     private fun uses(language: Language, what: String) = hand.waitFor("$what: $language", 3) { hand.language() == language }
 
     @Before
@@ -38,7 +38,7 @@ class LogicTest {
         hand.open()
         hand.tap(languageKey)
         uses(Language.CHINESE, "back")
-        hand.flick(languageKey, -40)
+        hand.flick(languageKey, -44)
         uses(Language.SPANISH, "up")
         hand.picture("spanish-empty")
         hand.type("tambien")
@@ -60,9 +60,9 @@ class LogicTest {
         expect("También me gusta, ano", "taken back")
         hand.tap("空格")
         expect("También me gusta, ano ", "and it stays")
-        hand.flick("E", 34)
+        hand.flick("E", 44)
         hand.log("down on e: '${hand.text()}'")
-        hand.flick("E", -34)
+        hand.flick("E", -44)
         hand.log("up on e: '${hand.text()}'")
         hand.tap(languageKey)
         uses(Language.CHINESE, "back to Chinese")
@@ -98,7 +98,7 @@ class LogicTest {
         hand.chinese()
         hand.type("qiwen")
         choose("气温")
-        hand.flick("E", -34)
+        hand.flick("E", -44)
         digit("P")
         hand.log("number: '${hand.text()}'")
         hand.type("du")

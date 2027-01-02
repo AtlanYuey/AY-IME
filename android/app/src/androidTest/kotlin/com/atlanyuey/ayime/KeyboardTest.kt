@@ -64,7 +64,7 @@ class KeyboardTest {
         hand.picture("nijao")
         repeat(5) { hand.tap("删除") }
         expect("nothing is left of it", "你好世界")
-        hand.flick("Q", -34)
+        hand.flick("Q", -44)
         expect("a flick up gives the digit", "你好世界 1")
         hand.picture("flick")
     }
@@ -148,7 +148,7 @@ class KeyboardTest {
     fun f_modes() {
         hand.open()
         hand.type("v")
-        hand.flick("Q", -34); hand.flick("W", -34)
+        hand.flick("Q", -44); hand.flick("W", -44)
         hand.picture("v")
         val calculated = hand.candidates()
         hand.open()
@@ -166,7 +166,7 @@ class KeyboardTest {
         hand.tap("空格")
         hand.type("you")
         hand.tap("空格")
-        hand.flick("E", -34)
+        hand.flick("E", -44)
         hand.type("liang")
         hand.tap("空格")
         assertTrue("spaces around a number: '${hand.text()}'", hand.text().startsWith("我有 3 ") && hand.text().length == 6)

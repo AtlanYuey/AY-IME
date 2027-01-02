@@ -345,8 +345,10 @@ jobs:
           $state = Join-Path $env:APPDATA 'AY-IME\state.json'
           [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
           $was = if (Test-Path $changes) { [IO.File]::ReadAllText($changes) } else { $null }
-          foreach ($round in @{ text = "AYW1 test`n=jichu`n-图书馆`ttú shū guǎn`n+图蔬管`ttú shū guǎn`t900000`n"; version = '2999.01.01'; word = '图蔬管' },
-                             @{ text = $was; version = (Get-Content $state -Raw | ConvertFrom-Json).wordsVersion; word = '图书馆' }) {
+          $text = "AYW1 test`n=jichu`n-图书馆`ttú shū guǎn`n-自行车`tzì xíng chē`n+图蔬管`ttú shū guǎn`t900000`n+自刑车`tzì xíng chē`t900000`n"
+          # Another word the second time: what was typed once is the user's own.
+          foreach ($round in @{ text = $text; version = '2999.01.01'; letters = 'tushuguan'; word = '图蔬管' },
+                             @{ text = $was; version = (Get-Content $state -Raw | ConvertFrom-Json).wordsVersion; letters = 'zixingche'; word = '自行车' }) {
             Get-Process AYIMEServer | Stop-Process -Force
             Start-Sleep -Seconds 2
             if ($null -eq $round.text) { Remove-Item $changes -ErrorAction Ignore } else { [IO.File]::WriteAllText($changes, $round.text) }
@@ -357,7 +359,7 @@ jobs:
             $server = Start-Process (Join-Path $app AYIMEServer.exe) -WorkingDirectory $app -PassThru
             $deadline = (Get-Date).AddMinutes(4)
             do { Start-Sleep -Seconds 2 } until ((Get-Content $state -Raw | ConvertFrom-Json).deployedWords -ne 'older' -or (Get-Date) -gt $deadline)
-            $typed = & tests/AYIMEPipeTest.exe --type tushuguan
+            $typed = & tests/AYIMEPipeTest.exe --type $round.letters
             Write-Host "$typed, wanted $($round.word); lists of its own: $((Get-ChildItem (Join-Path $rime dicts) -ErrorAction SilentlyContinue).Name)"
             if ($typed -ne "typed: $($round.word)") { Write-Host '::error::changes of the word lists'; $code = 1 }
           }

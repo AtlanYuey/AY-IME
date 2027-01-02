@@ -3,7 +3,7 @@
 
     fetch_words.py <data folder> [owner/repo]
 
-Writes ay_hot.dict.yaml, ay_topics.dict.yaml and ay_topics.bin, checked against the manifest, which
+Writes ay_hot.dict.yaml, ay_topics.dict.yaml, ay_topics.bin and ay_main.txt, checked against the manifest, which
 is kept as ay_words.json. Prints the version. Needs curl.
 """
 import hashlib
@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FILES = {"ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin"}
+FILES = {"ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin", "ay_main.txt"}
 
 
 def main() -> None:
@@ -25,9 +25,11 @@ def main() -> None:
 
     manifest = load("words.json")
     words = json.loads(manifest)
-    if {f["file"] for f in words["files"]} != FILES:
-        raise SystemExit("the manifest lists other files than expected")
+    if not FILES <= {f["file"] for f in words["files"]}:
+        raise SystemExit("the manifest does not have every file")
     for item in words["files"]:
+        if item["file"] not in FILES:   # for later versions
+            continue
         data = load(item["file"])
         if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
             raise SystemExit(f"{item['file']} is not the one in the manifest")

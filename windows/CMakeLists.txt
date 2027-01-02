@@ -103,6 +103,7 @@ if(AYIME_BUILD_SERVER)
     server/Firewall.cpp
     server/Grammar.cpp
     server/Sense.cpp
+    ../shared/words/words.cpp
     server/AYIMEServer.rc)
   target_include_directories(AYIMEServer PRIVATE "${RIME_INCLUDE_DIR}")
   # Lets the settings window sign in to Google itself. A release gets it from the workflow; without
@@ -125,6 +126,7 @@ if(AYIME_BUILD_SERVER)
   # How long the small model takes on this computer (CI).
   add_executable(AYIMESenseTest tests/SenseTest.cpp)
   add_executable(AYIMEPairsTest tests/PairsTest.cpp)
+  add_executable(AYIMEWordsTest ../shared/words/test.cpp ../shared/words/words.cpp)
   add_executable(AYIMETypesetTest tests/TypesetTest.cpp)
   add_executable(AYIMELatinTest tests/LatinTest.cpp server/Latin.cpp)
   add_executable(AYIMEGroupTest tests/GroupTest.cpp server/Json.cpp)

@@ -56,6 +56,8 @@ data class EngineState(
     /** The folder in use: the other one is compiled into while the keyboard types on. */
     val build: String = BUILDS[0],
     val wordsVersion: String = "",
+    /** The words that the compiled data has: less than [wordsVersion] if the system ended the app in between. */
+    val deployedWords: String = "",
     val wordsCheckedAt: Long = 0,
     val problem: String? = null,
 ) {

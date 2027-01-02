@@ -6,14 +6,20 @@
 
 | 部分 | 内容 | 更新 |
 |---|---|---|
-| 万象拼音 | 日常词汇 | 随安装包；之后新增的词在 `ay_topics.dict.yaml` 里 |
+| 万象拼音 | 日常词汇，约 175 万词 | 随安装包；之后的改动在 `ay_main.txt` 里 |
+| `ay_main.txt` | 万象后来新增、修改和删除的词 | 云端全天检查 |
 | `ay_hot.dict.yaml` | 搜狗「网络流行新词」 | 云端全天检查 |
-| `ay_topics.dict.yaml` | 二次元游戏、剑网三等 29 个主题，约 11 万词；万象的新词 | 主题每天检查，万象全天检查 |
+| `ay_topics.dict.yaml` | 二次元游戏、剑网三等 29 个主题，约 11 万词 | 每天检查 |
 | `ay_topics.bin` | 哪个词属于哪个主题 | 同上 |
 
-后三个由 [`tools/hotwords/build_words.py`](../tools/hotwords/build_words.py) 生成，发布在 Release `hotwords`，清单是 `words.json`（版本，每个文件的大小与 SHA-256）。设备每 2 小时看一次清单，只下载变了的文件。
+后四个由 [`tools/hotwords/build_words.py`](../tools/hotwords/build_words.py) 生成，发布在 Release `hotwords`，清单是 `words.json`（版本，每个文件的大小与 SHA-256）。设备每 2 小时看一次清单，只下载变了的文件。
 
-万象几乎每周出新版，两周能多出近两万个词。[`since.txt`](../tools/hotwords/since.txt) 写着还在使用的最老的安装包带的是哪一版，比它新的词都随 `ay_topics.dict.yaml` 发下去，不用等新安装包。老安装包没人用了，再把它往后移。
+万象几乎每周出新版：两周里多了两万个词，删掉 800 多个，改了近 400 个的词频。这些改动不用等新安装包：
+
+- 云端每见到一个新版，就和上一版比较，把变动过的词累积在 `ay_main.txt` 里：`+` 是它现在的样子，`-` 是已经删掉。所以无论安装包带的是哪一版，并入之后都和最新版完全一样（[`test_changes.py`](../tools/hotwords/test_changes.py) 每次发布前验证）。
+- 设备在编译词库之前，由 [`shared/words`](../shared/words/words.cpp) 把这些改动并入安装包里的词表，写成用户目录下的 `dicts/*.dict.yaml`，librime 会优先用它。librime 对多音节词不去重，所以不能只靠「放在前面」来覆盖。三个平台用同一份代码。
+- 出了任何差错（文件损坏、空间不够），就用安装包自带的词表，照常打字。自己选过的词在个人词库里，不受影响。
+- 起点写在 [`since.txt`](../tools/hotwords/since.txt)：还在使用的最老的安装包带的是哪一版。Windows 0.1.83、iOS b26、Android b39 和更早的版本不认识 `ay_main.txt`，新增的词另外放进 `ay_topics.dict.yaml` 给它们。
 
 云端的检查定在每小时四次。GitHub 忙的时候会跳过大部分：定每小时一次时，一天只剩三到五次。
 

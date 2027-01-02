@@ -114,6 +114,8 @@ struct EngineState: Codable, Equatable, Sendable {
     var lastDeployError: String?
     private var build: String?          // folder with the compiled data in use; nil: "build"
     private var words: String?          // optional: states written up to b20 do not have it
+    /// The words that the compiled data has: others than `wordsVersion` if iOS ended the app in between.
+    var deployedWords: String?
 
     /// Version of the installed hot words and words of topics.
     var wordsVersion: String {

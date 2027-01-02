@@ -10,6 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    CLANG_CXX_LANGUAGE_STANDARD: c++20
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ALAC7Z6FX8
@@ -29,6 +30,8 @@ targets:
           - "Resources/RimeShared/**"
           - "Resources/Legal/**"
       - path: Shared
+      - path: ../shared/words
+        excludes: [test.cpp]
       - path: Keyboard          # for KeyboardTestView; debug builds only, see EXCLUDED_SOURCE_FILE_NAMES
         excludes: ["Fonts/**", "Predict/**", "Sense/**", "*.plist", "*.entitlements"]
       - path: App/Resources/RimeShared
@@ -59,7 +62,7 @@ targets:
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         ITSAppUsesNonExemptEncryption: false
-        UIBackgroundModes: [fetch]
+        UIBackgroundModes: [fetch, processing]
         CFBundleURLTypes:
           - CFBundleURLName: com.atlanyuey.ayime.pair
             CFBundleURLSchemes: [ayime]
@@ -72,7 +75,7 @@ targets:
             NSUbiquitousContainerIsDocumentScopePublic: true   # or iCloud for Windows does not show it
             NSUbiquitousContainerName: 月影输入法
             NSUbiquitousContainerSupportedFolderLevels: Any
-        BGTaskSchedulerPermittedIdentifiers: [com.atlanyuey.ayime.hotwords]
+        BGTaskSchedulerPermittedIdentifiers: [com.atlanyuey.ayime.hotwords, com.atlanyuey.ayime.words]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
@@ -91,6 +94,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atlanyuey.ayime
         PRODUCT_NAME: AYIME
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:

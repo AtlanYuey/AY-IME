@@ -17,8 +17,8 @@ enum DataInstaller {
     /// Version of the 万象 release inside the bundle.
     static var wanxiangVersion: String { readText("version.txt") }
 
-    /// Hot words, the words of games and other topics, and which topic a word belongs to.
-    static let wordFiles = ["ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin"]
+    /// Hot words, the words of games and other topics, which topic a word belongs to, and what 万象 has changed since the package.
+    static let wordFiles = ["ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin", "ay_main.txt"]
 
     static var bundledWordsVersion: String {
         guard let url = bundledDataURL?.appendingPathComponent("ay_words.json"),
@@ -103,6 +103,7 @@ enum Deployer {
         do {
             _ = try DataInstaller.installIfNeeded(state: &state)
             let hash = RimeConfigWriter.write(settings)
+            ay_words_apply(AppGroup.rimeSharedDir.path, AppGroup.rimeUserDir.path)
 
             let current = state.buildDir
             let usable = state.deployStamp > 0 && isUsable(current)
@@ -119,6 +120,7 @@ enum Deployer {
             if ok {
                 state.use(target)
                 state.deployedConfigHash = hash
+                state.deployedWords = state.wordsVersion
                 state.deployStamp = Date().timeIntervalSince1970
                 state.lastDeployError = nil
             } else {

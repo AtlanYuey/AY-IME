@@ -34,8 +34,8 @@ data class WordsManifest(val version: String, val count: Int = 0, val files: Lis
 
 /** Copies the schema data out of the package: librime maps its files, and writes beside them. */
 object DataInstaller {
-    /** Hot words, the words of games and other topics, and which topic a word belongs to. */
-    val wordFiles = listOf("ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin")
+    /** Hot words, the words of games and other topics, which topic a word belongs to, and what 万象 has changed since the package. */
+    val wordFiles = listOf("ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin", "ay_main.txt")
 
     private fun text(context: Context, name: String): String =
         runCatching { context.assets.open("rime/$name").use { it.readBytes().decodeToString().trim() } }.getOrDefault("")
@@ -135,7 +135,7 @@ object Builder {
     fun isNeeded(context: Context, settings: AYSettings): Boolean {
         val state = EngineState.load()
         return state.deployed == 0L || state.dataVersion != DataInstaller.version(context) ||
-            state.configHash != RimeConfigWriter.render(settings).hash || !isUsable(state.buildDir)
+            state.configHash != RimeConfigWriter.render(settings).hash || state.deployedWords != state.wordsVersion || !isUsable(state.buildDir)
     }
 
     suspend fun run(context: Context, settings: AYSettings, fromScratch: Boolean = false): Outcome = lock.withLock {
@@ -169,7 +169,7 @@ object Builder {
             EngineState.update { it.copy(problem = problem) }
             return Outcome(false, problem)
         }
-        EngineState.update { it.copy(build = name, configHash = hash, deployed = System.currentTimeMillis(), problem = null) }
+        EngineState.update { it.copy(build = name, configHash = hash, deployedWords = state.wordsVersion, deployed = System.currentTimeMillis(), problem = null) }
         withContext(Dispatchers.Main) { Engine.deployed() }
         return Outcome(true)
     }

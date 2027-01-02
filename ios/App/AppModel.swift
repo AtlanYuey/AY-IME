@@ -15,6 +15,7 @@ final class AppModel {
     }
 
     nonisolated static let hotwordsTaskID = "com.atlanyuey.ayime.hotwords"
+    nonisolated static let wordsTaskID = "com.atlanyuey.ayime.words"
 
     var settings: AYSettings {
         didSet { if settings != oldValue { settingsDidChange(from: oldValue) } }
@@ -140,6 +141,7 @@ final class AppModel {
         engineState.deployStamp == 0
             || engineState.dataVersion != DataInstaller.bundledVersion
             || engineState.deployedConfigHash != RimeConfigWriter.render(settings).hash
+            || engineState.deployedWords != engineState.wordsVersion
     }
 
     // MARK: settings
@@ -238,7 +240,9 @@ final class AppModel {
         let settings = AYSettings.load()
         let state = EngineState.load()
         // Fuzzy sounds switched on on another device need the dictionaries built again.
-        var isNew = state.deployStamp > 0 && state.deployedConfigHash != RimeConfigWriter.render(settings).hash
+        // So do words that were downloaded when iOS ended the app before they were compiled.
+        var isNew = state.deployStamp > 0 &&
+            (state.deployedConfigHash != RimeConfigWriter.render(settings).hash || state.deployedWords != state.wordsVersion)
         if settings.hotwords.autoUpdate, Date().timeIntervalSince1970 - state.hotwordsCheckedAt > 2 * 3600,
            case .updated = try? await HotwordUpdater.update() { isNew = true }
         guard isNew else { return }
@@ -251,6 +255,12 @@ final class AppModel {
         let request = BGAppRefreshTaskRequest(identifier: hotwordsTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 2 * 3600)
         try? BGTaskScheduler.shared.submit(request)
+        // The refresh has half a minute, too little to compile the whole dictionary when 万象 has changed.
+        // This one has minutes, when the device is not in use.
+        let long = BGProcessingTaskRequest(identifier: wordsTaskID)
+        long.requiresNetworkConnectivity = true
+        long.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
+        try? BGTaskScheduler.shared.submit(long)
     }
 
     // MARK: sync

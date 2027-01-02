@@ -6,6 +6,7 @@
 // librime keeps global state. Every call to it is made by one thread at a time (engine/Engine.kt).
 #include <jni.h>
 
+#include <android/log.h>
 #include <fcntl.h>
 #include <sys/auxv.h>
 #include <time.h>
@@ -21,6 +22,7 @@
 #include <rime_api.h>
 
 #include "sense.h"
+#include "words.h"
 
 #if defined(__aarch64__)
 #include <asm/hwcap.h>
@@ -140,6 +142,8 @@ NATIVE(void, close)(JNIEnv *, jobject) { Api()->finalize(); }
 
 /// Compiles schemas and dictionaries into the folder of `setUp`. Opens no dictionary of the user.
 NATIVE(jboolean, compile)(JNIEnv *, jobject) {
+    const int lists = ay_words_apply(g_traits.shared_data_dir, g_traits.user_data_dir);
+    __android_log_print(lists < 0 ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "AYIME", "lists of 万象 with changes: %d", lists);
     Api()->deployer_initialize(&g_traits);
     Api()->run_task("installation_update");
     return Api()->run_task("workspace_update") ? JNI_TRUE : JNI_FALSE;

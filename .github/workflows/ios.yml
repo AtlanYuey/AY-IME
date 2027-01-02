@@ -261,6 +261,9 @@ jobs:
         run: |
           xcrun simctl bootstatus "$UDID"
           app=$(find ios/build-sim/Build/Products -name AYIME.app -maxdepth 2 | head -1)
+          # For testChangedWords: what 万象 might change after a package was made.
+          printf '=jichu\n-图书馆\ttú shū guǎn\n+图蔬管\ttú shū guǎn\t900000\n' >> "$app/RimeShared/ay_main.txt"
+          codesign --force --sign - --preserve-metadata=identifier,entitlements,flags "$app"
           xcrun simctl install "$UDID" "$app"
           xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array \
             com.atlanyuey.ayime.keyboard 'en_US@sw=QWERTY;hw=Automatic'

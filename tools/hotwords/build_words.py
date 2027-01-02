@@ -3,9 +3,10 @@
 
 Files
   ay_hot.dict.yaml      hot words, from the state of build_hotwords.py
-  ay_topics.dict.yaml   words of games and the like: common.txt and the Sogou lists in sources.json;
-                        and what the main dictionary has got since the version in since.txt
+  ay_topics.dict.yaml   words of games and the like: common.txt and the Sogou lists in sources.json
   ay_topics.bin         which topic a word belongs to, read by data/rime/lua/ay_topics.lua
+  ay_main.txt           what 万象 has added, changed and taken out since the version in since.txt, which the
+                        oldest package in use came with; shared/words puts it into the lists of a package
   words.json            the manifest: version, size and sha256 of each file
   lists.json.gz         the parsed lists, so that a list that cannot be loaded today is not lost
 
@@ -227,6 +228,48 @@ def topic_table(topics: list[dict], member: dict[str, dict[int, int]]) -> bytes:
     return head.encode("utf-8") + b"".join(struct.pack(">IBB", *row) for row in rows)
 
 
+def entries(root: Path) -> dict[str, dict[str, str]]:
+    """list → "word\\tcode" → the whole line"""
+    lists: dict[str, dict[str, str]] = {}
+    for name in MAIN:
+        mine = lists[name] = {}
+        body = False
+        with next(iter(root.rglob(f"{name}.dict.yaml"))).open(encoding="utf-8", newline="") as fh:
+            for line in fh:
+                line = line.rstrip("\r\n")
+                if not body:
+                    body = line == "..."
+                elif line and line[0] != "#" and "\t" in line:
+                    mine.setdefault("\t".join(line.split("\t", 2)[:2]), line)
+    return lists
+
+
+def changes(new: Path, before: list[Path], version: str, previous: str | None) -> bytes:
+    """See shared/words/words.cpp, which reads it. Every word that was ever touched since the oldest package stays
+    in it, as it is now, so it is right for a package with any version in between."""
+    now = entries(new)
+    touched: dict[str, set[str]] = {name: set() for name in MAIN}
+    if previous and Path(previous).exists():
+        mine: set[str] = set()
+        for line in Path(previous).read_text(encoding="utf-8").splitlines()[1:]:
+            if line[:1] == "=":
+                mine = touched[line[1:]]
+            elif line:
+                mine.add("\t".join(line[1:].split("\t", 2)[:2]))
+    for root in before:
+        for name, old in entries(root).items():
+            touched[name] |= {key for key in old.keys() | now[name].keys() if old.get(key) != now[name].get(key)}
+    text, gone = [f"AYW1 {version}".strip()], 0
+    for name, keys in touched.items():
+        if keys:
+            out = sorted(keys - now[name].keys())
+            gone += len(out)
+            text += [f"={name}", *("-" + key for key in out), *("+" + now[name][key] for key in sorted(keys & now[name].keys()))]
+    count = sum(map(len, touched.values()))
+    print(f"万象 {version}: {count - gone} words new or changed, {gone} taken out")
+    return ("\n".join(text) + "\n").encode("utf-8")
+
+
 def build(args: argparse.Namespace) -> int:
     config = json.loads(Path(args.sources).read_text(encoding="utf-8"))
     main = Main(Path(args.main_dir))
@@ -300,15 +343,14 @@ def build(args: argparse.Namespace) -> int:
         code = main.code(word, item["pinyin"].split())
         if code:
             hot_rows.append((word, code, HOT if len(word) > 2 else HOT // 2))
-    # What 万象 has added since the oldest package in use. Without it only a new package would bring these words.
+    # Packages from before ay_main.txt do not read it. They get at least the new words this way.
     added = 0
     if args.since_dir:
-        before = Main(Path(args.since_dir))
+        before = Main(Path(args.since_dir[0]))   # the oldest
         for word, (weight, code) in main.words.items():
             if word not in before.words and word not in weights and all(before.syllables[s] >= SURE for s in code.split()):
                 weights[word] = (weight, code)
                 added += 1
-        print(f"{added} words that the main dictionary did not have in {args.since_dir}")
     topic_rows = [(word, code, weight) for word, (weight, code) in weights.items()]
 
     previous = hot.load_json(args.previous)
@@ -323,6 +365,7 @@ def build(args: argparse.Namespace) -> int:
         "ay_hot.dict.yaml": dictionary("ay_hot", stamp(hot_rows), "热词", hot_rows),
         "ay_topics.dict.yaml": dictionary("ay_topics", stamp(topic_rows), "主题词（游戏、动漫等）", topic_rows),
         "ay_topics.bin": topic_table(topics, member),
+        "ay_main.txt": changes(Path(args.main_dir), [Path(d) for d in args.since_dir], args.main_version, args.previous_main),
     }
     files = []
     for name, data in made.items():
@@ -341,7 +384,7 @@ def build(args: argparse.Namespace) -> int:
         "count": len(hot_rows) + len(topic_rows), "files": files,
     }
     (out / "words.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"{version}: {len(hot_rows)} hot words, {len(topic_rows)} words of {len(topics)} topics and the main dictionary, "
+    print(f"{version}: {len(hot_rows)} hot words, {len(topic_rows)} words of {len(topics)} topics ({added} of them from 万象), "
           f"{len(member)} tagged, left out {dict(left)}; " + ", ".join(f"{f['file']} {f['size']}" for f in files))
     return 0
 
@@ -354,7 +397,9 @@ def main() -> int:
     p.add_argument("--refresh", action="store_true", help="download the lists (GitHub output 'lists')")
     p.add_argument("--state", help="state.json of build_hotwords.py")
     p.add_argument("--main-dir", help="directory with the main dictionary (*.dict.yaml)")
-    p.add_argument("--since-dir", help="the same, as the oldest package in use has it")
+    p.add_argument("--main-version", default="", help="its version")
+    p.add_argument("--since-dir", action="append", default=[], help="the same of the version in since.txt, then of the last one seen")
+    p.add_argument("--previous-main", help="ay_main.txt as it was made from that")
     p.add_argument("--previous", help="words.json of the previous run")
     p.add_argument("--out-dir", default="out")
     args = p.parse_args()

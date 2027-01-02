@@ -15,8 +15,9 @@ foreach(name rime ay_sense llama ggml ggml-cpu ggml-base opencc yaml-cpp leveldb
   set_target_properties(v_${name} PROPERTIES IMPORTED_LOCATION "${VENDOR}/lib/lib${name}.a")
 endforeach()
 
-add_library(ayime SHARED ayime.cpp)
-target_include_directories(ayime PRIVATE "${VENDOR}/include")
+set(WORDS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../shared/words")
+add_library(ayime SHARED ayime.cpp "${WORDS}/words.cpp")
+target_include_directories(ayime PRIVATE "${VENDOR}/include" "${WORDS}")
 target_compile_options(ayime PRIVATE -Wall -Wextra -fvisibility=hidden)
 target_link_libraries(ayime PRIVATE
   # The modules of librime announce themselves when they are loaded; nothing calls them by name.

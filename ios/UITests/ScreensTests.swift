@@ -998,6 +998,17 @@ final class ScreensTests: XCTestCase {
         return element("空格", in: app).exists ? text : nil
     }
 
+    /// A word that 万象 has taken out and one that it has added since the package was made; ios.yml puts them in.
+    func testChangedWords() throws {
+        let app = XCUIApplication()
+        guard let text = openTestPage(app) else { return XCTFail("the keyboard is not there") }
+        letters("tushuguan", in: app)
+        pause(1)
+        save("changed-words")
+        press("空格", in: app)
+        expect(text, "图蔬管", "a changed word")
+    }
+
     /// Words are chosen by what they follow on. Without the language model these come out wrong.
     func testContext() throws {
         continueAfterFailure = true

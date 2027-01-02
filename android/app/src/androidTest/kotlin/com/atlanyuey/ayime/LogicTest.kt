@@ -1,6 +1,9 @@
 package com.atlanyuey.ayime
 
 import com.atlanyuey.ayime.engine.AYSettings
+import com.atlanyuey.ayime.engine.Deployer
+import com.atlanyuey.ayime.engine.EngineState
+import com.atlanyuey.ayime.engine.Folders
 import com.atlanyuey.ayime.keyboard.Language
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -8,6 +11,7 @@ import org.junit.Before
 import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runners.MethodSorters
+import java.io.File
 
 /** What the keyboard makes of the keys, as on iOS (ScreensTests.swift). */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -235,5 +239,35 @@ class LogicTest {
         hand.picture("translate")
         hand.log("translate: ${hand.places().map { it.first }.takeLast(20)}")
         hand.tap("AI 翻译")
+    }
+
+    /** A word that 万象 has taken out and one that it has added, as an update brings them. */
+    @Test
+    fun k_changedWords() {
+        val changes = File(Folders.rimeUser, "ay_main.txt")
+        val list = File(Folders.rimeUser, "dicts/jichu.dict.yaml")
+        val before = changes.takeIf(File::exists)?.readBytes()
+        fun compile() {
+            val last = EngineState.load().deployed
+            hand.main { Deployer.run() }
+            hand.waitFor("compiled", 240) { EngineState.load().deployed > last && Deployer.state.value == Deployer.State.Idle }
+            hand.open()
+            hand.chinese()
+            hand.type("tushuguan")
+            Thread.sleep(600)
+            hand.log("candidates: ${hand.candidates()}, list of its own: ${list.exists()}")
+        }
+        try {
+            changes.writeText("AYW1 test\n=jichu\n-图书馆\ttú shū guǎn\n+图蔬管\ttú shū guǎn\t900000\n")
+            compile()
+            offers("图蔬管")
+            hand.picture("changed-words")
+        } finally {
+            if (before != null) changes.writeBytes(before) else changes.delete()
+        }
+        compile()
+        offers("图书馆")
+        assertTrue("the old word is back, the new one gone", "图蔬管" !in hand.candidatesNow())
+        hand.tap("重输".takeIf(hand::has) ?: "空格")
     }
 }

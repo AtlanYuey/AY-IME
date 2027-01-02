@@ -5,6 +5,7 @@
 #include <cwchar>
 #include <set>
 
+#include "../../shared/words/words.h"
 #include "../common/Utf.h"
 #include "Log.h"
 
@@ -124,6 +125,7 @@ int HelperMain(wchar_t** argv) {
         traits.app_name = "rime.ayime.build";
         traits.min_log_level = 2;
         api->setup(&traits);
+        ay_words_apply(shared.c_str(), user.c_str());   // what 万象 has changed since the installer was made
         api->deployer_initialize(&traits);
         // Schemas and dictionaries only: nothing here opens the user's own word databases,
         // which belong to the running engine.

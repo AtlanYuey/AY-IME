@@ -24,7 +24,7 @@ namespace {
 constexpr wchar_t kHost[] = L"github.com";
 constexpr wchar_t kBasePath[] = L"/AtlanYuey/AY-IME/releases/download/hotwords/";
 constexpr size_t kMaxHotwordBytes = 32u * 1024 * 1024;
-constexpr const char* kFiles[] = {"ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin"};
+constexpr const char* kFiles[] = {"ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin", "ay_main.txt"};
 std::mutex g_stateMutex;
 
 std::wstring QueryHeader(HINTERNET request, DWORD query) {

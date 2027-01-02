@@ -47,6 +47,10 @@ struct AYIMEApp: App {
             AppModel.scheduleHotwordRefresh()
             await AppModel.backgroundRefresh()
         }
+        .backgroundTask(.processing(AppModel.wordsTaskID)) {
+            AppModel.scheduleHotwordRefresh()
+            await AppModel.backgroundRefresh()
+        }
     }
 }
 

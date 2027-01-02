@@ -1,7 +1,7 @@
 name: Hotwords
 
 # Polls the upstream sources and rebuilds only when something changed: the Sogou cell
-# dictionaries (compared by hash) or the wanxiang release, whose new words are published too. The lists of games and other topics change rarely and are looked at once a day.
+# dictionaries (compared by hash) or the wanxiang release, whose changes are published too. The lists of games and other topics change rarely and are looked at once a day.
 # Clients pick up a new version within a few hours.
 #
 # ay_hotwords.dict.yaml and manifest.json are for versions up to 0.1.70 (Windows) and b20 (iOS);
@@ -90,11 +90,18 @@ jobs:
           mkdir -p wanxiang
           gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang -- "$TAG"
           unzip -q wanxiang/rime-wanxiang-base.zip -d wanxiang/base
-          since=$(cat tools/hotwords/since.txt)   # what the oldest package in use has
-          if [[ "$since" != "$TAG" ]]; then
-            gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D wanxiang/old -- "$since"
-            unzip -q wanxiang/old/rime-wanxiang-base.zip -d wanxiang/since
+          # What the oldest package in use came with, and the version of the last changes.
+          cp tools/hotwords/since.txt wanxiang/before
+          if [[ -f prev/words.json ]] && grep -q ay_main.txt prev/words.json; then
+            gh release download hotwords -R "$GITHUB_REPOSITORY" -p ay_main.txt -D prev
+            last=$(sed -n '1s/^AYW1 //p' prev/ay_main.txt)
+            if [[ "$last" != "$(cat wanxiang/before)" ]]; then echo "$last" >> wanxiang/before; fi
           fi
+          while read -r since; do
+            [[ "$since" == "$TAG" ]] && continue
+            gh release download -R amzxyz/rime-wanxiang -p rime-wanxiang-base.zip -D "wanxiang/zip-$since" -- "$since"
+            unzip -q "wanxiang/zip-$since/rime-wanxiang-base.zip" -d "wanxiang/since/$since"
+          done < wanxiang/before
 
       - name: Build dictionary
         if: steps.check.outputs.changed == 'true'
@@ -108,13 +115,20 @@ jobs:
 
       - name: Build the words of the main dictionary
         if: steps.topics.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.wanxiang }}
         run: |
+          python3 tools/hotwords/test_changes.py
           mkdir -p words
           state=prev/state.json
           [[ -f out/state.json ]] && state=out/state.json
           args=(--lists prev/lists.json.gz --state "$state" --main-dir wanxiang/base --out-dir words)
           [[ -f prev/words.json ]] && args+=(--previous prev/words.json)
-          [[ -d wanxiang/since ]] && args+=(--since-dir wanxiang/since)
+          args+=(--main-version "$TAG")
+          [[ -f prev/ay_main.txt ]] && args+=(--previous-main prev/ay_main.txt)
+          while read -r since; do   # the oldest first
+            if [[ -d "wanxiang/since/$since" ]]; then args+=(--since-dir "wanxiang/since/$since"); fi
+          done < wanxiang/before
           python3 tools/hotwords/build_words.py "${args[@]}"
 
       - name: Publish the words of the main dictionary

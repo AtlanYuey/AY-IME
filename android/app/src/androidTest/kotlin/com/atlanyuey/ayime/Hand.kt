@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -84,17 +86,22 @@ object Hand {
         }
         var asked = 0L
         waitFor("the keyboard appears", 40) {
-            // Android refuses as long as the window does not have the focus, which takes a while right after the start.
-            if (view?.isShown != true && SystemClock.elapsedRealtime() - asked > 1500) {
+            // Android refuses as long as the window does not have the focus, which takes a while right after the start,
+            // and the keyboard of the window before may only be about to go.
+            val shown = view?.isShown == true && (view?.height ?: 0) > 0 && isOnScreen()
+            if (asked == 0L || (!shown && SystemClock.elapsedRealtime() - asked > 1500)) {
                 asked = SystemClock.elapsedRealtime()
                 context.getSystemService(InputMethodManager::class.java).showSoftInput(activity.fields.getValue(name), 0)
             }
-            view?.isShown == true && (view?.height ?: 0) > 0
+            shown && SystemClock.elapsedRealtime() - asked > 300
         }
         waitFor("the engine is ready", 300) { Engine.isReady }
         Thread.sleep(350)
         waitFor("every key is above the navigation bar", 2) { view!!.places().maxOf { it.second.bottom } <= free() }
     }
+
+    /** As the app in front sees it. */
+    private fun isOnScreen() = Build.VERSION.SDK_INT < 30 || activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
 
     /** Where the navigation bar begins, or the screen ends. */
     private fun free(): Int {

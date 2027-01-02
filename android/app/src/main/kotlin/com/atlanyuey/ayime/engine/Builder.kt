@@ -41,7 +41,14 @@ object DataInstaller {
         runCatching { context.assets.open("rime/$name").use { it.readBytes().decodeToString().trim() } }.getOrDefault("")
 
     fun version(context: Context): String = text(context, "ay_data_version.txt")
-    fun wanxiangVersion(context: Context): String = text(context, "version.txt")
+
+    /** The version of 万象 in use: the one in the package, or a later one whose changes were downloaded. */
+    fun wanxiangVersion(context: Context): String {
+        val packed = text(context, "version.txt")
+        val changes = runCatching { File(Folders.rimeUser, "ay_main.txt").useLines { it.first() } }.getOrDefault("").substringAfter("AYW1 v", "")
+        return if (changes.isNotEmpty() && compareVersions(changes, packed) > 0) changes else packed
+    }
+
     fun wordsVersion(context: Context): String =
         runCatching { com.atlanyuey.ayime.sync.json.decodeFromString<WordsManifest>(text(context, "ay_words.json")).version }.getOrDefault("")
 

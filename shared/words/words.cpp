@@ -1,5 +1,6 @@
 #include "words.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -46,6 +47,19 @@ template <typename Each> void Lines(std::string_view text, Each each) {
 std::string_view Key(std::string_view line) {
     const size_t first = line.find('\t');
     return first == line.npos ? line : line.substr(0, line.find('\t', first + 1));
+}
+
+/// The numbers in "v18.4.10".
+std::vector<long> Numbers(std::string_view text) {
+    std::vector<long> out;
+    bool inside = false;
+    for (const char c : text) {
+        const bool digit = c >= '0' && c <= '9';
+        if (digit && !inside) out.push_back(0);
+        if (digit) out.back() = out.back() * 10 + (c - '0');
+        inside = digit;
+    }
+    return out;
 }
 
 struct Change {
@@ -158,6 +172,11 @@ int Apply(const fs::path &shared, const fs::path &user) {
     std::map<std::string, List> lists;
     bool good = true;
     if (Read(user / "ay_main.txt", text) || Read(shared / "ay_main.txt", text)) good = Parse(text, lists);
+    // A package can be made on the day of a new 万象, before the changes are: then it is ahead of them.
+    std::string_view first = std::string_view(text).substr(0, text.find('\n'));
+    first.remove_prefix(std::min(first.size(), kHead.size()));
+    const std::vector<long> version = Numbers(first);
+    if (!version.empty() && version < Numbers(FirstLine(shared / "version.txt"))) lists.clear();
     if (!good) lists.clear();
 
     int count = 0;

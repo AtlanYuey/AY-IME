@@ -62,6 +62,11 @@ int main(int count, char **arg) {
     Put(shared / "ay_main.txt", "AYW1 v6\n=jichu\n+乙\tyǐ\t21\n");
     Check("the changes in the package", apply() == 1 && body() == head + "乙\tyǐ\t21\n");
     Check("other files stay", fs::exists(user / "dicts/own.dict.yaml"));
+    Put(shared / "version.txt", "18.4.10\n");
+    Put(shared / "ay_main.txt", "AYW1 v18.4.9\n=jichu\n+乙\tyǐ\t21\n");
+    Check("a package that is ahead of the changes", apply() == 0 && !fs::exists(list));
+    Put(shared / "ay_main.txt", "AYW1 v18.5\n=jichu\n+乙\tyǐ\t21\n");
+    Check("and behind them", apply() == 1);
     fs::remove_all(root);
     return failures != 0;
 }

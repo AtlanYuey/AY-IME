@@ -14,8 +14,15 @@ enum DataInstaller {
 
     /// Version of the whole bundled data set (written by ios/scripts/prepare-data.sh).
     static var bundledVersion: String { readText("ay_data_version.txt") }
-    /// Version of the 万象 release inside the bundle.
-    static var wanxiangVersion: String { readText("version.txt") }
+    /// The version of 万象 in use: the one inside the bundle, or a later one whose changes were downloaded.
+    static var wanxiangVersion: String {
+        let bundled = readText("version.txt")
+        guard let file = try? FileHandle(forReadingFrom: AppGroup.rimeUserDir.appendingPathComponent("ay_main.txt")),
+              let head = try? file.read(upToCount: 64), let line = String(decoding: head, as: UTF8.self).split(separator: "\n").first,
+              line.hasPrefix("AYW1 v") else { return bundled }
+        let changes = String(line.dropFirst(6))
+        return AppGroup.compareVersions(changes, bundled) == .orderedDescending ? changes : bundled
+    }
 
     /// Hot words, the words of games and other topics, which topic a word belongs to, and what 万象 has changed since the package.
     static let wordFiles = ["ay_hot.dict.yaml", "ay_topics.dict.yaml", "ay_topics.bin", "ay_main.txt"]

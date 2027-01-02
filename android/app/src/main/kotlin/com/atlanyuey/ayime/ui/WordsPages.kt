@@ -63,7 +63,7 @@ fun WordsPage(back: () -> Unit) {
     val update by WordsUpdater.state.collectAsStateWithLifecycle()
     val deploy by Deployer.state.collectAsStateWithLifecycle()
     val state = remember(update, deploy) { EngineState.load() }
-    val base by produceState("—") { value = withContext(Dispatchers.IO) { DataInstaller.wanxiangVersion(context) }.ifEmpty { "—" } }
+    val base by produceState("—", update, deploy) { value = withContext(Dispatchers.IO) { DataInstaller.wanxiangVersion(context) }.ifEmpty { "—" } }
     Page("词库与热词", back) {
         Group("热词与主题词库", "热词每天更新，二次元游戏、剑网三等主题词库随上游更新。都在后台自动下载并生效，不需要重新安装。来源：搜狗细胞词库和人工整理。") {
             row { Toggle("自动更新词库", settings.hotwords.autoUpdate) { on -> Settings.change { it.copy(hotwords = it.hotwords.copy(autoUpdate = on)) } } }
@@ -74,7 +74,7 @@ fun WordsPage(back: () -> Unit) {
             }
             update.message?.let { m -> row { Item(m) } }
         }
-        Group("词库", "基础词库由万象拼音提供（CC BY 4.0）。新词和设置会自动生效；词库出现异常时才需要重建。") {
+        Group("词库", "基础词库由万象拼音提供（CC BY 4.0），它新增、修改和删除的词会自动跟上。词库出现异常时才需要重建。") {
             row { Item("万象拼音", value = base) }
             row { Item("上次更新", value = ago(state.deployed) ?: "—") }
             building(deploy)

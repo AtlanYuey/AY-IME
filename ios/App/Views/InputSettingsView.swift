@@ -205,7 +205,7 @@ struct DictionaryView: View {
             } header: {
                 Text("词库")
             } footer: {
-                Text("基础词库由万象拼音提供（CC BY 4.0）。新词和设置会自动生效；词库出现异常时才需要重建。")
+                Text("基础词库由万象拼音提供（CC BY 4.0），它新增、修改和删除的词会自动跟上。词库出现异常时才需要重建。")
             }
         }
         .navigationTitle("词库与热词")

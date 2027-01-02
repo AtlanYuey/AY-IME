@@ -1,6 +1,8 @@
 package com.atlanyuey.ayime
 
+import androidx.test.platform.app.InstrumentationRegistry
 import com.atlanyuey.ayime.engine.AYSettings
+import com.atlanyuey.ayime.engine.DataInstaller
 import com.atlanyuey.ayime.engine.Deployer
 import com.atlanyuey.ayime.engine.EngineState
 import com.atlanyuey.ayime.engine.Folders
@@ -258,10 +260,11 @@ class LogicTest {
             hand.log("candidates: ${hand.candidates()}, list of its own: ${list.exists()}")
         }
         try {
-            changes.writeText("AYW1 test\n=jichu\n-图书馆\ttú shū guǎn\n+图蔬管\ttú shū guǎn\t900000\n")
+            changes.writeText("AYW1 v99.1\n=jichu\n-图书馆\ttú shū guǎn\n+图蔬管\ttú shū guǎn\t900000\n")
             compile()
             offers("图蔬管")
             hand.picture("changed-words")
+            assertEquals("the version that is shown", "99.1", DataInstaller.wanxiangVersion(InstrumentationRegistry.getInstrumentation().targetContext))
         } finally {
             if (before != null) changes.writeBytes(before) else changes.delete()
         }

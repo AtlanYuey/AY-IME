@@ -413,7 +413,12 @@ std::string StatusJson() {
     const std::string state = ObjectOrEmpty(ReadText(g.dataDir / L"state.json"));
     const bool running = FindWindowW(L"AYIME.Server", nullptr) != nullptr;
     const std::string grammar = ObjectOrEmpty(ReadText(g.dataDir / L"grammar.json"));
-    return std::string("\"state\":") + state + ",\"grammar\":" + grammar + ",\"serverRunning\":" +
+    // "AYW1 v18.4.5", see shared/words: the changes of 万象 that came after the package
+    std::string line;
+    std::getline(std::ifstream(g.dataDir / L"Rime" / L"ay_main.txt", std::ios::binary), line);
+    const size_t space = line.find(' ');
+    return std::string("\"state\":") + state + ",\"main\":" + json::Quote(space == line.npos ? "" : line.substr(space + 1)) +
+           ",\"grammar\":" + grammar + ",\"serverRunning\":" +
            (running ? "true" : "false");
 }
 

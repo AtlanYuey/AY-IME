@@ -1160,12 +1160,16 @@ std::optional<bool> Server::OpenEngine(const fs::path& staging, bool keepGrammar
     return WhileNobodyTypes(patient, [&] {
         const ULONGLONG started = GetTickCount64();
         rime_.Stop();
+        const ULONGLONG closed = GetTickCount64();
         if (!keepGrammarModel) grammar::Remove(userDir_);   // not mapped now
         std::error_code ec;
         if (!fs::exists(userDir_ / L"wanxiang.userdb", ec)) snapshots::Forget(userDir_);
-        ready_ = rime_.Start({dataDir_, userDir_, staging, Settings::Directory() / L"Logs"}) && rime_.WarmUp();
+        ready_ = rime_.Start({dataDir_, userDir_, staging, Settings::Directory() / L"Logs"});
+        const ULONGLONG opened = GetTickCount64();
+        ready_ = ready_ && rime_.WarmUp();
         log::Write(L"engine: " + staging.filename().wstring() + (ready_ ? L" open in " : L" cannot be used, ") +
-                   std::to_wstring(GetTickCount64() - started) + L" ms");
+                   std::to_wstring(GetTickCount64() - started) + L" ms (closing " + std::to_wstring(closed - started) +
+                   L", opening " + std::to_wstring(opened - closed) + L")");
         if (!ready_) rime_.Stop();   // lets go of the files, which get compiled again
         return ready_;
     });

@@ -365,12 +365,14 @@ function renderGrammar(g = {}) {
   if (g.state === "downloading") grammarTimer = setTimeout(() => send({ cmd: "status" }), 2000);
 }
 
-function renderStatus(state = {}, running = true) {
+const newer = (a, b) => (b.localeCompare(a, "en", { numeric: true }) > 0 ? b : a);
+
+function renderStatus(state = {}, running = true, main = "") {
   $("#hot-version").textContent = state.wordsVersion || "随安装包";
   $("#hot-checked").textContent = relativeTime(state.hotwordsCheckedAt);
   const dv = String(state.dataVersion || "");
   const m = dv.match(/^wx-([^+]*)\+hot-([^+]*)/);
-  $("#data-version").textContent = m ? `万象 ${m[1]}` : (dv || "—");
+  $("#data-version").textContent = m ? `万象 ${newer(m[1], main.replace(/^v/, ""))}` : (dv || "—");
   $("#deploy-time").textContent = relativeTime(state.deployStamp);
   $("#engine-dot").classList.toggle("off", !running);
   $("#engine-title").textContent = running ? "正在运行" : "引擎未运行";
@@ -749,7 +751,7 @@ function onMessage(msg) {
       $("#about-version").textContent = `版本 ${msg.version}`;
       registerUserFonts();
       renderUserFonts();
-      renderStatus(msg.state, msg.serverRunning);
+      renderStatus(msg.state, msg.serverRunning, msg.main);
       renderGrammar(msg.grammar);
       render();
       loaded = true;
@@ -773,7 +775,7 @@ function onMessage(msg) {
       break;
     case "status":
       if (loaded) {
-        renderStatus(msg.state, msg.serverRunning);
+        renderStatus(msg.state, msg.serverRunning, msg.main);
         renderGrammar(msg.grammar);
       }
       break;

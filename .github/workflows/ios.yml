@@ -2,6 +2,7 @@ name: iOS
 
 on:
   push:
+    branches: ['**']   # not for the tag of a release
     paths:
       - 'ios/**'
       - 'data/**'

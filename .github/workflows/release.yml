@@ -1,0 +1,95 @@
+name: Release
+
+# The owner publishes a release on GitHub with nothing in it, and this adds the packages of
+# release/packages.json and the text of release/notes.md (only if the release has no text yet).
+# Started by hand it gathers the packages beforehand, as GitHub keeps those of the builds for
+# 14 days only, and rehearses the rest without touching any release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  gather:
+    name: Gather
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/release/collect.sh packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AYIME-release
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  attach:
+    name: Attach
+    needs: gather
+    # The release with the words looks after itself.
+    if: ${{ !cancelled() && needs.gather.result != 'failure' && github.event.release.tag_name != 'hotwords' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The packages
+        run: |
+          version=$(jq -r .version release/packages.json)
+          if [[ -n "$TAG" && "${TAG#v}" != "$version" ]]; then
+            echo "::error::$TAG was published, but release/packages.json has the packages of $version"; exit 1
+          fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=AYIME-release&per_page=50" \
+                 --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          if [[ -n "$id" ]]; then
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n AYIME-release -D packages || rm -rf packages
+          fi
+          # Checks every file, and gets from the builds what is missing or different.
+          tools/release/collect.sh packages
+
+      - name: The text
+        run: |
+          sums=$(jq -r '.files[] | .sha256 + "  " + .name' release/packages.json)
+          text=$(cat release/notes.md)
+          printf '%s\n' "${text/@SUMS@/"$sums"}" > notes.md
+          for name in $(jq -r '.files[].name' release/packages.json); do
+            [[ $(grep -cF "$name" notes.md) -ge 2 ]] || { echo "::error::the text does not mention $name"; exit 1; }
+          done
+          cat notes.md
+
+      - name: Into the release
+        if: github.event_name == 'release'
+        run: |
+          mapfile -t files < <(jq -r '.files[] | "packages/" + .name' release/packages.json)
+          body=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body)
+          if [[ -z "${body//[[:space:]]/}" ]]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          fi
+          for try in 1 2 3; do
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}" && break
+            [[ $try == 3 ]] && exit 1
+            sleep 10
+          done
+          # What people get must be what was tested.
+          mkdir check
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D check
+          (cd check && jq -r '.files[] | .sha256 + "  " + .name' ../release/packages.json | sha256sum --check)

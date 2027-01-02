@@ -1,0 +1,27 @@
+{
+  "version": "0.1.0",
+  "files": [
+    {
+      "name": "AYIME-Windows-0.1.88-setup.exe",
+      "run": 53302897677,
+      "artifact": "AYIME-windows-setup",
+      "path": "AYIME-0.1.88-setup.exe",
+      "sha256": "2535fa168d8cb123f49de7b15285841afb1b77a88de4c4a1b3d8b42b95a06414"
+    },
+    {
+      "name": "AYIME-Android-0.1.0-b41.apk",
+      "run": 53301654282,
+      "artifact": "AYIME-unsigned-apk",
+      "path": "apk/release/app-release-unsigned.apk",
+      "sha256": "5fd133b35bc5f229d50ac469719b5259ad84c112bfdd9301fb9df842b48f58ed",
+      "signature": "release/android.sig"
+    },
+    {
+      "name": "AYIME-iOS-0.1.0-unsigned.ipa",
+      "run": 53301673702,
+      "artifact": "AYIME-unsigned-ipa",
+      "path": "AYIME-unsigned.ipa",
+      "sha256": "796b5ab8144d2cdfd247196479634f87832719247c0246205d0a931aa8c14560"
+    }
+  ]
+}

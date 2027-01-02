@@ -17,6 +17,7 @@ on:
         type: boolean
         default: true
   push:
+    branches: ['**']   # not for the tag of a release
     paths:
       - 'tools/hotwords/**'
       - '.github/workflows/hotwords.yml'

@@ -55,7 +55,11 @@ adb logcat -c
 adb logcat -v time > "$OUT/logcat.txt" &
 LOG=$!
 adb shell am instrument -w ${CLASS:+-e class "$CLASS"} com.atlanyuey.ayime.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/log.txt"
-adb pull /sdcard/Android/data/com.atlanyuey.ayime/files/pictures "$OUT/shots" > /dev/null
+PICTURES=/sdcard/Android/data/com.atlanyuey.ayime/files/pictures
+adb pull $PICTURES "$OUT/shots" > /dev/null || {   # Android 11 lets only the app itself in there
+  mkdir -p "$OUT/shots"
+  adb exec-out run-as com.atlanyuey.ayime tar -c -C $PICTURES . | tar -x -C "$OUT/shots"
+}
 kill $LOG
 echo '==== what the tests say'
 grep -E ' I/TEST ' "$OUT/logcat.txt" | sed -E 's/^.*I\/TEST *\([ 0-9]+\): //' | cut -c1-900

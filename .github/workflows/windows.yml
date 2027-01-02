@@ -349,13 +349,14 @@ jobs:
           # Another word the second time: what was typed once is the user's own.
           foreach ($round in @{ text = $text; version = '2999.01.01'; letters = 'tushuguan'; word = '图蔬管' },
                              @{ text = $was; version = (Get-Content $state -Raw | ConvertFrom-Json).wordsVersion; letters = 'zixingche'; word = '自行车' }) {
-            Get-Process AYIMEServer | Stop-Process -Force
-            Start-Sleep -Seconds 2
             if ($null -eq $round.text) { Remove-Item $changes -ErrorAction Ignore } else { [IO.File]::WriteAllText($changes, $round.text) }
             $s = Get-Content $state -Raw | ConvertFrom-Json
             $s.deployedWords = 'older'
             $s.wordsVersion = $round.version   # files older than the package's own are thrown away
             [IO.File]::WriteAllText($state, ($s | ConvertTo-Json))
+            # Last: any program with our text service starts the engine again at once.
+            Get-Process AYIMEServer | Stop-Process -Force
+            Start-Sleep -Seconds 1
             $server = Start-Process (Join-Path $app AYIMEServer.exe) -WorkingDirectory $app -PassThru
             $deadline = (Get-Date).AddMinutes(4)
             do { Start-Sleep -Seconds 2 } until ((Get-Content $state -Raw | ConvertFrom-Json).deployedWords -ne 'older' -or (Get-Date) -gt $deadline)

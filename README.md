@@ -39,15 +39,19 @@
 
 ## 安装
 
-**Windows**：在 Actions 的 Windows 构建中下载 `AYIME-windows-setup`，运行其中的 `AYIME-<版本>-setup.exe`。
+安装包都在 [Releases](https://github.com/AtlanYuey/AY-IME/releases/latest)。
+
+**Windows**：运行 `AYIME-Windows-<版本>-setup.exe`。安装包没有购买代码签名证书，Windows 可能提示「已保护你的电脑」，点「更多信息」→「仍要运行」。
 安装后按 <kbd>Win</kbd> + <kbd>空格</kbd> 切换到「月影输入法」；开始菜单里的「月影输入法 设置」可以调整外观与按键。
 更新时直接安装新版本即可，不需要重启电脑，已经打开的程序会自动换用新版本（从 0.1.42 或更早的版本更新时，已经打开的程序需要重新打开一次）。
 
 > Windows on ARM 电脑：原生 ARM64 程序、模拟运行的 x64 程序和 32 位程序都可以使用（文本服务是 ARM64X 格式）。
 
-**iOS**：Actions 的 iOS 构建产出未签名的 IPA，需要用你自己的开发者证书签名后安装。
+**Android**：安装 `AYIME-Android-<版本>.apk`，打开「月影输入法」，按首页的提示打开并切换键盘。
 
-**Android**：安装 APK 后打开「月影输入法」，按首页的提示打开并切换键盘。Actions 的 Android 构建产出未签名的 APK。
+**iOS**：`AYIME-iOS-<版本>-unsigned.ipa` 没有签名，需要用你自己的证书签名后安装。
+
+每次提交的构建在 Actions 里，其中的 APK 也没有签名。
 
 ## 设备互联
 
